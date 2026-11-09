@@ -70,7 +70,7 @@ export function ServiceListRow({
   return (
     <li
       className={cn(
-        "group relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 border-b border-line-subtle px-2 py-1.5",
+        "group relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 border-b border-line px-2 py-1.5",
         rowVariants({
           selected,
           severity:
@@ -105,11 +105,7 @@ export function ServiceListRow({
             title={service.description ?? undefined}
             className={cn(
               "min-w-0 font-mono text-sm wrap-anywhere after:absolute after:inset-0",
-              verdict === "does_not_fit"
-                ? "text-danger"
-                : verdict === "needs_eviction"
-                  ? "text-warn"
-                  : "text-ink",
+              verdict === "does_not_fit" ? "text-danger" : "text-ink",
             )}
           >
             {service.name}

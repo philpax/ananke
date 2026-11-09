@@ -88,11 +88,11 @@ export function CommandPanel({
         {rendered && <CopyButton value={rendered} label={label} />}
       </div>
       {rendered ? (
-        <pre className="overflow-x-auto border border-line bg-canvas p-2 font-mono text-xs text-ink">
+        <pre className="overflow-x-auto border border-line bg-panel p-2 font-mono text-xs text-ink">
           {rendered}
         </pre>
       ) : (
-        <p className="border border-line bg-canvas p-4 text-center text-xs text-danger">
+        <p className="border border-line bg-panel p-4 text-center text-xs text-danger">
           {t("serviceDetail.doesNotFitCurrent")}
         </p>
       )}

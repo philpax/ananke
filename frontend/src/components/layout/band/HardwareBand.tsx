@@ -46,7 +46,7 @@ export function HardwareBand({ className }: { readonly className?: string }) {
     <header
       onKeyDown={onKeyDown}
       className={cn(
-        "border-b-2 border-line-strong bg-surface pt-[env(safe-area-inset-top)] md:flex md:h-[calc(var(--spacing-band)+env(safe-area-inset-top))] md:items-stretch",
+        "border-b-2 border-line-strong bg-hero pt-[env(safe-area-inset-top)] md:flex md:h-[calc(var(--spacing-band)+env(safe-area-inset-top))] md:items-stretch",
         className,
       )}
     >
@@ -69,7 +69,7 @@ export function HardwareBand({ className }: { readonly className?: string }) {
           !expanded && "max-md:hidden",
         )}
       >
-        <p className="flex min-w-0 items-center gap-3 text-xs text-muted md:hidden">
+        <p className="flex min-w-0 items-center gap-3 text-xs text-body md:hidden">
           <span className="inline-flex min-w-0 items-center gap-0.5 sm:hidden">
             <span className="truncate font-mono text-body">{host}</span>
             <CopyButton value={host} />

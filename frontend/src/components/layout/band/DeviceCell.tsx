@@ -57,7 +57,7 @@ export function DeviceCell({
       role="group"
       aria-label={`${device.id} ${name}`}
       aria-describedby={tipId}
-      className="group/device @container/cell relative min-w-0 bg-surface -outline-offset-2"
+      className="group/device @container/cell relative min-w-0 bg-device -outline-offset-2"
     >
       <div className="relative flex h-full min-w-0 flex-col justify-center gap-1 overflow-hidden px-2.5 py-1 md:in-data-tight:flex-row md:in-data-tight:items-center md:in-data-tight:gap-2 md:in-data-tight:py-0.5 @max-cell-dense/cell:items-center @max-cell-dense/cell:p-0 @cell-full/cell:gap-1.5 @cell-full/cell:px-3.5 @cell-full/cell:py-2 md:in-data-stacked:@cell-full/cell:gap-1 md:in-data-stacked:@cell-full/cell:py-1 md:in-data-tight:@cell-full/cell:py-0.5">
         <div
@@ -67,7 +67,7 @@ export function DeviceCell({
           <span className="shrink-0 font-mono font-bold text-ink">
             {device.id}
           </span>
-          <span className="hidden truncate text-muted @cell-full/cell:inline">
+          <span className="hidden truncate text-soft @cell-full/cell:inline">
             {name}
           </span>
           <span className={cn("ml-auto font-semibold tabular-nums", tone)}>
@@ -84,7 +84,7 @@ export function DeviceCell({
         />
         <span
           aria-hidden="true"
-          className="hidden truncate text-xs text-muted tabular-nums @cell-full/cell:block md:in-data-stacked:@cell-full/cell:hidden"
+          className="hidden truncate text-xs text-soft tabular-nums @cell-full/cell:block md:in-data-stacked:@cell-full/cell:hidden"
         >
           {t("band.gib", {
             used: (usage.used / GIB).toFixed(1),
@@ -93,7 +93,7 @@ export function DeviceCell({
         </span>
         <span
           aria-hidden="true"
-          className="relative hidden bg-surface/85 px-0.5 font-mono text-2xs text-ink in-data-[rows=1]:[writing-mode:vertical-rl] @max-cell-dense/cell:block"
+          className="relative hidden bg-device/85 px-0.5 font-mono text-2xs text-ink in-data-[rows=1]:[writing-mode:vertical-rl] @max-cell-dense/cell:block"
         >
           {kind === "gpu" ? gpuShortId(device.id) : device.id} · {percent}%
         </span>
@@ -109,16 +109,16 @@ export function DeviceCell({
         <p className="font-semibold text-ink max-md:sr-only">
           {device.id} · {device.name}
         </p>
-        <p className="text-muted max-md:sr-only">{usageText}</p>
+        <p className="text-soft max-md:sr-only">{usageText}</p>
         {holders.length === 0 ? (
-          <p className="text-muted md:mt-1.5">{t("band.noHolders")}</p>
+          <p className="text-soft md:mt-1.5">{t("band.noHolders")}</p>
         ) : (
           <ul aria-label={t("band.holders")} className="md:mt-1.5">
             {holders.map((r) => (
               <li key={r.service} className="flex min-w-0 items-center gap-2">
                 <span className="truncate font-mono">{r.service}</span>
                 {r.elastic && <Chip tone="accent">{t("band.elastic")}</Chip>}
-                <span className="ml-auto font-mono text-muted tabular-nums">
+                <span className="ml-auto font-mono text-soft tabular-nums">
                   {formatBytes(r.bytes)}
                 </span>
               </li>

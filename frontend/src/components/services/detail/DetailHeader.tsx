@@ -51,7 +51,7 @@ export function DetailHeader({
   const chattable = canChat(service);
 
   return (
-    <header className="sticky top-0 z-10 flex flex-col gap-2 border-b border-line-strong bg-surface px-4 py-3">
+    <header className="sticky top-0 z-10 flex flex-col gap-2 border-b border-line-strong bg-detail px-4 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <Link
           to={`/${rangeSearch(search)}`}

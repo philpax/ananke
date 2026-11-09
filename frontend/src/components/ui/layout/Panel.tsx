@@ -23,11 +23,11 @@ export function Panel({
   children,
 }: PanelProps) {
   return (
-    <Tag className={cn("border border-line bg-surface", className)}>
+    <Tag className={cn("border border-line bg-panel", className)}>
       {heading !== undefined && (
         <SectionHeading
           actions={actions}
-          className="flex min-h-control-lg items-center border-b border-line px-4 py-1.5"
+          className="flex min-h-control-lg items-center border-b border-line bg-panel-head px-4 py-1.5"
         >
           {heading}
         </SectionHeading>

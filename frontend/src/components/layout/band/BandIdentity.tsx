@@ -44,7 +44,7 @@ export function BandIdentity({ uptime, summary }: BandIdentityProps) {
         <span className="flex items-center gap-2">
           <ConnectionStatus />
           {uptime !== undefined && (
-            <span className="text-xs whitespace-nowrap text-muted tabular-nums max-md:hidden">
+            <span className="text-xs whitespace-nowrap text-body tabular-nums max-md:hidden">
               {uptime}
             </span>
           )}

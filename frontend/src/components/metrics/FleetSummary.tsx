@@ -26,7 +26,7 @@ export function FleetSummary({
   return (
     <section
       aria-label={t("stats.totals")}
-      className="grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] gap-4 border border-line bg-surface p-4"
+      className="grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] gap-4 border border-line bg-panel p-4"
     >
       {services && (
         <Stat

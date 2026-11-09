@@ -54,7 +54,7 @@ export function ServicesView() {
         aria-label={t("services.title")}
         style={listStyle}
         className={cn(
-          "@container/list relative flex min-h-0 flex-col border-r border-line-strong bg-surface max-lg:w-full lg:w-[clamp(15rem,var(--list-w),min(37.5rem,50%))] lg:shrink-0",
+          "@container/list relative flex min-h-0 flex-col border-r border-line-strong bg-list max-lg:w-full lg:w-[clamp(15rem,var(--list-w),min(37.5rem,50%))] lg:shrink-0",
           selected !== undefined && "max-lg:hidden",
           pane.hidden && "lg:hidden",
         )}

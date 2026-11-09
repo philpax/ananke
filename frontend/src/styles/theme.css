@@ -25,6 +25,14 @@
   --color-selected: var(--tone-selected);
   --color-selected-soft: var(--tone-selected-soft);
 
+  --color-hero: var(--tone-hero);
+  --color-device: var(--tone-device);
+  --color-nav: var(--tone-nav);
+  --color-list: var(--tone-list);
+  --color-detail: var(--tone-detail);
+  --color-panel-head: var(--tone-panel-head);
+  --color-panel: var(--tone-panel);
+
   --color-line-subtle: var(--line-subtle);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);

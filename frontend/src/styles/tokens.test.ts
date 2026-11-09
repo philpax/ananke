@@ -14,6 +14,13 @@ const THEMES: readonly Theme[] = ["light", "dark"];
 
 const declarations = parseDeclarations(tokensCss);
 
+const HIERARCHY_STEPS = [
+  ["tone-nav", "tone-list"],
+  ["tone-list", "tone-detail"],
+  ["tone-detail", "tone-panel-head"],
+  ["tone-panel-head", "tone-panel"],
+] as const;
+
 describe("token contrast", () => {
   const cases: readonly (readonly [
     string,
@@ -23,18 +30,59 @@ describe("token contrast", () => {
   ])[] = [
     [
       "strong text",
-      ["text", "text-body", "text-soft"],
-      ["tone-canvas", "tone-surface", "tone-raised"],
+      ["text", "text-body"],
+      [
+        "tone-canvas",
+        "tone-surface",
+        "tone-hero",
+        "tone-raised",
+        "tone-device",
+        "tone-nav",
+        "tone-list",
+        "tone-detail",
+        "tone-panel-head",
+        "tone-panel",
+      ],
       7,
     ],
     [
+      "soft text",
+      ["text-soft"],
+      [
+        "tone-canvas",
+        "tone-surface",
+        "tone-hero",
+        "tone-raised",
+        "tone-list",
+        "tone-detail",
+        "tone-panel-head",
+        "tone-panel",
+      ],
+      7,
+    ],
+    ["soft chrome text", ["text-soft"], ["tone-device", "tone-nav"], 4.5],
+    [
       "muted text",
       ["text-muted"],
-      ["tone-canvas", "tone-surface", "tone-raised", "tone-selected-soft"],
+      [
+        "tone-canvas",
+        "tone-surface",
+        "tone-raised",
+        "tone-selected-soft",
+        "tone-list",
+        "tone-detail",
+        "tone-panel-head",
+        "tone-panel",
+      ],
       4.5,
     ],
     ["faint text", ["text-faint"], ["tone-surface"], 3],
-    ["accent", ["accent"], ["tone-surface", "tone-canvas"], 4.5],
+    [
+      "accent",
+      ["accent"],
+      ["tone-surface", "tone-canvas", "tone-hero", "tone-device"],
+      4.5,
+    ],
     ["text on selected", ["accent-text"], ["tone-selected"], 7],
     ["text on accent", ["text-on-accent"], ["accent-strong"], 4.5],
     ["ok", ["status-ok"], ["status-ok-bg", "tone-surface"], 4.5],
@@ -47,7 +95,12 @@ describe("token contrast", () => {
       ["tone-surface"],
       3,
     ],
-    ["focus ring", ["accent"], ["tone-surface", "tone-canvas"], 3],
+    [
+      "focus ring",
+      ["accent"],
+      ["tone-surface", "tone-canvas", "tone-hero", "tone-device", "tone-nav"],
+      3,
+    ],
     ["input boundary", ["line-control"], ["tone-canvas", "tone-surface"], 3],
   ];
 
@@ -68,9 +121,25 @@ describe("token contrast", () => {
   }
 });
 
+describe("surface hierarchy", () => {
+  for (const theme of THEMES) {
+    for (const [outer, inner] of HIERARCHY_STEPS) {
+      it(`${theme}: ${inner} steps away from ${outer}`, () => {
+        const outerLightness = luminance(resolveColor(outer, theme));
+        const innerLightness = luminance(resolveColor(inner, theme));
+        if (theme === "dark") {
+          expect(innerLightness).toBeLessThan(outerLightness);
+        } else {
+          expect(innerLightness).toBeGreaterThan(outerLightness);
+        }
+      });
+    }
+  }
+});
+
 describe("token parsing", () => {
   it("picks the matching side of light-dark()", () => {
-    expect(resolveColor("tone-canvas", "light")).toEqual([243, 243, 245]);
+    expect(resolveColor("tone-canvas", "light")).toEqual([240, 241, 245]);
     expect(resolveColor("tone-canvas", "dark")).toEqual([16, 17, 20]);
   });
 });

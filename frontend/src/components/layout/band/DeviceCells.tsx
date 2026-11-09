@@ -64,23 +64,19 @@ export function DeviceCells({
         className="max-md:contents md:grid md:min-w-0 md:grid-cols-[repeat(var(--gpu-cols),minmax(0,1fr))] md:grid-rows-[repeat(var(--gpu-rows),minmax(0,1fr))] md:gap-px"
       >
         {gpus.length === 0 ? (
-          <p className="flex items-center bg-surface px-3.5 text-xs text-muted max-md:hidden">
+          <p className="flex items-center bg-device px-3.5 text-xs text-soft max-md:hidden">
             {t("band.noGpus")}
           </p>
         ) : (
           gpus.map((d) => <DeviceCell key={d.id} device={d} kind="gpu" />)
         )}
         {Array.from({ length: fillers }, (_, i) => (
-          <div
-            key={i}
-            aria-hidden="true"
-            className="bg-surface max-md:hidden"
-          />
+          <div key={i} aria-hidden="true" className="bg-device max-md:hidden" />
         ))}
       </div>
       <div data-rows={1} className="max-md:contents md:grid md:min-w-0">
         {cpu === undefined ? (
-          <div aria-hidden="true" className="bg-surface max-md:hidden" />
+          <div aria-hidden="true" className="bg-device max-md:hidden" />
         ) : (
           <DeviceCell device={cpu} kind="cpu" alignEnd />
         )}

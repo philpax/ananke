@@ -52,7 +52,7 @@ export function Nav({ className }: { readonly className?: string }) {
     <nav
       aria-label={t("nav.label")}
       className={cn(
-        "flex shrink-0 gap-0.5 bg-surface max-md:overflow-x-auto max-md:border-b max-md:border-line max-md:px-1.5 max-md:py-1 md:w-nav md:flex-col md:overflow-y-auto md:border-r-2 md:border-line-strong md:px-2 md:py-2.5",
+        "flex shrink-0 gap-0.5 bg-nav max-md:overflow-x-auto max-md:border-b max-md:border-line max-md:px-1.5 max-md:py-1 md:w-nav md:flex-col md:overflow-y-auto md:border-r-2 md:border-line-strong md:px-2 md:py-2.5",
         className,
       )}
     >
