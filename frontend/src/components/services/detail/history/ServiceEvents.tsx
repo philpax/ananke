@@ -54,7 +54,7 @@ export function ServiceEvents({
         </Link>
       }
       padding="none"
-      className="@container/activity"
+      className="@container/activity flex h-64 flex-col"
     >
       {events.length === 0 ? (
         <EmptyState message={t("services.detail.noEvents")} />
@@ -62,7 +62,7 @@ export function ServiceEvents({
         <>
           <ColumnHeader
             className={cn(
-              "hidden bg-panel-head @min-activity-cols/activity:grid",
+              "hidden shrink-0 bg-panel-head @min-activity-cols/activity:grid",
               columnsClassName,
             )}
           >
@@ -70,7 +70,7 @@ export function ServiceEvents({
             <span>{t("events.type")}</span>
             <span>{t("events.summary")}</span>
           </ColumnHeader>
-          <ol className="divide-y divide-line">
+          <ol className="min-h-0 flex-1 divide-y divide-line overflow-auto">
             {events.map((event, i) => (
               <li
                 key={`${event.at_ms}-${event.type}-${i}`}
