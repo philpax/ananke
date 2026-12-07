@@ -190,6 +190,7 @@
     "reasoningLines_other": "Reasoning · {{count}} lines",
     "copyMessage": "your message",
     "copyReply": "the reply",
+    "copyReasoning": "the reasoning",
     "copyCode": "the code",
     "plainText": "text",
     "imageAlt": "Attachment {{index}}"
