@@ -1,14 +1,12 @@
-// The band's device cells: the GPU grid and the host-memory cell beside
-// it. The grid's shape is data (`gpuGrid`), passed to CSS as custom
-// properties so the class names stay static. On narrow screens both
-// wrappers dissolve (`contents`) and every cell joins one auto-fit grid.
+// The band's device cells: host memory followed by the GPUs, as one linear
+// row of equal-width tiles that scrolls horizontally once they overflow.
 
 import { useTranslation } from "react-i18next";
 
 import { cn } from "../../ui/cn.ts";
 import { Message } from "../../ui/feedback/Message.tsx";
 import { DeviceCell } from "./DeviceCell.tsx";
-import { gpuGrid, type BandDevices } from "./hardware.ts";
+import { type BandDevices } from "./hardware.ts";
 
 type DeviceCellsProps = {
   readonly devices: BandDevices;
@@ -41,46 +39,28 @@ export function DeviceCells({
     );
   }
 
-  const grid = gpuGrid(gpus.length);
-  const fillers = grid.rows * grid.columns - gpus.length;
-  const gridVars: Record<string, number> = {
-    "--gpu-cols": grid.columns,
-    "--gpu-rows": grid.rows,
-  };
   return (
     <div
       role="group"
       aria-label={t("band.cells")}
       className={cn(
-        "grid gap-2 max-md:grid-cols-[repeat(auto-fit,minmax(9.25rem,1fr))] md:size-full md:max-w-band-cells md:grid-cols-[minmax(0,3fr)_minmax(0,1fr)] md:gap-px md:border-r md:border-line md:bg-line",
+        "flex overflow-x-auto bg-sunken md:size-full md:max-w-band-cells",
         stale && "opacity-60",
       )}
     >
-      <div
-        data-rows={grid.rows}
-        data-stacked={grid.rows >= 2 ? "" : undefined}
-        data-tight={grid.rows >= 3 ? "" : undefined}
-        style={gridVars}
-        className="max-md:contents md:grid md:min-w-0 md:grid-cols-[repeat(var(--gpu-cols),minmax(0,1fr))] md:grid-rows-[repeat(var(--gpu-rows),minmax(0,1fr))] md:gap-px"
-      >
-        {gpus.length === 0 ? (
-          <p className="flex items-center bg-device px-3.5 text-xs text-soft max-md:hidden">
-            {t("band.noGpus")}
-          </p>
-        ) : (
-          gpus.map((d) => <DeviceCell key={d.id} device={d} kind="gpu" />)
-        )}
-        {Array.from({ length: fillers }, (_, i) => (
-          <div key={i} aria-hidden="true" className="bg-device max-md:hidden" />
-        ))}
-      </div>
-      <div data-rows={1} className="max-md:contents md:grid md:min-w-0">
-        {cpu === undefined ? (
-          <div aria-hidden="true" className="bg-device max-md:hidden" />
-        ) : (
-          <DeviceCell device={cpu} kind="cpu" alignEnd />
-        )}
-      </div>
+      {cpu === undefined ? null : (
+        <div className="grid w-[16rem] shrink-0 border-r border-line">
+          <DeviceCell device={cpu} kind="cpu" />
+        </div>
+      )}
+      {gpus.map((d, i) => (
+        <div
+          key={d.id}
+          className="grid w-[16rem] shrink-0 border-r border-line"
+        >
+          <DeviceCell device={d} kind="gpu" alignEnd={i === gpus.length - 1} />
+        </div>
+      ))}
     </div>
   );
 }

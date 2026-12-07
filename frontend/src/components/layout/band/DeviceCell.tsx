@@ -3,9 +3,8 @@
 // compact (id, percent, bar), or dense, where the bar fills the cell and
 // the label shrinks to "0 · 85%", turning vertical in a single-row grid.
 //
-// Focusing or hovering the cell shows which services hold memory on the
-// device. On narrow screens, where the cells sit in a scrolling panel that
-// would clip a popover, that list is shown in place instead.
+// Hovering or focusing the cell shows which services hold memory on the
+// device; narrow screens suppress the list instead of showing it in place.
 
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
@@ -59,10 +58,10 @@ export function DeviceCell({
       aria-describedby={tipId}
       className="group/device @container/cell relative min-w-0 bg-device -outline-offset-2"
     >
-      <div className="relative flex h-full min-w-0 flex-col justify-center gap-1 overflow-hidden px-2.5 py-1 md:in-data-tight:flex-row md:in-data-tight:items-center md:in-data-tight:gap-2 md:in-data-tight:py-0.5 @max-cell-dense/cell:items-center @max-cell-dense/cell:p-0 @cell-full/cell:gap-1.5 @cell-full/cell:px-3.5 @cell-full/cell:py-2 md:in-data-stacked:@cell-full/cell:gap-1 md:in-data-stacked:@cell-full/cell:py-1 md:in-data-tight:@cell-full/cell:py-0.5">
+      <div className="relative flex h-full min-w-0 flex-col justify-center gap-1 overflow-hidden px-2.5 py-1 max-md:py-3.5 @max-cell-dense/cell:items-center @max-cell-dense/cell:p-0 @cell-full/cell:gap-1.5 @cell-full/cell:px-3.5 md:@cell-full/cell:py-3.5">
         <div
           aria-hidden="true"
-          className="flex min-w-0 items-baseline gap-2 text-xs md:in-data-tight:shrink-0 @max-cell-dense/cell:hidden"
+          className="flex min-w-0 items-baseline gap-2 text-xs @max-cell-dense/cell:hidden"
         >
           <span className="shrink-0 font-mono font-bold text-ink">
             {device.id}
@@ -80,11 +79,11 @@ export function DeviceCell({
           used={usage.used}
           pledged={usage.pledgedBeyondUsed}
           label={usageText}
-          className="shrink-0 md:in-data-tight:flex-1 @max-cell-dense/cell:absolute @max-cell-dense/cell:inset-0 @max-cell-dense/cell:h-auto @max-cell-dense/cell:border-0"
+          className="shrink-0 @max-cell-dense/cell:absolute @max-cell-dense/cell:inset-0 @max-cell-dense/cell:h-auto @max-cell-dense/cell:border-0"
         />
         <span
           aria-hidden="true"
-          className="hidden truncate text-xs text-soft tabular-nums @cell-full/cell:block md:in-data-stacked:@cell-full/cell:hidden"
+          className="hidden truncate text-xs text-soft tabular-nums @cell-full/cell:block"
         >
           {t("band.gib", {
             used: (usage.used / GIB).toFixed(1),
@@ -93,7 +92,7 @@ export function DeviceCell({
         </span>
         <span
           aria-hidden="true"
-          className="relative hidden bg-device/85 px-0.5 font-mono text-2xs text-ink in-data-[rows=1]:[writing-mode:vertical-rl] @max-cell-dense/cell:block"
+          className="relative hidden bg-device/85 px-0.5 font-mono text-2xs text-ink @max-cell-dense/cell:block"
         >
           {kind === "gpu" ? gpuShortId(device.id) : device.id} · {percent}%
         </span>
@@ -102,14 +101,14 @@ export function DeviceCell({
         id={tipId}
         role="tooltip"
         className={cn(
-          "text-xs text-body max-md:pt-1 md:invisible md:absolute md:top-full md:z-20 md:mt-0.5 md:w-64 md:max-w-[calc(100vw-2rem)] md:border md:border-line-strong md:bg-raised md:px-3 md:py-2 md:group-hover/device:visible md:group-focus-visible/device:visible",
+          "text-xs text-body max-md:hidden md:invisible md:absolute md:top-full md:z-20 md:mt-0.5 md:w-64 md:max-w-[calc(100vw-2rem)] md:border md:border-line-strong md:bg-raised md:px-3 md:py-2 md:group-hover/device:visible md:group-focus-visible/device:visible",
           alignEnd ? "md:right-0" : "md:left-0",
         )}
       >
-        <p className="font-semibold text-ink max-md:sr-only">
+        <p className="font-semibold text-ink">
           {device.id} · {device.name}
         </p>
-        <p className="text-soft max-md:sr-only">{usageText}</p>
+        <p className="text-soft">{usageText}</p>
         {holders.length === 0 ? (
           <p className="text-soft md:mt-1.5">{t("band.noHolders")}</p>
         ) : (

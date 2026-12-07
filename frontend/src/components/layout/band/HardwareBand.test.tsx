@@ -38,17 +38,17 @@ function cells() {
 }
 
 describe("HardwareBand", () => {
-  it("draws one labelled bar per device, GPUs in order, then host memory", () => {
+  it("draws one labelled bar per device, host memory first, then GPUs in order", () => {
     renderLive(<HardwareBand />, { devices: DEVICES });
     const groups = cells().getAllByRole("group");
     expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([
+      "cpu Host memory",
       "gpu:0 RTX 4090",
       "gpu:1 RTX 4090",
-      "cpu Host memory",
     ]);
     const bars = cells().getAllByRole("img");
     expect(bars).toHaveLength(3);
-    expect(bars[0]).toHaveAccessibleName(
+    expect(bars[1]).toHaveAccessibleName(
       "95% in use: 22.80 GiB of 24.00 GiB, 0 B more pledged",
     );
   });

@@ -53,7 +53,7 @@ export function HardwareBand({ className }: { readonly className?: string }) {
       <div
         id={panelId}
         className={cn(
-          "max-md:flex max-md:max-h-[44dvh] max-md:flex-col max-md:gap-2.5 max-md:overflow-auto max-md:border-t max-md:border-line max-md:px-3 max-md:pt-2.5 max-md:pb-3 md:flex md:min-w-0 md:flex-1",
+          "max-md:flex max-md:max-h-[44dvh] max-md:flex-col max-md:gap-2.5 max-md:overflow-auto max-md:border-t max-md:border-line md:flex md:min-w-0 md:flex-1",
           !expanded && "max-md:hidden",
         )}
       >

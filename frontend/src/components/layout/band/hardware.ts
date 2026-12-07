@@ -40,20 +40,6 @@ export function usageTone(percent: number): Tone {
   return "neutral";
 }
 
-export type GpuGrid = {
-  readonly rows: number;
-  readonly columns: number;
-  /// Past 16 cards the grid is one row of slim cells, whatever the width.
-  readonly dense: boolean;
-};
-
-export function gpuGrid(count: number): GpuGrid {
-  if (count <= 0) return { rows: 0, columns: 0, dense: false };
-  if (count > 16) return { rows: 1, columns: count, dense: true };
-  const rows = count <= 3 ? 1 : count <= 8 ? 2 : count <= 12 ? 3 : 4;
-  return { rows, columns: Math.ceil(count / rows), dense: false };
-}
-
 export type BandDevices = {
   readonly gpus: readonly DeviceSummary[];
   readonly cpu: DeviceSummary | undefined;

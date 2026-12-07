@@ -5,7 +5,6 @@ import {
   bandSummary,
   deviceHolders,
   deviceUsage,
-  gpuGrid,
   gpuShortId,
   shortDeviceName,
   splitDevices,
@@ -63,24 +62,6 @@ describe("usageTone", () => {
     [90, "danger"],
   ] as const)("%d%% is %s", (percent, tone) => {
     expect(usageTone(percent)).toBe(tone);
-  });
-});
-
-describe("gpuGrid", () => {
-  it.each([
-    [0, 0, 0, false],
-    [1, 1, 1, false],
-    [3, 1, 3, false],
-    [4, 2, 2, false],
-    [8, 2, 4, false],
-    [9, 3, 3, false],
-    [12, 3, 4, false],
-    [13, 4, 4, false],
-    [16, 4, 4, false],
-    [17, 1, 17, true],
-    [32, 1, 32, true],
-  ] as const)("%d cards: %d × %d", (count, rows, columns, dense) => {
-    expect(gpuGrid(count)).toEqual({ rows, columns, dense });
   });
 });
 
