@@ -23,7 +23,7 @@ export function Panel({
   children,
 }: PanelProps) {
   return (
-    <Tag className={cn("border border-line bg-panel", className)}>
+    <Tag className={cn("flex flex-col border border-line bg-panel", className)}>
       {heading !== undefined && (
         <SectionHeading
           actions={actions}
@@ -32,7 +32,11 @@ export function Panel({
           {heading}
         </SectionHeading>
       )}
-      {padding === "md" ? <div className="p-4">{children}</div> : children}
+      {padding === "md" ? (
+        <div className="flex flex-1 flex-col p-4">{children}</div>
+      ) : (
+        children
+      )}
     </Tag>
   );
 }

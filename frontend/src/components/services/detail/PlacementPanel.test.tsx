@@ -32,7 +32,16 @@ describe("PlacementPanel", () => {
                 total_bytes: 8 * 1024 ** 3,
               },
             ],
-            verdict: { kind: "needs_eviction", shortfalls: [] },
+            verdict: {
+              kind: "needs_eviction",
+              shortfalls: [
+                {
+                  device: "gpu:0",
+                  available_bytes: 1,
+                  requested_bytes: 2,
+                },
+              ],
+            },
             expert_offload_bytes: 0,
             expert_offload_layers: 0,
           },
@@ -42,8 +51,9 @@ describe("PlacementPanel", () => {
     expect(screen.getByText("by tensor")).toBeInTheDocument();
     expect(screen.getByText("0: 1 · 1: 2")).toBeInTheDocument();
     expect(screen.getByText("0, 1")).toBeInTheDocument();
-    expect(screen.getByText("needs eviction")).toBeInTheDocument();
+    expect(screen.queryByText("needs eviction")).not.toBeInTheDocument();
     expect(screen.getByText("gpu:0")).toBeInTheDocument();
+    expect(screen.getByText("1.00 GiB / 8.00 GiB")).toHaveClass("text-danger");
   });
 
   it("names each device that falls short", () => {
@@ -71,5 +81,31 @@ describe("PlacementPanel", () => {
     expect(
       screen.getByText("cpu: needs 2.00 GiB, has 1.00 GiB"),
     ).toBeInTheDocument();
+  });
+
+  it("lists the pledge and override with the constraints, above the preview", () => {
+    renderLive(
+      <PlacementPanel
+        detail={serviceDetail({
+          current_allocation: { "gpu:0": 512 },
+          placement_override: { "gpu:1": 256 },
+          placement_preview: {
+            devices: [],
+            verdict: { kind: "fits" },
+            expert_offload_bytes: 0,
+            expert_offload_layers: 0,
+          },
+        })}
+      />,
+    );
+    const pledge = screen.getByText("gpu:0 512.0 MiB");
+    const override = screen.getByText("gpu:1 256.0 MiB");
+    const preview = screen.getByText(
+      "No placement is possible under current conditions.",
+    );
+    const before = (a: HTMLElement, b: HTMLElement) =>
+      (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(before(pledge, override)).toBe(true);
+    expect(before(override, preview)).toBe(true);
   });
 });

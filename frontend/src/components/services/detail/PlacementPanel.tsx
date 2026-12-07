@@ -1,6 +1,6 @@
-// Where the service's memory goes: the constraints its config sets, the
-// placement it would take now and whether that fits, and the pledge it
-// holds or the override it declares.
+// Where the service's memory goes: one table of what its config sets —
+// the constraints plus the pledge it holds or the override it declares —
+// above the placement it would take now and whether that fits.
 
 import { useTranslation } from "react-i18next";
 
@@ -12,12 +12,11 @@ import type {
 } from "../../../api/client.ts";
 import { useDeviceName } from "../../../api/hooks.ts";
 import { formatBytes } from "../../../util.ts";
+import { cn } from "../../ui/cn.ts";
 import { FactList } from "../../ui/data/FactList.tsx";
 import { MemoryBar } from "../../ui/data/MemoryBar.tsx";
 import { DeviceLabel } from "../../ui/device/DeviceLabel.tsx";
 import { Panel } from "../../ui/layout/Panel.tsx";
-import { Chip } from "../../ui/status/Chip.tsx";
-import type { Tone } from "../../ui/tone.ts";
 import { constraintRows } from "./placementConstraints.ts";
 
 export function PlacementPanel({ detail }: { readonly detail: ServiceDetail }) {
@@ -27,26 +26,24 @@ export function PlacementPanel({ detail }: { readonly detail: ServiceDetail }) {
   const override = Object.entries(detail.placement_override);
   return (
     <Panel heading={t("serviceDetail.placement")}>
-      <div className="flex flex-col gap-4">
-        <FactList facts={constraintRows(detail.placement, t)} />
+      <div className="flex flex-1 flex-col gap-1">
+        <FactList
+          facts={[
+            ...constraintRows(detail.placement, t),
+            pledge.length > 0 && {
+              label: t("serviceDetail.currentPledge"),
+              value: slotList(pledge),
+              mono: true,
+            },
+            override.length > 0 && {
+              label: t("serviceDetail.configuredOverride"),
+              value: slotList(override),
+              title: t("serviceDetail.configuredOverrideTitle"),
+              mono: true,
+            },
+          ]}
+        />
         {preview && <Preview preview={preview} />}
-        {(pledge.length > 0 || override.length > 0) && (
-          <FactList
-            facts={[
-              pledge.length > 0 && {
-                label: t("serviceDetail.currentPledge"),
-                value: slotList(pledge),
-                mono: true,
-              },
-              override.length > 0 && {
-                label: t("serviceDetail.configuredOverride"),
-                value: slotList(override),
-                title: t("serviceDetail.configuredOverrideTitle"),
-                mono: true,
-              },
-            ]}
-          />
-        )}
       </div>
     </Panel>
   );
@@ -55,14 +52,11 @@ export function PlacementPanel({ detail }: { readonly detail: ServiceDetail }) {
 function Preview({ preview }: { readonly preview: PlacementPreview }) {
   const { t } = useTranslation();
   const { verdict } = preview;
+  const shortfalls = verdict.kind === "fits" ? [] : verdict.shortfalls;
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-2">
-        <h3 className="text-xs text-muted">{t("serviceDetail.preview")}</h3>
-        <Chip tone={VERDICT_TONE[verdict.kind]}>
-          {t(VERDICT_LABEL[verdict.kind])}
-        </Chip>
-      </div>
+    // mt-auto hangs the chart off the bottom of the panel when a taller
+    // neighbour stretches it.
+    <div className="mt-auto flex flex-col gap-2">
       {preview.devices.length > 0 ? (
         <ul className="flex flex-col gap-1.5">
           {preview.devices.map((device) => (
@@ -70,6 +64,7 @@ function Preview({ preview }: { readonly preview: PlacementPreview }) {
               <PlacementBar
                 device={device}
                 needsEviction={verdict.kind === "needs_eviction"}
+                shortfall={shortfalls.some((s) => s.device === device.device)}
               />
             </li>
           ))}
@@ -124,9 +119,13 @@ function Shortfalls({
 function PlacementBar({
   device,
   needsEviction,
+  shortfall,
 }: {
   readonly device: DevicePlacement;
   readonly needsEviction: boolean;
+  /// The placement came up short on this device's free memory; its
+  /// figures carry the danger colour the way the service list's do.
+  readonly shortfall: boolean;
 }) {
   const { t } = useTranslation();
   const deviceName = useDeviceName();
@@ -138,7 +137,7 @@ function PlacementBar({
         <DeviceLabel
           device={{ id: device.device, name: deviceName(device.device) }}
         />
-        <span className="text-muted">
+        <span className={cn("text-muted", shortfall && "text-danger")}>
           {formatBytes(bytes)}
           {canGrow && <>&ndash;{formatBytes(max_bytes)}</>}
           {total_bytes > 0 && <> / {formatBytes(total_bytes)}</>}
@@ -170,15 +169,3 @@ function slotList(entries: readonly [string, number][]): string {
     .map(([slot, mib]) => `${slot} ${formatBytes(mib * 1024 * 1024)}`)
     .join(" · ");
 }
-
-const VERDICT_TONE: Readonly<
-  Record<PlacementPreview["verdict"]["kind"], Tone>
-> = { fits: "ok", needs_eviction: "warn", does_not_fit: "danger" };
-
-const VERDICT_LABEL: Readonly<
-  Record<PlacementPreview["verdict"]["kind"], string>
-> = {
-  fits: "serviceDetail.fitsNow",
-  needs_eviction: "serviceDetail.needsEviction",
-  does_not_fit: "serviceDetail.doesNotFit",
-};
