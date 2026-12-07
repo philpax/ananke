@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
+import { Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -87,6 +88,24 @@ describe("ServiceList", () => {
     expect(links[1]).toHaveAttribute("tabindex", "0");
     fireEvent.keyDown(links[1]!, { key: "End" });
     expect(document.activeElement).toBe(links.at(-1));
+  });
+
+  it("navigates on a plain row click, and the controls do not", () => {
+    renderLive(
+      <>
+        <ServiceList selected={undefined} onHide={() => {}} />
+        <Routes>
+          <Route path="/services/qwen" element={<p>probe</p>} />
+        </Routes>
+      </>,
+      { route: "/", services },
+    );
+    act(() => screen.getByRole("button", { name: "Favourite qwen" }).click());
+    expect(screen.queryByText("probe")).not.toBeInTheDocument();
+
+    const row = screen.getByRole("link", { name: "qwen" }).closest("li");
+    act(() => row?.click());
+    expect(screen.getByText("probe")).toBeInTheDocument();
   });
 
   it("carries the time range into service links", () => {

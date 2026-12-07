@@ -1,11 +1,12 @@
 // One service in the list: favourite star, name, state, footprint, tags,
-// a request sparkline, and a start/stop button. The name is a link
-// stretched over the row; the controls sit above it as siblings, so no
-// interactive element nests inside the link.
+// a request sparkline, and a start/stop button. A plain click on the row
+// navigates to the service; the name is also a link, so keyboard focus
+// and new-tab opening go through the anchor. The controls stop
+// propagation so clicking them does not navigate.
 
 import { useId, type Ref } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import type { ServiceSummary } from "../../../api/client.ts";
 import { formatBytes } from "../../../util.ts";
@@ -46,6 +47,7 @@ export function ServiceListRow({
   readonly linkRef?: Ref<HTMLAnchorElement>;
 }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const action = useServiceAction(service.name);
   const toggle = availableActions(service.state).toggle;
   const tabIndex = current ? 0 : -1;
@@ -68,6 +70,12 @@ export function ServiceListRow({
 
   return (
     <li
+      onClick={(e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+          return;
+        if ((e.target as Element).closest("a")) return;
+        navigate(href);
+      }}
       className={cn(
         "group relative flex flex-col border-b border-line px-2 py-1.5",
         rowVariants({
@@ -80,7 +88,7 @@ export function ServiceListRow({
       )}
     >
       <div className="flex min-w-0 items-center gap-1.5">
-        <div className="relative z-10 flex size-control-sm shrink-0 items-center justify-center pointer-coarse:size-touch">
+        <div className="flex size-control-sm shrink-0 items-center justify-center pointer-coarse:size-touch">
           {toggle && (
             <Button
               size="icon-sm"
@@ -89,7 +97,10 @@ export function ServiceListRow({
               aria-label={t(`services.actions.${toggle}`)}
               title={t(`services.actions.${toggle}`)}
               disabled={action.pending}
-              onClick={() => action.run(toggle)}
+              onClick={(e) => {
+                e.stopPropagation();
+                action.run(toggle);
+              }}
               className="pointer-coarse:size-touch"
             >
               <Icon name={toggle} size="3.5" />
@@ -104,7 +115,7 @@ export function ServiceListRow({
           aria-describedby={verdict ? verdictId : undefined}
           data-service-link=""
           className={cn(
-            "min-w-0 flex-1 font-mono text-sm wrap-anywhere after:absolute after:inset-0",
+            "min-w-0 flex-1 font-mono text-sm wrap-anywhere",
             verdict === "does_not_fit" ? "text-danger" : "text-ink",
           )}
         >
@@ -116,7 +127,7 @@ export function ServiceListRow({
           <CopyButton
             value={service.name}
             tabIndex={tabIndex}
-            className="relative z-10 size-control-sm pointer-coarse:size-touch"
+            className="size-control-sm pointer-coarse:size-touch"
           />
           <div className="h-5 min-w-0 flex-1 @max-list-spark/list:hidden">
             <Sparkline
@@ -135,9 +146,12 @@ export function ServiceListRow({
           aria-pressed={favourite}
           aria-label={t("services.list.favourite", { name: service.name })}
           tabIndex={tabIndex}
-          onClick={onFavourite}
+          onClick={(e) => {
+            e.stopPropagation();
+            onFavourite();
+          }}
           className={cn(
-            "relative z-10 inline-flex size-control-sm shrink-0 items-center justify-center pointer-coarse:size-touch",
+            "inline-flex size-control-sm shrink-0 items-center justify-center pointer-coarse:size-touch",
             favourite ? "text-warn" : "text-faint hover:text-soft",
           )}
         >
@@ -179,10 +193,7 @@ export function ServiceListRow({
         )}
       </div>
       {action.error && (
-        <p
-          role="alert"
-          className="relative z-10 pl-8 text-xs wrap-anywhere text-danger"
-        >
+        <p role="alert" className="pl-8 text-xs wrap-anywhere text-danger">
           {action.error}
         </p>
       )}
