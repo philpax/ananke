@@ -20,6 +20,7 @@ import { EstimatePanel } from "./EstimatePanel.tsx";
 import { LaunchCommandPanel } from "./LaunchCommandPanel.tsx";
 import { ModelPanel } from "./ModelPanel.tsx";
 import { PlacementPanel } from "./PlacementPanel.tsx";
+import { RuntimeStatePanel } from "./RuntimeStatePanel.tsx";
 import { ServingPanel } from "./ServingPanel.tsx";
 import { ServiceEvents } from "./history/ServiceEvents.tsx";
 import { ServiceHistory } from "./history/ServiceHistory.tsx";
@@ -69,6 +70,7 @@ export function ServiceDetail({
           <div className="grid grid-cols-1 gap-4 @min-detail-2col/detail:grid-cols-2">
             <PlacementPanel detail={d} />
             <ConfigurationPanel detail={d} />
+            <RuntimeStatePanel detail={d} />
             {d.model_info && <ModelPanel model={d.model_info} />}
             {d.serving && (
               <ServingPanel serving={d.serving} runtime={d.runtime} />
