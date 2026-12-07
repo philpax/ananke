@@ -86,14 +86,6 @@ export function ServiceList({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-col gap-2 border-b border-line px-3 py-2.5">
-        <TextInput
-          type="search"
-          size="sm"
-          aria-label={t("services.list.search")}
-          placeholder={t("services.list.searchPlaceholder")}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <SegmentedToggle
             label={t("services.list.sort")}
@@ -111,6 +103,14 @@ export function ServiceList({
             className="text-xs"
           />
         </div>
+        <TextInput
+          type="search"
+          size="sm"
+          aria-label={t("services.list.search")}
+          placeholder={t("services.list.searchPlaceholder")}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
       </div>
       <div
         ref={listRef}
