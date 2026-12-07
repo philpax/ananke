@@ -88,7 +88,7 @@ export function ServiceListRow({
       )}
     >
       <div className="flex min-w-0 items-center gap-1.5">
-        <div className="flex size-control-sm shrink-0 items-center justify-center pointer-coarse:size-touch">
+        <div className="flex size-control-sm shrink-0 items-center justify-center">
           {toggle && (
             <Button
               size="icon-sm"
@@ -101,7 +101,6 @@ export function ServiceListRow({
                 e.stopPropagation();
                 action.run(toggle);
               }}
-              className="pointer-coarse:size-touch"
             >
               <Icon name={toggle} size="3.5" />
             </Button>
@@ -127,7 +126,7 @@ export function ServiceListRow({
           <CopyButton
             value={service.name}
             tabIndex={tabIndex}
-            className="size-control-sm pointer-coarse:size-touch"
+            className="size-control-sm"
           />
           <div className="h-5 min-w-0 flex-1 @max-list-spark/list:hidden">
             <Sparkline
@@ -151,7 +150,7 @@ export function ServiceListRow({
             onFavourite();
           }}
           className={cn(
-            "inline-flex size-control-sm shrink-0 items-center justify-center pointer-coarse:size-touch",
+            "inline-flex size-control-sm shrink-0 items-center justify-center",
             favourite ? "text-warn" : "text-faint hover:text-soft",
           )}
         >
