@@ -36,7 +36,7 @@ describe("Turn", () => {
     );
     expect(screen.getByRole("heading", { name: "qwen" })).toBeVisible();
     expect(screen.getByText("14:30:05")).toBeVisible();
-    expect(screen.getByText("12 in · 3 out · 30.0 tok/s")).toBeVisible();
+    expect(screen.getByText("12 in | 3 out | 30.0 tok/s")).toBeVisible();
   });
 
   it("copies a code block's source with its language shown", async () => {

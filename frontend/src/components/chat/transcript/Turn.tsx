@@ -48,18 +48,17 @@ export function Turn({ message, liveStats }: TurnProps) {
         >
           {user ? t("chat.you") : (message.model ?? t("chat.assistant"))}
         </h2>
+        {!user && stats && <ReplyStats stats={stats} />}
         <time
-          className="font-mono text-xs text-muted"
+          className="ml-auto font-mono text-xs text-muted"
           dateTime={message.timestamp}
           title={message.timestamp}
         >
           {message.timestamp.slice(11, 19)}
         </time>
-        {!user && stats && <ReplyStats stats={stats} />}
         <CopyButton
           value={message.content}
           label={user ? t("chat.copyMessage") : t("chat.copyReply")}
-          className="ml-auto"
         />
       </header>
       <div className="p-3">
@@ -106,6 +105,6 @@ function ReplyStats({ stats }: { readonly stats: StreamStats }) {
       t("chat.tokensPerSecond", { value: formatTokenRate(rates.rate) }),
   ].filter((part) => typeof part === "string");
   return (
-    <span className="font-mono text-xs text-body">{parts.join(" · ")}</span>
+    <span className="font-mono text-xs text-body">{parts.join(" | ")}</span>
   );
 }
