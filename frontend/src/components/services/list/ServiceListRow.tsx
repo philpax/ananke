@@ -1,5 +1,6 @@
-// One service in the list: favourite star, name, state, footprint, tags,
-// a request sparkline, and a start/stop button. A plain click on the row
+// One service in the list: favourite star, name, state, footprint,
+// right-aligned indicator icons, a request sparkline, and a start/stop
+// button. A plain click on the row
 // navigates to the service; the name is also a link, so keyboard focus
 // and new-tab opening go through the anchor. The controls stop
 // propagation so clicking them does not navigate.
@@ -16,7 +17,6 @@ import { Sparkline } from "../../ui/data/Sparkline.tsx";
 import { CopyButton } from "../../ui/feedback/CopyButton.tsx";
 import { Icon } from "../../ui/icon/Icon.tsx";
 import { rowVariants } from "../../ui/layout/rowVariants.ts";
-import { Chip } from "../../ui/status/Chip.tsx";
 import { stateTone } from "../../ui/status/stateTone.ts";
 import { availableActions } from "../detail/serviceActions.ts";
 import { useServiceAction } from "../detail/useServiceAction.ts";
@@ -158,26 +158,53 @@ export function ServiceListRow({
           <Icon name="star" size="3.5" filled={favourite} />
         </button>
         <RowFootprint service={service} />
-        {service.has_mmproj && <Chip tone="vision">vision</Chip>}
-        {service.modality === "embedding" && (
-          <Chip tone="embedding">embedding</Chip>
-        )}
-        {inflight > 0 && (
-          <Chip tone="accent">
-            {t("services.list.inflight", { count: inflight })}
-          </Chip>
-        )}
-        {disabled && service.disabled_reason && (
-          <Chip
-            tone={
-              stateTone("disabled", service.disabled_reason) === "danger"
-                ? "danger"
-                : "neutral"
-            }
-          >
-            {t(`services.disabledReasons.${service.disabled_reason}`)}
-          </Chip>
-        )}
+        <span className="ml-auto flex shrink-0 items-center gap-2 font-mono text-xs text-soft">
+          {service.has_mmproj && (
+            <span className="inline-flex items-center" title="vision">
+              <Icon name="eye" size="3.5" className="text-vision" />
+              <span className="sr-only">vision</span>
+            </span>
+          )}
+          {service.modality === "embedding" && (
+            <span className="inline-flex items-center" title="embedding">
+              <Icon name="scatter" size="3.5" className="text-embedding" />
+              <span className="sr-only">embedding</span>
+            </span>
+          )}
+          {inflight > 0 && (
+            <span
+              className="inline-flex items-center gap-1"
+              title={t("services.list.inflight", { count: inflight })}
+            >
+              <Icon name="events" size="3.5" className="text-accent" />
+              <span aria-hidden="true" className="tabular-nums">
+                {inflight}
+              </span>
+              <span className="sr-only">
+                {t("services.list.inflight", { count: inflight })}
+              </span>
+            </span>
+          )}
+          {disabled && service.disabled_reason && (
+            <span
+              className="inline-flex items-center"
+              title={t(`services.disabledReasons.${service.disabled_reason}`)}
+            >
+              <Icon
+                name="disable"
+                size="3.5"
+                className={
+                  stateTone("disabled", service.disabled_reason) === "danger"
+                    ? "text-danger"
+                    : "text-soft"
+                }
+              />
+              <span className="sr-only">
+                {t(`services.disabledReasons.${service.disabled_reason}`)}
+              </span>
+            </span>
+          )}
+        </span>
         {verdict && (
           <span id={verdictId} className="sr-only">
             {verdict === "does_not_fit"
