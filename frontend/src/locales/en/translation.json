@@ -34,13 +34,7 @@
   },
   "shell": {
     "skipToContent": "Skip to content",
-    "build": "Daemon build {{build}}",
-    "connection": {
-      "open": "Connected",
-      "connecting": "Connecting",
-      "reconnecting": "Reconnecting",
-      "reconnectingDetail": "Reconnecting. Showing the last known state."
-    }
+    "build": "Daemon build {{build}}"
   },
   "band": {
     "cells": "Device memory",
@@ -52,7 +46,6 @@
     "elastic": "elastic",
     "noGpus": "No GPUs",
     "noDevices": "No devices reported.",
-    "uptime": "up {{value}}",
     "summary": {
       "label": "Hardware resources:",
       "gpu": "gpu {{percent}}%",

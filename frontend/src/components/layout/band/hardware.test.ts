@@ -5,7 +5,6 @@ import {
   bandSummary,
   deviceHolders,
   deviceUsage,
-  formatUptime,
   gpuGrid,
   gpuShortId,
   shortDeviceName,
@@ -150,17 +149,6 @@ describe("deviceHolders", () => {
       ]),
     );
     expect(holders.map((r) => r.service)).toEqual(["big", "small"]);
-  });
-});
-
-describe("formatUptime", () => {
-  it.each([
-    [59_000, "59s"],
-    [3_600_000, "1h 0m"],
-    [26 * 3_600_000, "1d 2h"],
-    [40 * 86_400_000, "40d 0h"],
-  ])("%d ms is %s", (ms, text) => {
-    expect(formatUptime(ms)).toBe(text);
   });
 });
 

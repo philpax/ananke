@@ -128,10 +128,9 @@
   --spacing-touch: 2.75rem;
   --spacing-header: 3.5rem;
 
-  /* App shell: the hardware band's height and identity block, and the
-   * navigation rail's width (`h-band`, `w-band-identity`, `w-nav`). */
+  /* App shell: the hardware band's height and the navigation rail's width
+   * (`h-band`, `w-nav`). */
   --spacing-band: 5.5rem;
-  --spacing-band-identity: 19.75rem;
   --spacing-nav: 11rem;
 
   /* Component widths for container queries (`@chart-2:`). */
