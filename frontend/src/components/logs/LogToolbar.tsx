@@ -68,7 +68,7 @@ export function LogToolbar({
         placeholder={t("logs.search")}
         value={search}
         onChange={(e) => onSearch(e.target.value)}
-        className="min-w-0 flex-1 text-xs"
+        className="min-w-0 flex-1 text-xs max-md:order-last max-md:basis-full"
       />
       <Button
         tone={pinned ? "primary" : "neutral"}
