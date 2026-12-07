@@ -14,7 +14,6 @@ import { Button } from "../../ui/button/Button.tsx";
 import { ButtonLink } from "../../ui/button/ButtonLink.tsx";
 import { CopyButton } from "../../ui/feedback/CopyButton.tsx";
 import { Message } from "../../ui/feedback/Message.tsx";
-import { rangeSearch } from "../../ui/form/timeRange.ts";
 import { Icon } from "../../ui/icon/Icon.tsx";
 import { availableActions, canChat, serviceOpenUrl } from "./serviceActions.ts";
 import { useServiceAction } from "./useServiceAction.ts";
@@ -84,77 +83,81 @@ export function DetailHeader({
             {service.description}
           </p>
         )}
-      <div className="flex flex-wrap items-center gap-2">
-        {actions.toggle === "start" && (
+      <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center">
+        <div className="flex flex-wrap gap-2 lg:contents">
+          {actions.toggle === "start" && (
+            <Button
+              tone="start"
+              icon="start"
+              disabled={action.pending}
+              onClick={() => action.run("start")}
+              className={`${TOOLBAR_PADDING} max-lg:flex-1`}
+            >
+              {t("services.actions.start")}
+            </Button>
+          )}
+          {actions.toggle === "stop" && (
+            <Button
+              tone="stop"
+              icon="stop"
+              disabled={action.pending}
+              onClick={() => action.run("stop")}
+              className={`${TOOLBAR_PADDING} max-lg:flex-1`}
+            >
+              {t("services.actions.stop")}
+            </Button>
+          )}
+          {actions.restart && (
+            <Button
+              icon="restart"
+              disabled={action.pending}
+              onClick={() => action.run("restart")}
+              className={`${TOOLBAR_PADDING} max-lg:flex-1`}
+            >
+              {t("services.actions.restart")}
+            </Button>
+          )}
           <Button
-            tone="start"
-            icon="start"
+            icon={actions.power === "enable" ? "power" : "disable"}
             disabled={action.pending}
-            onClick={() => action.run("start")}
-            className={TOOLBAR_PADDING}
+            onClick={() => action.run(actions.power)}
+            className={`${TOOLBAR_PADDING} max-lg:flex-1`}
           >
-            {t("services.actions.start")}
+            {t(`services.actions.${actions.power}`)}
           </Button>
-        )}
-        {actions.toggle === "stop" && (
-          <Button
-            tone="stop"
-            icon="stop"
-            disabled={action.pending}
-            onClick={() => action.run("stop")}
-            className={TOOLBAR_PADDING}
-          >
-            {t("services.actions.stop")}
-          </Button>
-        )}
-        {actions.restart && (
-          <Button
-            icon="restart"
-            disabled={action.pending}
-            onClick={() => action.run("restart")}
-            className={TOOLBAR_PADDING}
-          >
-            {t("services.actions.restart")}
-          </Button>
-        )}
-        <Button
-          icon={actions.power === "enable" ? "power" : "disable"}
-          disabled={action.pending}
-          onClick={() => action.run(actions.power)}
-          className={TOOLBAR_PADDING}
-        >
-          {t(`services.actions.${actions.power}`)}
-        </Button>
-        <span className="ml-auto shrink-0 text-sm text-muted">
+        </div>
+        <span className="ml-auto shrink-0 text-sm text-muted max-lg:hidden">
           {t("serviceDetail.services")}
         </span>
-        <ButtonLink
-          href={serviceOpenUrl(window.location, service.port)}
-          external
-          icon="open"
-          className={TOOLBAR_PADDING}
-        >
-          {t("services.detail.open")}
-        </ButtonLink>
-        {chattable ? (
+        <div className="flex flex-wrap gap-2 lg:contents">
           <ButtonLink
-            icon="chat"
-            to={`/chat?model=${encodeURIComponent(service.name)}`}
-            className={TOOLBAR_PADDING}
+            href={serviceOpenUrl(window.location, service.port)}
+            external
+            icon="open"
+            className={`${TOOLBAR_PADDING} max-lg:flex-1`}
           >
-            {t("serviceDetail.chat")}
+            {t("services.detail.open")}
           </ButtonLink>
-        ) : (
-          <Button
-            icon="chat"
-            disabled
-            title={chatBlockedReason(service, t)}
-            className={TOOLBAR_PADDING}
-          >
-            {t("serviceDetail.chat")}
-            <span className="sr-only">{chatBlockedReason(service, t)}</span>
-          </Button>
-        )}
+          {chattable ? (
+            <ButtonLink
+              icon="chat"
+              to={`/chat?model=${encodeURIComponent(service.name)}`}
+              className={`${TOOLBAR_PADDING} max-lg:flex-1`}
+            >
+              {t("serviceDetail.chat")}
+            </ButtonLink>
+          ) : (
+            <Button
+              icon="chat"
+              disabled
+              title={chatBlockedReason(service, t)}
+              className={`${TOOLBAR_PADDING} max-lg:flex-1`}
+            >
+              {t("serviceDetail.chat")}
+              <span className="sr-only">{chatBlockedReason(service, t)}</span>
+            </Button>
+          )}
+        </div>
       </div>
       {action.error && (
         <Message kind="error" text={action.error} className="py-0" />
