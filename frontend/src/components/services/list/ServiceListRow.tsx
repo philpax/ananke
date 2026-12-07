@@ -16,7 +16,6 @@ import { CopyButton } from "../../ui/feedback/CopyButton.tsx";
 import { Icon } from "../../ui/icon/Icon.tsx";
 import { rowVariants } from "../../ui/layout/rowVariants.ts";
 import { Chip } from "../../ui/status/Chip.tsx";
-import { StatusDot } from "../../ui/status/StatusDot.tsx";
 import { stateTone } from "../../ui/status/stateTone.ts";
 import { availableActions } from "../detail/serviceActions.ts";
 import { useServiceAction } from "../detail/useServiceAction.ts";
@@ -70,7 +69,7 @@ export function ServiceListRow({
   return (
     <li
       className={cn(
-        "group relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 border-b border-line px-2 py-1.5",
+        "group relative flex flex-col border-b border-line px-2 py-1.5",
         rowVariants({
           selected,
           severity:
@@ -80,71 +79,46 @@ export function ServiceListRow({
         }),
       )}
     >
-      <button
-        type="button"
-        aria-pressed={favourite}
-        aria-label={t("services.list.favourite", { name: service.name })}
-        tabIndex={tabIndex}
-        onClick={onFavourite}
-        className={cn(
-          "relative z-10 inline-flex size-6 items-center justify-center pointer-coarse:size-touch",
-          favourite ? "text-warn" : "text-faint hover:text-soft",
-        )}
-      >
-        <Icon name="star" size="3.5" filled={favourite} />
-      </button>
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <Link
-            ref={linkRef}
-            to={href}
-            tabIndex={tabIndex}
-            aria-current={selected ? "page" : undefined}
-            aria-describedby={verdict ? verdictId : undefined}
-            data-service-link=""
-            className={cn(
-              "min-w-0 font-mono text-sm wrap-anywhere after:absolute after:inset-0",
-              verdict === "does_not_fit" ? "text-danger" : "text-ink",
-            )}
-          >
-            {service.name}
-          </Link>
-          <StatusDot state={service.state} reason={service.disabled_reason} />
+      <div className="flex min-w-0 items-center gap-1.5">
+        <div className="relative z-10 flex size-control-sm shrink-0 items-center justify-center pointer-coarse:size-touch">
+          {toggle && (
+            <Button
+              size="icon-sm"
+              tone="quiet"
+              tabIndex={tabIndex}
+              aria-label={t(`services.actions.${toggle}`)}
+              title={t(`services.actions.${toggle}`)}
+              disabled={action.pending}
+              onClick={() => action.run(toggle)}
+              className="pointer-coarse:size-touch"
+            >
+              <Icon name={toggle} size="3.5" />
+            </Button>
+          )}
+        </div>
+        <Link
+          ref={linkRef}
+          to={href}
+          tabIndex={tabIndex}
+          aria-current={selected ? "page" : undefined}
+          aria-describedby={verdict ? verdictId : undefined}
+          data-service-link=""
+          className={cn(
+            "min-w-0 flex-1 font-mono text-sm wrap-anywhere after:absolute after:inset-0",
+            verdict === "does_not_fit" ? "text-danger" : "text-ink",
+          )}
+        >
+          {service.name}
+        </Link>
+      </div>
+      {service.state === "running" && (
+        <div className="flex min-w-0 items-center gap-x-2">
           <CopyButton
             value={service.name}
             tabIndex={tabIndex}
-            className="relative z-10 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"
+            className="relative z-10 size-control-sm pointer-coarse:size-touch"
           />
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-          <RowFootprint service={service} />
-          {service.has_mmproj && <Chip tone="vision">vision</Chip>}
-          {service.modality === "embedding" && (
-            <Chip tone="embedding">embedding</Chip>
-          )}
-          {inflight > 0 && (
-            <Chip tone="accent">
-              {t("services.list.inflight", { count: inflight })}
-            </Chip>
-          )}
-          {disabled && service.disabled_reason && (
-            <Chip
-              tone={
-                stateTone("disabled", service.disabled_reason) === "danger"
-                  ? "danger"
-                  : "neutral"
-              }
-            >
-              {t(`services.disabledReasons.${service.disabled_reason}`)}
-            </Chip>
-          )}
-          {verdict === "does_not_fit" && (
-            <Chip tone="danger">{t("services.list.wontFit")}</Chip>
-          )}
-          {verdict === "needs_eviction" && (
-            <Chip tone="warn">{t("serviceDetail.needsEviction")}</Chip>
-          )}
-          <div className="ml-auto h-5 w-16 shrink-0 @max-list-spark/list:hidden">
+          <div className="h-5 min-w-0 flex-1 @max-list-spark/list:hidden">
             <Sparkline
               data={spark ? [spark.ts, spark.counts] : [[], []]}
               color="series-1"
@@ -153,35 +127,61 @@ export function ServiceListRow({
               xMax={xMax}
             />
           </div>
-          {verdict && (
-            <span id={verdictId} className="sr-only">
-              {verdict === "does_not_fit"
-                ? `${t("serviceDetail.noPlacementFits")} ${shortfalls}`
-                : t("serviceDetail.needsEviction")}
-            </span>
-          )}
         </div>
-      </div>
-      <div className="relative z-10 flex size-control-sm items-center justify-center pointer-coarse:size-touch">
-        {toggle && (
-          <Button
-            size="icon-sm"
-            tone="quiet"
-            tabIndex={tabIndex}
-            aria-label={t(`services.actions.${toggle}`)}
-            title={t(`services.actions.${toggle}`)}
-            disabled={action.pending}
-            onClick={() => action.run(toggle)}
-            className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:size-touch pointer-coarse:opacity-100"
+      )}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+        <button
+          type="button"
+          aria-pressed={favourite}
+          aria-label={t("services.list.favourite", { name: service.name })}
+          tabIndex={tabIndex}
+          onClick={onFavourite}
+          className={cn(
+            "relative z-10 inline-flex size-control-sm shrink-0 items-center justify-center pointer-coarse:size-touch",
+            favourite ? "text-warn" : "text-faint hover:text-soft",
+          )}
+        >
+          <Icon name="star" size="3.5" filled={favourite} />
+        </button>
+        <RowFootprint service={service} />
+        {service.has_mmproj && <Chip tone="vision">vision</Chip>}
+        {service.modality === "embedding" && (
+          <Chip tone="embedding">embedding</Chip>
+        )}
+        {inflight > 0 && (
+          <Chip tone="accent">
+            {t("services.list.inflight", { count: inflight })}
+          </Chip>
+        )}
+        {disabled && service.disabled_reason && (
+          <Chip
+            tone={
+              stateTone("disabled", service.disabled_reason) === "danger"
+                ? "danger"
+                : "neutral"
+            }
           >
-            <Icon name={toggle} size="3.5" />
-          </Button>
+            {t(`services.disabledReasons.${service.disabled_reason}`)}
+          </Chip>
+        )}
+        {verdict === "does_not_fit" && (
+          <Chip tone="danger">{t("services.list.wontFit")}</Chip>
+        )}
+        {verdict === "needs_eviction" && (
+          <Chip tone="warn">{t("serviceDetail.needsEviction")}</Chip>
+        )}
+        {verdict && (
+          <span id={verdictId} className="sr-only">
+            {verdict === "does_not_fit"
+              ? `${t("serviceDetail.noPlacementFits")} ${shortfalls}`
+              : t("serviceDetail.needsEviction")}
+          </span>
         )}
       </div>
       {action.error && (
         <p
           role="alert"
-          className="relative z-10 col-span-3 pl-8 text-xs wrap-anywhere text-danger"
+          className="relative z-10 pl-8 text-xs wrap-anywhere text-danger"
         >
           {action.error}
         </p>
