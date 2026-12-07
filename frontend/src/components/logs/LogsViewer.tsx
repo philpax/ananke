@@ -24,7 +24,7 @@ export function LogsViewer({
 }) {
   const { t } = useTranslation();
   const win = useLogWindow(name, logWindowFor(range));
-  const [stream, setStream] = useState<StreamFilter>("both");
+  const [stream, setStream] = useState<StreamFilter>("all");
   const [search, setSearch] = useState("");
   const [run, setRun] = useState<number | null>(null);
 

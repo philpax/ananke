@@ -14,7 +14,7 @@ function renderToolbar(status: Partial<LogStatus>) {
         lineCount: 3,
         ...status,
       }}
-      stream="both"
+      stream="all"
       onStream={() => {}}
       search=""
       onSearch={() => {}}

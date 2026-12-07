@@ -4,12 +4,12 @@
 import type { LogLine } from "../../api/client.ts";
 
 /** The stream vocabulary the viewer filters on. */
-export type StreamFilter = "both" | "stdout" | "stderr" | "combined";
+export type StreamFilter = "all" | "stdout" | "stderr" | "combined";
 
 /**
  * Apply the viewer's three filters to a line buffer.
  *
- * `both` deliberately means every stream, container `combined` output
+ * `all` deliberately means every stream, container `combined` output
  * included — and asking for `stdout` must not sweep it up, because a
  * container's merged output is not the child's stdout.
  */
@@ -20,7 +20,7 @@ export function filterLines(
   search: string,
 ): readonly LogLine[] {
   let result = lines;
-  if (streamFilter !== "both")
+  if (streamFilter !== "all")
     result = result.filter((l) => l.stream === streamFilter);
   if (runFilter !== null) result = result.filter((l) => l.run_id === runFilter);
   if (search) {

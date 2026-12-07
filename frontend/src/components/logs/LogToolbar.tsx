@@ -112,7 +112,7 @@ export function LogToolbar({
 }
 
 const STREAMS: readonly StreamFilter[] = [
-  "both",
+  "all",
   "stdout",
   "stderr",
   "combined",

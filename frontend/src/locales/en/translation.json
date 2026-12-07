@@ -414,7 +414,7 @@
     "allRuns": "all runs",
     "run": "run {{value}}",
     "lines": "{{value}} lines",
-    "both": "both",
+    "all": "all",
     "stdout": "stdout",
     "stderr": "stderr",
     "combined": "combined",
