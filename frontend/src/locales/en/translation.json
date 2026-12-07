@@ -134,7 +134,6 @@
     },
     "selectService": "Select a service to see its state, placement, and activity.",
     "list": {
-      "shown": "{{shown}} / {{total}} shown",
       "hide": "Hide the service list",
       "show": "Show the service list",
       "search": "Search services",

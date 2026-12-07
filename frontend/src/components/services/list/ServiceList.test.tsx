@@ -33,9 +33,8 @@ function renderList(route = "/") {
 }
 
 describe("ServiceList", () => {
-  it("groups services by state with counts", () => {
+  it("groups services by state", () => {
     renderList();
-    expect(screen.getByText("4 / 4 shown")).toBeInTheDocument();
     const idle = screen.getByRole("list", { name: "idle" });
     expect(within(idle).getAllByRole("listitem")).toHaveLength(2);
     expect(
@@ -60,7 +59,7 @@ describe("ServiceList", () => {
         target: { value: "code" },
       },
     );
-    expect(screen.getByText("1 / 4 shown")).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
     expect(screen.getByRole("link", { name: "qwen" })).toBeInTheDocument();
 
     fireEvent.change(
@@ -73,7 +72,7 @@ describe("ServiceList", () => {
     act(() =>
       screen.getByRole("checkbox", { name: "Favourites only" }).click(),
     );
-    expect(screen.getByText("1 / 4 shown")).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
     expect(screen.getByRole("link", { name: "llama" })).toBeInTheDocument();
   });
 

@@ -104,12 +104,6 @@ export function ServiceList({
             selected={order}
             onChange={setOrder}
           />
-          <p role="status" className="font-mono text-xs text-muted">
-            {t("services.list.shown", {
-              shown: shown.length,
-              total: all.length,
-            })}
-          </p>
           <Checkbox
             label={t("services.list.favouritesOnly")}
             checked={favouritesOnly}
