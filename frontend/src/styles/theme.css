@@ -149,8 +149,10 @@
   --container-list-spark: 20rem;
   --container-detail-2col: 48rem;
   /* The events list lays its rows out as columns under a sticky header
-   * above `events-cols`, and stacks each row's fields below it. */
+   * above `events-cols`, and stacks each row's fields below it. The
+   * service activity table uses the same treatment above `activity-cols`. */
   --container-events-cols: 50rem;
+  --container-activity-cols: 22rem;
 }
 
 /* Breakpoints are replaced rather than extended. `static` always emits
