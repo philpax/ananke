@@ -96,7 +96,6 @@
       "user_disabled": "by operator",
       "auto_restart_loop": "restart loop"
     },
-    "footprintNeeded": "needed",
     "placement": {
       "policy": "Policy",
       "policies": {
