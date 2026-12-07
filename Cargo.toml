@@ -88,7 +88,6 @@ ananke-tracking = { path = "crates/tracking" }
 ananke-time = { path = "crates/time" }
 ananke-tuning = { path = "crates/tuning" }
 ananke-tuning-schema = { path = "crates/tuning-schema" }
-ananke-calibrate = { path = "calibration/crates/calibrate" }
 ananke-dataset = { path = "calibration/crates/dataset" }
 ananke-measure = { path = "calibration/crates/measure" }
 
@@ -112,7 +111,6 @@ toml_edit = { version = "0.22", features = ["serde"] }
 
 # OpenAPI
 utoipa = { version = "5", features = ["axum_extras", "smallvec", "uuid"] }
-utoipa-axum = "0.2"
 
 # Other shared
 tracing = "0.1"
