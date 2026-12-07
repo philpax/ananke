@@ -59,7 +59,7 @@ export function LogsViewer({
         )
       : [];
     const clear = () => setVisible((v) => (v === null ? v : null));
-    if (el === null || rows.length === 0) {
+    if (el === null || lines.length === 0 || rows.length === 0) {
       clear();
       return;
     }
@@ -95,7 +95,7 @@ export function LogsViewer({
         ? v
         : { from: first + 1, to: last + 1 },
     );
-  }, [scrollRef]);
+  }, [scrollRef, lines]);
   useEffect(() => {
     computeVisible();
   }, [lines, computeVisible]);

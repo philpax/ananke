@@ -21,6 +21,15 @@ export type LogStatus = {
 
 export function LogStatusBar({ status }: { readonly status: LogStatus }) {
   const { t } = useTranslation();
+  // Nothing loaded, filtered, or in view: the bar would be an empty strip.
+  const empty =
+    !status.fixed &&
+    status.from === null &&
+    status.to === null &&
+    status.skipped === 0 &&
+    !status.truncated &&
+    status.visible === null;
+  if (empty) return null;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-4 py-1.5 text-xs text-muted">
       {status.fixed && <span>{t("logs.selectedRange")}</span>}
