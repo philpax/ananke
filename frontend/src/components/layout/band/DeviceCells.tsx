@@ -44,7 +44,7 @@ export function DeviceCells({
       role="group"
       aria-label={t("band.cells")}
       className={cn(
-        "flex overflow-x-auto bg-sunken md:size-full md:max-w-band-cells",
+        "flex overflow-x-auto bg-sunken md:size-full",
         stale && "opacity-60",
       )}
     >
