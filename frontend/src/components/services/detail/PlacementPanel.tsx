@@ -10,6 +10,7 @@ import type {
   PlacementPreview,
   ServiceDetail,
 } from "../../../api/client.ts";
+import { useDeviceName } from "../../../api/hooks.ts";
 import { formatBytes } from "../../../util.ts";
 import { FactList } from "../../ui/data/FactList.tsx";
 import { MemoryBar } from "../../ui/data/MemoryBar.tsx";
@@ -128,12 +129,15 @@ function PlacementBar({
   readonly needsEviction: boolean;
 }) {
   const { t } = useTranslation();
+  const deviceName = useDeviceName();
   const { bytes, max_bytes, used_by_others_bytes, total_bytes } = device;
   const canGrow = max_bytes > bytes;
   return (
     <div className="text-xs">
       <div className="flex items-center justify-between gap-2 font-mono">
-        <DeviceLabel id={device.device} />
+        <DeviceLabel
+          device={{ id: device.device, name: deviceName(device.device) }}
+        />
         <span className="text-muted">
           {formatBytes(bytes)}
           {canGrow && <>&ndash;{formatBytes(max_bytes)}</>}

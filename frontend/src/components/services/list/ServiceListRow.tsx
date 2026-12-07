@@ -102,7 +102,6 @@ export function ServiceListRow({
             aria-current={selected ? "page" : undefined}
             aria-describedby={verdict ? verdictId : undefined}
             data-service-link=""
-            title={service.description ?? undefined}
             className={cn(
               "min-w-0 font-mono text-sm wrap-anywhere after:absolute after:inset-0",
               verdict === "does_not_fit" ? "text-danger" : "text-ink",

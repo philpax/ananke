@@ -1,12 +1,18 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { serviceDetail } from "../../../test/fixtures.ts";
+import { installLiveFakes, renderLive } from "../../../test/renderLive.tsx";
 import { PlacementPanel } from "./PlacementPanel.tsx";
 
 describe("PlacementPanel", () => {
+  beforeEach(() => {
+    installLiveFakes();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
   it("shows a tensor split's constraints and the preview verdict", () => {
-    render(
+    renderLive(
       <PlacementPanel
         detail={serviceDetail({
           placement: {
@@ -41,7 +47,7 @@ describe("PlacementPanel", () => {
   });
 
   it("names each device that falls short", () => {
-    render(
+    renderLive(
       <PlacementPanel
         detail={serviceDetail({
           placement_preview: {

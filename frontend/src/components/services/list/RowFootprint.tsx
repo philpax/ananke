@@ -2,6 +2,7 @@
 // hide it along with the sparkline.
 
 import type { ServiceSummary } from "../../../api/client.ts";
+import { useDeviceName } from "../../../api/hooks.ts";
 import { formatBytes } from "../../../util.ts";
 import { DeviceLabel } from "../../ui/device/DeviceLabel.tsx";
 
@@ -10,6 +11,7 @@ export function RowFootprint({
 }: {
   readonly service: ServiceSummary;
 }) {
+  const deviceName = useDeviceName();
   const devices = service.footprint_devices ?? [];
   if (devices.length === 0) return null;
   return (
@@ -19,7 +21,12 @@ export function RowFootprint({
           key={d.device}
           className="inline-flex shrink-0 items-center gap-1.5"
         >
-          <DeviceLabel id={d.device} />
+          {/* Lifted above the row's stretched link overlay so the glyph's
+              tooltip gets the hover; the bytes beside it still navigate. */}
+          <DeviceLabel
+            device={{ id: d.device, name: deviceName(d.device) }}
+            className="relative z-10"
+          />
           {formatBytes(d.bytes)}
         </span>
       ))}

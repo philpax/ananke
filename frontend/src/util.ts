@@ -26,6 +26,12 @@ export function formatParameterCount(n: number): string {
   return `${n}`;
 }
 
+/// Drops the vendor and consumer-line prefix: "NVIDIA GeForce RTX 4090"
+/// becomes "RTX 4090".
+export function shortDeviceName(name: string): string {
+  return name.replace(/^NVIDIA\s+(?:GeForce\s+)?/, "").trim() || name;
+}
+
 export function formatDuration(ms: number): string {
   if (ms < 1) return "0ms";
   if (ms < 1000) return `${Math.round(ms)}ms`;

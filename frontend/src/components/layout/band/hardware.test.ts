@@ -5,7 +5,6 @@ import {
   bandSummary,
   deviceHolders,
   deviceUsage,
-  shortDeviceName,
   splitDevices,
   usageTone,
 } from "./hardware.ts";
@@ -122,15 +121,5 @@ describe("deviceHolders", () => {
       ]),
     );
     expect(holders.map((r) => r.service)).toEqual(["big", "small"]);
-  });
-});
-
-describe("shortDeviceName", () => {
-  it("drops the vendor and consumer line", () => {
-    expect(shortDeviceName("NVIDIA GeForce RTX 4090")).toBe("RTX 4090");
-  });
-
-  it("keeps a name with no known prefix", () => {
-    expect(shortDeviceName("CPU")).toBe("CPU");
   });
 });

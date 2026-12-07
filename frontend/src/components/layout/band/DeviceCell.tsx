@@ -9,18 +9,13 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { DeviceSummary } from "../../../api/client.ts";
-import { formatBytes } from "../../../util.ts";
+import { formatBytes, shortDeviceName } from "../../../util.ts";
 import { cn } from "../../ui/cn.ts";
 import { DeviceLabel } from "../../ui/device/DeviceLabel.tsx";
 import { MemoryBar } from "../../ui/data/MemoryBar.tsx";
 import { Chip } from "../../ui/status/Chip.tsx";
 import { toneText } from "../../ui/tone.ts";
-import {
-  deviceHolders,
-  deviceUsage,
-  shortDeviceName,
-  usageTone,
-} from "./hardware.ts";
+import { deviceHolders, deviceUsage, usageTone } from "./hardware.ts";
 
 type DeviceCellProps = {
   readonly device: DeviceSummary;
@@ -63,7 +58,7 @@ export function DeviceCell({
           className="flex min-w-0 items-center gap-2 text-xs"
         >
           <DeviceLabel
-            id={device.id}
+            device={{ id: device.id, name }}
             className="shrink-0 font-mono font-bold"
           />
           <span className="truncate text-soft">{name}</span>
@@ -98,7 +93,7 @@ export function DeviceCell({
         )}
       >
         <p className="flex flex-wrap items-center gap-x-1 font-semibold text-ink">
-          <DeviceLabel id={device.id} /> · {device.name}
+          <DeviceLabel device={{ id: device.id }} /> · {device.name}
         </p>
         <p className="text-soft">{usageText}</p>
         {holders.length === 0 ? (

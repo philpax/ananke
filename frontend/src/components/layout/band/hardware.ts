@@ -94,12 +94,6 @@ export function bandSummary({ gpus, cpu }: BandDevices): BandSummary {
   };
 }
 
-/// Drops the vendor and consumer-line prefix: "NVIDIA GeForce RTX 4090"
-/// becomes "RTX 4090".
-export function shortDeviceName(name: string): string {
-  return name.replace(/^NVIDIA\s+(?:GeForce\s+)?/, "").trim() || name;
-}
-
 /// Services holding memory on a device, largest first.
 export function deviceHolders(
   device: DeviceSummary,
