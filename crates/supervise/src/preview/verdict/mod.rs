@@ -50,8 +50,7 @@ pub fn preview_placement(
         table,
         corrections,
         false,
-    )
-    .ok();
+    );
     let optimistic = placement::pack_corrected(
         est,
         &placement_inputs(svc),
@@ -72,14 +71,18 @@ pub fn preview_placement(
         true,
     );
 
-    let verdict = if running || strict.is_some() {
+    let verdict = if running {
         FitVerdict::Fits
     } else {
-        match &on_empty {
-            Ok(_) => FitVerdict::NeedsEviction,
-            Err(e) => does_not_fit(e),
+        match (&strict, &on_empty) {
+            (Ok(_), _) => FitVerdict::Fits,
+            // The strict pack failed on currently-free memory; its error names
+            // the devices where eviction would make room.
+            (Err(strict_err), Ok(_)) => needs_eviction(strict_err),
+            (_, Err(e)) => does_not_fit(e),
         }
     };
+    let strict = strict.ok();
     let on_empty = on_empty.ok();
 
     // Prefer the strict allocation (what it would actually get now), then the
@@ -127,21 +130,21 @@ pub fn preview_override_placement(
         })
         .collect();
 
-    let fits_now =
-        placement::check_command_placement_override(&placement_inputs(svc), snapshot, table, false)
-            .is_ok();
+    let strict =
+        placement::check_command_placement_override(&placement_inputs(svc), snapshot, table, false);
     let on_empty = placement::check_command_placement_override(
         &placement_inputs(svc),
         snapshot,
         &AllocationTable::new(),
         true,
     );
-    let verdict = if running || fits_now {
+    let verdict = if running {
         FitVerdict::Fits
     } else {
-        match &on_empty {
-            Ok(()) => FitVerdict::NeedsEviction,
-            Err(e) => does_not_fit(e),
+        match (&strict, &on_empty) {
+            (Ok(()), _) => FitVerdict::Fits,
+            (Err(strict_err), Ok(())) => needs_eviction(strict_err),
+            (_, Err(e)) => does_not_fit(e),
         }
     };
 
@@ -205,7 +208,15 @@ pub fn preview_command_placement(
     let verdict = if running || strict.is_some() {
         FitVerdict::Fits
     } else if on_empty.is_some() {
-        FitVerdict::NeedsEviction
+        needs_eviction(&PackError::WeightsDoNotFit {
+            shortfalls: placement::command_gpu_shortfalls(
+                &placement_inputs(svc),
+                snapshot,
+                table,
+                min_mb,
+                false,
+            ),
+        })
     } else {
         // No allowed GPU could host `min_mb` even on bare hardware, so report
         // each one's headroom against the ask.
@@ -241,14 +252,26 @@ pub fn preview_command_placement(
 /// point the operator at the GPUs by implication.
 fn does_not_fit(err: &PackError) -> FitVerdict {
     FitVerdict::DoesNotFit {
-        shortfalls: err
-            .shortfalls()
-            .into_iter()
-            .map(|s| DeviceShortfall {
-                device: s.device.as_display(),
-                requested_bytes: s.requested_bytes,
-                available_bytes: s.available_bytes,
-            })
-            .collect(),
+        shortfalls: wire_shortfalls(err),
     }
+}
+
+/// The same shortfalls, for a service that fits once lower-priority peers
+/// make room: the devices where currently-free memory came up short.
+fn needs_eviction(err: &PackError) -> FitVerdict {
+    FitVerdict::NeedsEviction {
+        shortfalls: wire_shortfalls(err),
+    }
+}
+
+/// The wire form of a packer failure's per-device shortfalls.
+fn wire_shortfalls(err: &PackError) -> Vec<DeviceShortfall> {
+    err.shortfalls()
+        .into_iter()
+        .map(|s| DeviceShortfall {
+            device: s.device.as_display(),
+            requested_bytes: s.requested_bytes,
+            available_bytes: s.available_bytes,
+        })
+        .collect()
 }

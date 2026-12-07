@@ -32,7 +32,7 @@ describe("PlacementPanel", () => {
                 total_bytes: 8 * 1024 ** 3,
               },
             ],
-            verdict: { kind: "needs_eviction" },
+            verdict: { kind: "needs_eviction", shortfalls: [] },
             expert_offload_bytes: 0,
             expert_offload_layers: 0,
           },

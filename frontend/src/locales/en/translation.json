@@ -151,7 +151,6 @@
       "favourite": "Favourite {{name}}",
       "inflight_one": "{{count}} in flight",
       "inflight_other": "{{count}} in flight",
-      "wontFit": "won't fit",
       "resize": "Resize the service list",
       "resizeHint": "Drag or use the arrow keys to resize; Enter hides the list."
     }

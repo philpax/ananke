@@ -178,12 +178,6 @@ export function ServiceListRow({
             {t(`services.disabledReasons.${service.disabled_reason}`)}
           </Chip>
         )}
-        {verdict === "does_not_fit" && (
-          <Chip tone="danger">{t("services.list.wontFit")}</Chip>
-        )}
-        {verdict === "needs_eviction" && (
-          <Chip tone="warn">{t("serviceDetail.needsEviction")}</Chip>
-        )}
         {verdict && (
           <span id={verdictId} className="sr-only">
             {verdict === "does_not_fit"

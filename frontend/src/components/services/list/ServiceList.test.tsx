@@ -108,6 +108,40 @@ describe("ServiceList", () => {
     expect(screen.getByText("probe")).toBeInTheDocument();
   });
 
+  it("colour-codes the memory that won't fit instead of badgeing it", () => {
+    renderLive(<ServiceList selected={undefined} onHide={() => {}} />, {
+      route: "/",
+      services: [
+        service("tight", "idle", {
+          footprint_devices: [
+            { device: "cpu", bytes: 1024 },
+            { device: "gpu:0", bytes: 2048 },
+          ],
+          fit_verdict: {
+            kind: "does_not_fit",
+            shortfalls: [
+              {
+                device: "gpu:0",
+                available_bytes: 1024,
+                requested_bytes: 2048,
+              },
+            ],
+          },
+        }),
+      ],
+    });
+    const row = screen.getByRole("link", { name: "tight" }).closest("li");
+    expect(screen.queryByText("won't fit")).not.toBeInTheDocument();
+    expect(screen.queryByText("needs eviction")).not.toBeInTheDocument();
+
+    const gpu = within(row ?? document.body).getByText("gpu:0");
+    const gpuEntry = gpu.parentElement?.parentElement ?? document.body;
+    expect(gpuEntry).toHaveClass("text-danger");
+    const cpu = within(row ?? document.body).getByText("cpu");
+    const cpuEntry = cpu.parentElement?.parentElement ?? document.body;
+    expect(cpuEntry).not.toHaveClass("text-danger");
+  });
+
   it("carries the time range into service links", () => {
     renderList("/?range=6h");
     expect(screen.getByRole("link", { name: "qwen" })).toHaveAttribute(

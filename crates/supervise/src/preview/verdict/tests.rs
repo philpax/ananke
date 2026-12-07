@@ -136,7 +136,21 @@ fn placement_needs_eviction_when_free_is_low() {
         false,
         Corrections::NEUTRAL,
     );
-    assert_eq!(out.verdict, FitVerdict::NeedsEviction);
+    let shortfalls = needs_eviction_shortfalls(&out.verdict);
+    assert!(
+        !shortfalls.is_empty(),
+        "needs-eviction names the devices where free memory came up short"
+    );
+    assert!(
+        shortfalls
+            .iter()
+            .all(|s| s.device == "gpu:0" || s.device == "gpu:1"),
+        "shortfalls name the snapshot's GPUs, got {:?}",
+        shortfalls
+            .iter()
+            .map(|s| s.device.as_str())
+            .collect::<Vec<_>>()
+    );
     assert!(
         !out.devices.is_empty(),
         "needs-eviction still shows where it would land"
@@ -254,7 +268,15 @@ fn override_placement_uses_override_and_checks_fit() {
 
     // Cards nearly full: fits the hardware but not currently-free VRAM.
     let tight = preview_override_placement(&svc, &gpus_with_free(1), &table, false);
-    assert_eq!(tight.verdict, FitVerdict::NeedsEviction);
+    let shortfalls = needs_eviction_shortfalls(&tight.verdict);
+    assert_eq!(
+        shortfalls
+            .iter()
+            .map(|s| s.device.as_str())
+            .collect::<Vec<_>>(),
+        vec!["gpu:1"],
+        "the override's declared GPU is the device that came up short"
+    );
 
     // A running override service is always reported as fitting.
     let live = preview_override_placement(&svc, &gpus_with_free(1), &table, true);
@@ -313,4 +335,43 @@ fn override_placement_too_large_does_not_fit() {
     assert_eq!(shortfalls[0].device, "gpu:0");
     assert_eq!(shortfalls[0].requested_bytes, 30_000 * 1024 * 1024);
     assert_eq!(shortfalls[0].available_bytes, 24 << 30);
+}
+
+#[test]
+fn command_placement_needs_eviction_names_both_gpus() {
+    let mut svc = minimal_command_service(
+        "comfy",
+        vec!["comfyui-start".into(), "--port".into(), "${port}".into()],
+    );
+    svc.placement_override.clear();
+    svc.placement_policy = PlacementPolicy::GpuOnly;
+    svc.allocation_mode = AllocationMode::Static { reserve_mb: 2048 };
+
+    // 1 GiB free per card: the 2 GiB reservation fits neither card's free
+    // memory but fits the hardware, so eviction is what makes room.
+    let out = preview_command_placement(&svc, &gpus_with_free(1), &AllocationTable::new(), false)
+        .expect("a reserving command service has a placement");
+
+    let shortfalls = needs_eviction_shortfalls(&out.verdict);
+    assert_eq!(
+        shortfalls
+            .iter()
+            .map(|s| s.device.as_str())
+            .collect::<Vec<_>>(),
+        vec!["gpu:0", "gpu:1"],
+        "both GPUs are named: each could offer only its free memory"
+    );
+    assert!(
+        shortfalls.iter().all(|s| s.available_bytes == 1 << 30),
+        "each GPU's available figure is its currently-free memory"
+    );
+}
+
+/// The wire shortfalls of a `needs_eviction` verdict; panics on any other
+/// verdict so a wrong one fails loudly.
+fn needs_eviction_shortfalls(verdict: &FitVerdict) -> Vec<DeviceShortfall> {
+    match verdict {
+        FitVerdict::NeedsEviction { shortfalls } => shortfalls.clone(),
+        other => panic!("expected needs_eviction, got {other:?}"),
+    }
 }

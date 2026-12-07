@@ -18,7 +18,14 @@ pub enum FitVerdict {
     Fits,
     /// Fits within the hardware, but currently-free memory is insufficient, so
     /// the daemon would reclaim or evict lower-priority peers to make room.
-    NeedsEviction,
+    /// `shortfalls` names the devices where currently-free memory came up
+    /// short, so a caller can colour-code them instead of just reporting the
+    /// verdict.
+    NeedsEviction {
+        /// The devices where currently-free memory came up short, and by how
+        /// much.
+        shortfalls: Vec<DeviceShortfall>,
+    },
     /// No placement is possible under current conditions, even with every other
     /// service gone. `shortfalls` names the devices that came up short and by
     /// how much. Empty when there is no device to point at: a configuration
