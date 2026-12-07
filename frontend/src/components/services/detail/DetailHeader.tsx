@@ -3,7 +3,6 @@
 // with any failure shown under them.
 
 import { useTranslation } from "react-i18next";
-import { Link, useLocation } from "react-router-dom";
 
 import type {
   DisableReason,
@@ -47,22 +46,12 @@ export function DetailHeader({
   readonly titleId: string;
 }) {
   const { t } = useTranslation();
-  const { search } = useLocation();
   const action = useServiceAction(service.name);
   const actions = availableActions(service.state);
   const chattable = canChat(service);
 
   return (
     <header className="sticky top-0 z-10 flex flex-col gap-2 border-b border-line-strong bg-detail px-4 py-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Link
-          to={`/${rangeSearch(search)}`}
-          className="inline-flex items-center gap-1 text-sm text-soft hover:text-ink lg:hidden"
-        >
-          <Icon name="back" size="3.5" />
-          {t("services.detail.allServices")}
-        </Link>
-      </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <h1
           id={titleId}

@@ -14,8 +14,10 @@ import { useLocation } from "react-router-dom";
 
 import { useServices } from "../../api/hooks.ts";
 import { Button } from "../ui/button/Button.tsx";
+import { ButtonLink } from "../ui/button/ButtonLink.tsx";
 import { cn } from "../ui/cn.ts";
 import { PageHeader } from "../ui/layout/PageHeader.tsx";
+import { rangeSearch } from "../ui/form/timeRange.ts";
 import { serviceFromPath } from "../layout/nav/navigation.ts";
 import { SelectServiceEmpty } from "./SelectServiceEmpty.tsx";
 import { ServiceDetail } from "./detail/ServiceDetail.tsx";
@@ -25,7 +27,7 @@ import { useListPane } from "./pane/useListPane.ts";
 
 export function ServicesView() {
   const { t } = useTranslation();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const selected = serviceFromPath(pathname);
   const services = useServices();
   const pane = useListPane();
@@ -62,6 +64,18 @@ export function ServicesView() {
             onClick={pane.hidden ? browse : hide}
             className="max-lg:hidden"
           />
+        }
+        actions={
+          selected !== undefined ? (
+            <ButtonLink
+              to={`/${rangeSearch(search)}`}
+              tone="neutral"
+              icon="back"
+              className="lg:hidden"
+            >
+              {t("services.detail.allServices")}
+            </ButtonLink>
+          ) : undefined
         }
       />
       <div className="flex min-h-0 flex-1">
