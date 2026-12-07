@@ -10,10 +10,8 @@ import type { ServiceSummary } from "../../../api/client.ts";
 import { useServiceDetail } from "../../../api/hooks.ts";
 import { LogsViewer } from "../../logs/LogsViewer.tsx";
 import { Message } from "../../ui/feedback/Message.tsx";
-import { TimeRangeSelect } from "../../ui/form/TimeRangeSelect.tsx";
 import { useResolvedRange, useTimeRange } from "../../ui/form/useTimeRange.ts";
 import { Panel } from "../../ui/layout/Panel.tsx";
-import { SectionHeading } from "../../ui/layout/SectionHeading.tsx";
 import { ConfigurationPanel } from "./ConfigurationPanel.tsx";
 import { DetailHeader, type HeaderService } from "./DetailHeader.tsx";
 import { EstimatePanel } from "./EstimatePanel.tsx";
@@ -81,14 +79,13 @@ export function ServiceDetail({
             </div>
           </div>
         )}
-        <SectionHeading
-          className="flex flex-wrap items-center gap-2 pt-2"
-          actions={<TimeRangeSelect value={range} onChange={setRange} />}
-        >
-          {t("services.detail.activity")}
-        </SectionHeading>
         {d?.modality !== "embedding" && (
-          <ServiceHistory name={name} range={range} resolved={resolved} />
+          <ServiceHistory
+            name={name}
+            range={range}
+            resolved={resolved}
+            onRangeChange={setRange}
+          />
         )}
         <ServiceEvents name={name} resolved={resolved} />
         <Panel heading={t("serviceDetail.logs")} padding="none">
