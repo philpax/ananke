@@ -26,21 +26,24 @@ export function FleetSummary({
   return (
     <section
       aria-label={t("stats.totals")}
-      className="grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] gap-4 border border-line bg-panel p-4"
+      className="grid grid-cols-[repeat(auto-fit,minmax(7rem,1fr))] border border-line bg-panel"
     >
       {services && (
         <Stat
+          className="-mr-px -mb-px border-r border-b border-line p-4"
           size="xl"
           label={t("stats.runningServices")}
           value={`${services.running} / ${services.total}`}
         />
       )}
       <Stat
+        className="-mr-px -mb-px border-r border-b border-line p-4"
         size="xl"
         label={t("stats.requests")}
         value={known(summary.requests.toLocaleString())}
       />
       <Stat
+        className="-mr-px -mb-px border-r border-b border-line p-4"
         size="xl"
         label={t("stats.errors")}
         value={
@@ -50,16 +53,19 @@ export function FleetSummary({
         }
       />
       <Stat
+        className="-mr-px -mb-px border-r border-b border-line p-4"
         size="xl"
         label={t("stats.tokensIn")}
         value={known(summary.inputTokens.toLocaleString())}
       />
       <Stat
+        className="-mr-px -mb-px border-r border-b border-line p-4"
         size="xl"
         label={t("stats.tokensOut")}
         value={known(summary.outputTokens.toLocaleString())}
       />
       <Stat
+        className="-mr-px -mb-px border-r border-b border-line p-4"
         size="xl"
         label={t("stats.avgLatency")}
         value={known(
@@ -72,11 +78,13 @@ export function FleetSummary({
       {summary.hasSplitTps && (
         <>
           <Stat
+            className="-mr-px -mb-px border-r border-b border-line p-4"
             size="xl"
             label={t("stats.avgTpsIn")}
             value={known(rate(summary.avgInputTps))}
           />
           <Stat
+            className="-mr-px -mb-px border-r border-b border-line p-4"
             size="xl"
             label={t("stats.avgTpsOut")}
             value={known(rate(summary.avgOutputTps))}
@@ -84,6 +92,7 @@ export function FleetSummary({
         </>
       )}
       <Stat
+        className="-mr-px -mb-px border-r border-b border-line p-4"
         size="xl"
         label={t("stats.avgTpsEffective")}
         value={known(rate(summary.avgEffectiveTps))}
