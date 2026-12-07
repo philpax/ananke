@@ -70,6 +70,25 @@ describe("HardwareBand", () => {
     expect(gpu1).toHaveAccessibleDescription(/No services hold memory here\./);
   });
 
+  it("shows a cell's holder list while the pointer is over it or it is focused", () => {
+    renderLive(<HardwareBand />, { devices: DEVICES });
+    const gpu0 = cells().getByRole("group", { name: "gpu:0 RTX 4090" });
+    const tip = document.getElementById(
+      gpu0.getAttribute("aria-describedby") ?? "",
+    );
+    expect(tip).toHaveClass("md:invisible");
+
+    act(() => fireEvent.mouseEnter(gpu0.parentElement ?? document.body));
+    expect(tip).not.toHaveClass("md:invisible");
+    act(() => fireEvent.mouseLeave(gpu0.parentElement ?? document.body));
+    expect(tip).toHaveClass("md:invisible");
+
+    act(() => gpu0.focus());
+    expect(tip).not.toHaveClass("md:invisible");
+    act(() => gpu0.blur());
+    expect(tip).toHaveClass("md:invisible");
+  });
+
   it("reports a failed device query", async () => {
     vi.stubGlobal(
       "fetch",
