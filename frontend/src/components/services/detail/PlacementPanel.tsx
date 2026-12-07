@@ -13,6 +13,7 @@ import type {
 import { formatBytes } from "../../../util.ts";
 import { FactList } from "../../ui/data/FactList.tsx";
 import { MemoryBar } from "../../ui/data/MemoryBar.tsx";
+import { DeviceLabel } from "../../ui/device/DeviceLabel.tsx";
 import { Panel } from "../../ui/layout/Panel.tsx";
 import { Chip } from "../../ui/status/Chip.tsx";
 import type { Tone } from "../../ui/tone.ts";
@@ -131,8 +132,8 @@ function PlacementBar({
   const canGrow = max_bytes > bytes;
   return (
     <div className="text-xs">
-      <div className="flex items-baseline justify-between gap-2 font-mono">
-        <span className="text-ink">{device.device}</span>
+      <div className="flex items-center justify-between gap-2 font-mono">
+        <DeviceLabel id={device.device} />
         <span className="text-muted">
           {formatBytes(bytes)}
           {canGrow && <>&ndash;{formatBytes(max_bytes)}</>}

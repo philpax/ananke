@@ -136,12 +136,8 @@
   /* Component widths for container queries (`@chart-2:`). */
   --container-chart-2: 47.5rem;
   --container-chart-3: 82.5rem;
-  /* The band's cell area stops growing here, and a device cell switches
-   * from compact to full above `cell-full` and to dense below
-   * `cell-dense` (`@min-cell-full/cell:`). */
+  /* The band's cell area stops growing here. */
   --container-band-cells: 70rem;
-  --container-cell-full: 13rem;
-  --container-cell-dense: 8.75rem;
   /* The services list shows sparklines and device chips above
    * `list-spark`; the service detail goes two panels across above
    * `detail-2col`. Both panes resize, so these are container widths. */

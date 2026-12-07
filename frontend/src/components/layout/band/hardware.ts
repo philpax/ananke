@@ -1,9 +1,9 @@
 // Pure logic behind the hardware band: what a device's memory adds up to,
-// how the GPU grid is shaped for a given count, and the one-line summary
-// shown on narrow screens. Nothing here measures the page; the cells pick
-// their own presentation with container queries.
+// which devices the band shows and in which order, and the one-line
+// summary shown on narrow screens.
 
 import type { DeviceReservation, DeviceSummary } from "../../../api/client.ts";
+import { parseDeviceId } from "../../ui/device/deviceId.ts";
 import type { Tone } from "../../ui/tone.ts";
 
 export type DeviceUsage = {
@@ -48,14 +48,12 @@ export type BandDevices = {
 /// GPUs in index order, then host memory. Anything else is ignored.
 export function splitDevices(devices: readonly DeviceSummary[]): BandDevices {
   const gpus = devices
-    .filter((d) => d.id.startsWith(GPU_PREFIX))
+    .filter((d) => parseDeviceId(d.id)?.kind === "gpu")
     .toSorted((a, b) => gpuIndex(a.id) - gpuIndex(b.id));
-  return { gpus, cpu: devices.find((d) => d.id === CPU_ID) };
-}
-
-/// The index alone, for a dense cell's label: "gpu:3" becomes "3".
-export function gpuShortId(id: string): string {
-  return id.startsWith(GPU_PREFIX) ? id.slice(GPU_PREFIX.length) : id;
+  return {
+    gpus,
+    cpu: devices.find((d) => parseDeviceId(d.id)?.kind === "cpu"),
+  };
 }
 
 /// When the busiest GPU is this many points above the mean, the summary
@@ -111,12 +109,9 @@ export function deviceHolders(
   );
 }
 
-const GPU_PREFIX = "gpu:";
-const CPU_ID = "cpu";
-
 function gpuIndex(id: string): number {
-  const index = Number(id.slice(GPU_PREFIX.length));
-  return Number.isFinite(index) ? index : Number.MAX_SAFE_INTEGER;
+  const parsed = parseDeviceId(id);
+  return parsed?.kind === "gpu" ? parsed.index : Number.MAX_SAFE_INTEGER;
 }
 
 function summariseGpus(mean: number, max: number): BandSummary["gpu"] {

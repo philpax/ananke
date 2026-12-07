@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import type { ServiceSummary } from "../../../api/client.ts";
 import { formatBytes } from "../../../util.ts";
-import { deviceSeries, type SeriesColor } from "../../ui/chart/series.ts";
+import { DeviceLabel } from "../../ui/device/DeviceLabel.tsx";
 
 export function RowFootprint({
   service,
@@ -18,18 +18,19 @@ export function RowFootprint({
   const needed = service.fit_verdict?.kind === "does_not_fit";
   const devices = service.footprint_devices ?? [];
   return (
-    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 font-mono text-xs text-soft">
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 font-mono text-xs text-soft">
       <span className="shrink-0">
         {formatBytes(service.footprint_bytes)}
         {needed && ` ${t("services.footprintNeeded")}`}
       </span>
       {devices.length > 0 && (
-        <span className="flex min-w-0 flex-wrap gap-x-2 @max-list-spark/list:hidden">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 @max-list-spark/list:hidden">
           {devices.map((d) => (
-            <span key={d.device} className="shrink-0">
-              <span className={DEVICE_TEXT[deviceSeries(d.device)]}>
-                {d.device.replace(":", "")}
-              </span>{" "}
+            <span
+              key={d.device}
+              className="inline-flex shrink-0 items-center gap-1.5"
+            >
+              <DeviceLabel id={d.device} />
               {formatBytes(d.bytes)}
             </span>
           ))}
@@ -38,17 +39,3 @@ export function RowFootprint({
     </span>
   );
 }
-
-// Literal classes so Tailwind generates each one.
-const DEVICE_TEXT: Readonly<Record<SeriesColor, string>> = {
-  "series-1": "text-series-1",
-  "series-2": "text-series-2",
-  "series-3": "text-series-3",
-  "series-4": "text-series-4",
-  "series-5": "text-series-5",
-  "series-6": "text-series-6",
-  "device-cpu": "text-device-cpu",
-  ok: "text-ok",
-  warn: "text-warn",
-  danger: "text-danger",
-};

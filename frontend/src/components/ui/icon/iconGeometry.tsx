@@ -12,6 +12,8 @@ export type IconName =
   | "stats"
   | "config"
   | "mark"
+  | "cpu"
+  | "gpu"
   | "copy"
   | "check"
   | "star"
@@ -98,6 +100,27 @@ export const ICON_GEOMETRY: Readonly<Record<IconName, IconGeometry>> = {
         <circle cx="12" cy="12" r="8" />
         <circle cx="12" cy="12" r="2.3" fill="currentColor" stroke="none" />
         <path d="M12 1.5v4M12 18.5v4" strokeLinecap="round" />
+      </>
+    ),
+  },
+  cpu: {
+    strokeWidth: STROKE,
+    strokeLinecap: "round",
+    shape: (
+      <>
+        <rect x="6.5" y="6.5" width="11" height="11" />
+        <rect x="10" y="10" width="4" height="4" />
+        <path d="M10 6.5V4M14 6.5V4M10 17.5V20M14 17.5V20M6.5 10H4M6.5 14H4M17.5 10H20M17.5 14H20" />
+      </>
+    ),
+  },
+  gpu: {
+    strokeWidth: STROKE,
+    shape: (
+      <>
+        <rect x="3" y="6.5" width="18" height="11" />
+        <circle cx="8.5" cy="12" r="3.25" />
+        <path d="M14.5 10.5h3.5M14.5 13.5h3.5" strokeLinecap="round" />
       </>
     ),
   },

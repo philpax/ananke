@@ -2,6 +2,8 @@
 // resolves it against the live theme, and the sparkline maps it to
 // utility classes, so no component holds a hex value.
 
+import { parseDeviceId } from "../device/deviceId.ts";
+
 export type SeriesColor =
   | "series-1"
   | "series-2"
@@ -31,8 +33,8 @@ export function categorical(i: number): SeriesColor {
 /// A stable colour per device: `gpu:N` cycles through the first five
 /// series, so GPU 0 is the accent; the CPU has its own neutral.
 export function deviceSeries(id: string): SeriesColor {
-  const gpu = /^gpu:(\d+)$/.exec(id);
-  if (gpu?.[1] !== undefined) return categorical(Number(gpu[1]) % 5);
+  const parsed = parseDeviceId(id);
+  if (parsed?.kind === "gpu") return categorical(parsed.index % 5);
   return "device-cpu";
 }
 

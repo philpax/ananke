@@ -47,9 +47,11 @@
     "noDevices": "No devices reported.",
     "summary": {
       "label": "Hardware resources:",
-      "gpu": "gpu {{percent}}%",
-      "gpuWithMax": "gpu {{percent}}% (max {{max}}%)",
-      "cpu": "ram {{percent}}%",
+      "gpu": "{{percent}}%",
+      "gpuWithMax": "{{percent}}% (max {{max}}%)",
+      "gpuKind": "gpu",
+      "cpu": "{{percent}}%",
+      "cpuKind": "ram",
       "empty": "no devices"
     }
   },
