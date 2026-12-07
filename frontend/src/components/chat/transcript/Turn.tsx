@@ -27,14 +27,16 @@ export function Turn({ message, liveStats }: TurnProps) {
     <article
       className={cn(
         "border",
-        user ? "border-user-line bg-user" : "border-model-line bg-model",
+        user
+          ? "border-user-line bg-user md:ml-16"
+          : "border-model-line bg-model",
       )}
     >
       <header
         className={cn(
           "flex flex-wrap items-center gap-x-2.5 gap-y-0.5 border-b py-1 pr-1 pl-3",
           user
-            ? "border-user-line-soft bg-hover"
+            ? "border-user-line bg-user-raised"
             : "border-model-line bg-model-raised",
         )}
       >

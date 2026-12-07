@@ -84,6 +84,7 @@
   --color-user: var(--role-user-surface);
   --color-user-line: var(--role-user-line);
   --color-user-line-soft: var(--role-user-line-soft);
+  --color-user-raised: var(--role-user-raised);
   --color-model: var(--role-model-surface);
   --color-model-raised: var(--role-model-raised);
   --color-model-line: var(--role-model-line);

@@ -148,6 +148,10 @@
     hsl(var(--theme-h) 30% 86%),
     hsl(var(--theme-h) 24% 29%)
   );
+  --role-user-raised: light-dark(
+    hsl(var(--theme-h) 45% 93%),
+    hsl(var(--theme-h) 30% 17%)
+  );
   --role-model-surface: light-dark(
     hsl(calc(var(--theme-h) - 55) 40% 97%),
     hsl(calc(var(--theme-h) - 55) 30% 11%)
