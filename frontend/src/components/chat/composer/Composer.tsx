@@ -117,7 +117,7 @@ export function Composer({
             e.preventDefault();
             if (!running) onSend();
           }}
-          className="col-start-1 row-start-2 max-h-60 min-h-control-lg resize-y max-sm:text-lg"
+          className="col-start-1 row-start-2 max-h-60 min-h-control-lg resize-y"
         />
         <label
           title={t("chat.attach")}
