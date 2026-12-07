@@ -101,7 +101,7 @@ describe("HardwareBand", () => {
   it("toggles the narrow summary, and Escape closes it onto the button", () => {
     renderLive(<HardwareBand />, { devices: DEVICES });
     const button = screen.getByRole("button", {
-      name: /Hardware resources:.*gpu 73% \(max 95%\).*ram 25%/,
+      name: /Hardware resources:.*ram 25%.*gpu 73% \(max 95%\)/,
     });
     expect(button).toHaveAttribute("aria-expanded", "false");
 

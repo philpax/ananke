@@ -40,6 +40,23 @@ export function BandSummary({
       {gpu === undefined && cpu === undefined && (
         <span className="text-muted">{t("band.summary.empty")}</span>
       )}
+      {cpu !== undefined && (
+        <span
+          className={cn(
+            "inline-flex items-center gap-1",
+            toneText({ tone: cpu.tone }),
+          )}
+        >
+          <span className="sr-only">{t("band.summary.cpuKind")}</span>
+          <Icon name="cpu" size="3.5" />
+          {t("band.summary.cpu", { percent: cpu.percent })}
+        </span>
+      )}
+      {gpu !== undefined && cpu !== undefined && (
+        <span aria-hidden="true" className="text-faint">
+          ·
+        </span>
+      )}
       {gpu !== undefined && (
         <span
           className={cn(
@@ -55,23 +72,6 @@ export function BandSummary({
                 max: gpu.max,
               })
             : t("band.summary.gpu", { percent: gpu.mean })}
-        </span>
-      )}
-      {gpu !== undefined && cpu !== undefined && (
-        <span aria-hidden="true" className="text-faint">
-          ·
-        </span>
-      )}
-      {cpu !== undefined && (
-        <span
-          className={cn(
-            "inline-flex items-center gap-1",
-            toneText({ tone: cpu.tone }),
-          )}
-        >
-          <span className="sr-only">{t("band.summary.cpuKind")}</span>
-          <Icon name="cpu" size="3.5" />
-          {t("band.summary.cpu", { percent: cpu.percent })}
         </span>
       )}
       <Icon
