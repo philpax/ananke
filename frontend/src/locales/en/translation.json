@@ -225,11 +225,6 @@
       "estimator_drift": "Estimate drift",
       "auto_restarted": "Auto-restarted"
     },
-    "status": {
-      "open": "Live",
-      "connecting": "Connecting",
-      "reconnecting": "Reconnecting, showing the last events received"
-    },
     "olderThanLive": "The live history starts at {{time}}; before that, only recorded restarts are shown."
   },
   "stats": {
