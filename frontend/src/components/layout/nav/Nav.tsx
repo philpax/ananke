@@ -12,7 +12,6 @@ import { cn } from "../../ui/cn.ts";
 import { Icon } from "../../ui/icon/Icon.tsx";
 import type { IconName } from "../../ui/icon/iconGeometry.tsx";
 import { rangeSearch } from "../../ui/form/timeRange.ts";
-import { Chip } from "../../ui/status/Chip.tsx";
 import { needsAttention } from "../../ui/status/stateTone.ts";
 import { navItemVariants } from "./navItemVariants.ts";
 import {
@@ -74,12 +73,12 @@ export function Nav({ className }: { readonly className?: string }) {
             {section === "services" &&
               attention !== undefined &&
               attention > 0 && (
-                <Chip tone="danger" className="ml-auto font-normal">
+                <span className="ml-auto font-normal text-danger">
                   <span aria-hidden="true">{attention}</span>
                   <span className="sr-only">
                     {t("nav.attentionServices", { count: attention })}
                   </span>
-                </Chip>
+                </span>
               )}
           </Link>
         );

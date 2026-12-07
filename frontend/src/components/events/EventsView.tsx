@@ -22,8 +22,8 @@ import { TimeRangeSelect } from "../ui/form/TimeRangeSelect.tsx";
 import { rangeSearch } from "../ui/form/timeRange.ts";
 import { useResolvedRange, useTimeRange } from "../ui/form/useTimeRange.ts";
 import { PageHeader } from "../ui/layout/PageHeader.tsx";
-import { Chip } from "../ui/status/Chip.tsx";
-import type { ChipTone } from "../ui/status/chipVariants.ts";
+import { toneText } from "../ui/tone.ts";
+import type { Tone } from "../ui/tone.ts";
 import { EventList } from "./EventList.tsx";
 import { EventTypeFilter } from "./EventTypeFilter.tsx";
 import { eventsInRange, type EventType } from "./eventLog.ts";
@@ -61,7 +61,9 @@ export function EventsView() {
           .filter((part) => part !== null)
           .join(" · ")}
         actions={
-          <Chip tone={STATUS_TONE[status]}>{t(`events.status.${status}`)}</Chip>
+          <span className={toneText({ tone: STATUS_TONE[status] })}>
+            {t(`events.status.${status}`)}
+          </span>
         }
       />
       <div className="flex shrink-0 flex-col gap-2 border-b border-line bg-detail px-4 py-2">
@@ -100,7 +102,7 @@ export function EventsView() {
 
 const NO_TYPES: ReadonlySet<EventType> = new Set();
 
-const STATUS_TONE: Readonly<Record<LiveStatus, ChipTone>> = {
+const STATUS_TONE: Readonly<Record<LiveStatus, Tone>> = {
   open: "ok",
   connecting: "neutral",
   reconnecting: "warn",

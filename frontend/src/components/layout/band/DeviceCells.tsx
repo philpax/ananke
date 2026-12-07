@@ -13,7 +13,6 @@ import { formatBytes } from "../../../util.ts";
 import { cn } from "../../ui/cn.ts";
 import { DeviceLabel } from "../../ui/device/DeviceLabel.tsx";
 import { Message } from "../../ui/feedback/Message.tsx";
-import { Chip } from "../../ui/status/Chip.tsx";
 import { DeviceCell } from "./DeviceCell.tsx";
 import { deviceHolders, deviceUsage, type BandDevices } from "./hardware.ts";
 
@@ -125,7 +124,9 @@ export function DeviceCells({
                   >
                     <span className="truncate font-mono">{r.service}</span>
                     {r.elastic && (
-                      <Chip tone="accent">{t("band.elastic")}</Chip>
+                      <span className="shrink-0 text-accent">
+                        {t("band.elastic")}
+                      </span>
                     )}
                     <span className="ml-auto font-mono text-soft tabular-nums">
                       {formatBytes(r.bytes)}

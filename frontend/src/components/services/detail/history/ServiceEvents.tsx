@@ -15,7 +15,6 @@ import { rangeSearch } from "../../../ui/form/timeRange.ts";
 import type { ResolvedRange } from "../../../ui/form/useTimeRange.ts";
 import { ColumnHeader } from "../../../ui/layout/ColumnHeader.tsx";
 import { Panel } from "../../../ui/layout/Panel.tsx";
-import { Chip } from "../../../ui/status/Chip.tsx";
 import { serviceEvents } from "./serviceEvents.ts";
 
 const SHOWN = 20;
@@ -87,8 +86,8 @@ export function ServiceEvents({
                 >
                   {relativeTime(event.at_ms)}
                 </time>
-                <span className="shrink-0">
-                  <Chip>{t(eventTypeLabelKey(event.type))}</Chip>
+                <span className="shrink-0 text-xs text-muted">
+                  {t(eventTypeLabelKey(event.type))}
                 </span>
                 <span className="min-w-0 basis-full wrap-anywhere text-body @min-activity-cols/activity:basis-auto">
                   {summarizeEvent(event, t)}
