@@ -34,15 +34,9 @@ export type HeaderService = Pick<
 export function DetailHeader({
   service,
   titleId,
-  listHidden,
-  serviceCount,
-  onBrowse,
 }: {
   readonly service: HeaderService;
   readonly titleId: string;
-  readonly listHidden: boolean;
-  readonly serviceCount: number;
-  readonly onBrowse: () => void;
 }) {
   const { t } = useTranslation();
   const { search } = useLocation();
@@ -60,18 +54,6 @@ export function DetailHeader({
           <Icon name="back" size="3.5" />
           {t("services.detail.allServices")}
         </Link>
-        {listHidden && (
-          <Button
-            tone="quiet"
-            size="sm"
-            icon="browse"
-            className="max-lg:hidden"
-            data-browse-services=""
-            onClick={onBrowse}
-          >
-            {t("services.detail.browse", { count: serviceCount })}
-          </Button>
-        )}
       </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <h1

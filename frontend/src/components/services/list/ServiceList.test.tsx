@@ -26,7 +26,7 @@ const services = [
 ];
 
 function renderList(route = "/") {
-  return renderLive(<ServiceList selected={undefined} onHide={() => {}} />, {
+  return renderLive(<ServiceList selected={undefined} />, {
     route,
     services,
   });
@@ -93,7 +93,7 @@ describe("ServiceList", () => {
   it("navigates on a plain row click, and the controls do not", () => {
     renderLive(
       <>
-        <ServiceList selected={undefined} onHide={() => {}} />
+        <ServiceList selected={undefined} />
         <Routes>
           <Route path="/services/qwen" element={<p>probe</p>} />
         </Routes>
@@ -109,7 +109,7 @@ describe("ServiceList", () => {
   });
 
   it("colour-codes the memory that won't fit instead of badgeing it", () => {
-    renderLive(<ServiceList selected={undefined} onHide={() => {}} />, {
+    renderLive(<ServiceList selected={undefined} />, {
       route: "/",
       services: [
         service("tight", "idle", {

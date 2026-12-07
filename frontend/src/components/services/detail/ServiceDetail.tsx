@@ -27,15 +27,9 @@ import { ServiceHistory } from "./history/ServiceHistory.tsx";
 export function ServiceDetail({
   name,
   summary,
-  listHidden,
-  serviceCount,
-  onBrowse,
 }: {
   readonly name: string;
   readonly summary: ServiceSummary | undefined;
-  readonly listHidden: boolean;
-  readonly serviceCount: number;
-  readonly onBrowse: () => void;
 }) {
   const { t } = useTranslation();
   const titleId = useId();
@@ -53,13 +47,7 @@ export function ServiceDetail({
       className="@container/detail h-full min-h-0 overflow-y-auto bg-canvas"
     >
       {header ? (
-        <DetailHeader
-          service={header}
-          titleId={titleId}
-          listHidden={listHidden}
-          serviceCount={serviceCount}
-          onBrowse={onBrowse}
-        />
+        <DetailHeader service={header} titleId={titleId} />
       ) : (
         <h1 id={titleId} className="sr-only">
           {name}

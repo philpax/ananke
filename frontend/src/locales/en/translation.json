@@ -122,8 +122,6 @@
     "queueFull": "The start queue is full; try again shortly.",
     "detail": {
       "allServices": "All services",
-      "browse_one": "Browse {{count}} service",
-      "browse_other": "Browse {{count}} services",
       "pid": "pid {{pid}}",
       "open": "Open :{{port}}",
       "chatNotOpenai": "Not on the OpenAI API, so it cannot be chatted with.",
@@ -138,6 +136,7 @@
     "list": {
       "shown": "{{shown}} / {{total}} shown",
       "hide": "Hide the service list",
+      "show": "Show the service list",
       "search": "Search services",
       "searchPlaceholder": "search…",
       "sort": "Sort order",

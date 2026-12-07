@@ -12,15 +12,7 @@ beforeEach(installLiveFakes);
 afterEach(() => vi.unstubAllGlobals());
 
 function renderHeader(svc = service("qwen")) {
-  return renderLive(
-    <DetailHeader
-      service={svc}
-      titleId="title"
-      listHidden={false}
-      serviceCount={1}
-      onBrowse={() => {}}
-    />,
-  );
+  return renderLive(<DetailHeader service={svc} titleId="title" />);
 }
 
 describe("DetailHeader", () => {
