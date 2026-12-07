@@ -21,7 +21,7 @@ function message(
 }
 
 describe("conversationMeta", () => {
-  it("counts exchanges and the last reply's context", () => {
+  it("reports the last reply's context", () => {
     expect(
       conversationMeta([
         message(1, "user"),
@@ -30,12 +30,11 @@ describe("conversationMeta", () => {
         message(4, "assistant", 50),
         message(5, "user"),
       ]),
-    ).toEqual({ exchanges: 3, contextTokens: 60 });
+    ).toEqual({ contextTokens: 60 });
   });
 
   it("has no context before any usage", () => {
     expect(conversationMeta([message(1, "user")])).toEqual({
-      exchanges: 1,
       contextTokens: null,
     });
   });

@@ -155,9 +155,6 @@
   "chat": {
     "title": "Chat",
     "emptyState": "Choose a model and send a message.",
-    "noModel": "No model chosen",
-    "exchanges_one": "{{count}} exchange",
-    "exchanges_other": "{{count}} exchanges",
     "contextTokens_one": "{{count}} token in context",
     "contextTokens_other": "{{count}} tokens in context",
     "newChat": "New chat",

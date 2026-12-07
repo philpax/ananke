@@ -64,7 +64,6 @@ describe("ChatView", () => {
     }));
     renderLive(<ChatView />, { route: "/chat?model=alpha", services });
     expect(screen.getByText("Starting alpha…")).toBeVisible();
-    expect(screen.getByText(/1 exchange$/)).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));
     expect(controller.signal.aborted).toBe(true);
