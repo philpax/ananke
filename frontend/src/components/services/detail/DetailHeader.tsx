@@ -1,11 +1,13 @@
-// The service detail's sticky header: name, state and why, description,
-// and the lifecycle actions, with any failure shown under them.
+// The service detail's sticky header: name, modality chips, a description
+// that adds information beyond the model path, and the lifecycle actions,
+// with any failure shown under them.
 
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router-dom";
 
 import type {
   DisableReason,
+  ServiceDetail,
   ServiceStateKind,
   ServiceSummary,
 } from "../../../api/client.ts";
@@ -15,8 +17,6 @@ import { CopyButton } from "../../ui/feedback/CopyButton.tsx";
 import { Message } from "../../ui/feedback/Message.tsx";
 import { rangeSearch } from "../../ui/form/timeRange.ts";
 import { Icon } from "../../ui/icon/Icon.tsx";
-import { Chip } from "../../ui/status/Chip.tsx";
-import { StateChip } from "../../ui/status/StateChip.tsx";
 import { availableActions, canChat, serviceOpenUrl } from "./serviceActions.ts";
 import { useServiceAction } from "./useServiceAction.ts";
 
@@ -24,12 +24,20 @@ import { useServiceAction } from "./useServiceAction.ts";
 /// summary before then, so the state never blanks while the detail loads.
 export type HeaderService = Pick<
   ServiceSummary,
-  "name" | "port" | "openai_compat" | "modality" | "description" | "pid"
+  "name" | "port" | "openai_compat" | "modality" | "description"
 > & {
   readonly state: ServiceStateKind;
   readonly disabled_reason?: DisableReason | null;
   readonly has_mmproj?: boolean | null;
+  /// Present once the detail loads; lets the header judge whether the
+  /// description merely repeats the model path.
+  readonly model_info?: ServiceDetail["model_info"];
+  readonly command?: ServiceDetail["command"];
 };
+
+/// The toolbar packs its controls tighter around their labels than the
+/// shared button padding does.
+const TOOLBAR_PADDING = "px-1.5";
 
 export function DetailHeader({
   service,
@@ -63,58 +71,38 @@ export function DetailHeader({
           {service.name}
         </h1>
         <CopyButton value={service.name} />
-        <StateChip state={service.state} reason={service.disabled_reason} />
-        {service.has_mmproj && <Chip tone="vision">vision</Chip>}
-        {service.modality === "embedding" && (
-          <Chip tone="embedding">embedding</Chip>
+        {service.has_mmproj && (
+          <span className="inline-flex items-center" title="vision">
+            <Icon name="eye" size="3.5" className="text-vision" />
+            <span className="sr-only">vision</span>
+          </span>
         )}
-        {service.pid != null && (
-          <span className="font-mono text-xs text-muted">
-            {t("services.detail.pid", { pid: service.pid })}
+        {service.modality === "embedding" && (
+          <span className="inline-flex items-center" title="embedding">
+            <Icon name="scatter" size="3.5" className="text-embedding" />
+            <span className="sr-only">embedding</span>
           </span>
         )}
       </div>
-      {service.description && (
-        <p className="truncate text-sm text-soft" title={service.description}>
-          {service.description}
-        </p>
-      )}
+      {typeof service.description === "string" &&
+        ![
+          service.name,
+          service.model_info?.model_name,
+          service.model_info?.file_name,
+          service.command?.upstream_model,
+        ].includes(service.description) && (
+          <p className="truncate text-sm text-soft" title={service.description}>
+            {service.description}
+          </p>
+        )}
       <div className="flex flex-wrap items-center gap-2">
-        <ButtonLink
-          href={serviceOpenUrl(window.location, service.port)}
-          external
-        >
-          {t("services.detail.open", { port: service.port })}
-        </ButtonLink>
-        {chattable ? (
-          <ButtonLink
-            tone="primary"
-            icon="chat"
-            to={`/chat?model=${encodeURIComponent(service.name)}`}
-          >
-            {t("serviceDetail.chat")}
-          </ButtonLink>
-        ) : (
-          <Button icon="chat" disabled title={chatBlockedReason(service, t)}>
-            {t("serviceDetail.chat")}
-            <span className="sr-only">{chatBlockedReason(service, t)}</span>
-          </Button>
-        )}
-        {actions.restart && (
-          <Button
-            icon="restart"
-            disabled={action.pending}
-            onClick={() => action.run("restart")}
-          >
-            {t("services.actions.restart")}
-          </Button>
-        )}
         {actions.toggle === "start" && (
           <Button
             tone="start"
             icon="start"
             disabled={action.pending}
             onClick={() => action.run("start")}
+            className={TOOLBAR_PADDING}
           >
             {t("services.actions.start")}
           </Button>
@@ -125,17 +113,59 @@ export function DetailHeader({
             icon="stop"
             disabled={action.pending}
             onClick={() => action.run("stop")}
+            className={TOOLBAR_PADDING}
           >
             {t("services.actions.stop")}
+          </Button>
+        )}
+        {actions.restart && (
+          <Button
+            icon="restart"
+            disabled={action.pending}
+            onClick={() => action.run("restart")}
+            className={TOOLBAR_PADDING}
+          >
+            {t("services.actions.restart")}
           </Button>
         )}
         <Button
           icon={actions.power === "enable" ? "power" : "disable"}
           disabled={action.pending}
           onClick={() => action.run(actions.power)}
+          className={TOOLBAR_PADDING}
         >
           {t(`services.actions.${actions.power}`)}
         </Button>
+        <span className="ml-auto shrink-0 text-sm text-muted">
+          {t("serviceDetail.services")}
+        </span>
+        <ButtonLink
+          href={serviceOpenUrl(window.location, service.port)}
+          external
+          icon="open"
+          className={TOOLBAR_PADDING}
+        >
+          {t("services.detail.open")}
+        </ButtonLink>
+        {chattable ? (
+          <ButtonLink
+            icon="chat"
+            to={`/chat?model=${encodeURIComponent(service.name)}`}
+            className={TOOLBAR_PADDING}
+          >
+            {t("serviceDetail.chat")}
+          </ButtonLink>
+        ) : (
+          <Button
+            icon="chat"
+            disabled
+            title={chatBlockedReason(service, t)}
+            className={TOOLBAR_PADDING}
+          >
+            {t("serviceDetail.chat")}
+            <span className="sr-only">{chatBlockedReason(service, t)}</span>
+          </Button>
+        )}
       </div>
       {action.error && (
         <Message kind="error" text={action.error} className="py-0" />
