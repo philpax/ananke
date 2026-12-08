@@ -40,6 +40,11 @@ pub struct AppState {
     /// name. Populated lazily by the management `ServiceDetail`
     /// handler so successive detail polls don't re-parse the GGUF.
     pub estimate_cache: EstimateCacheHandle,
+    /// Sticky `does_not_fit` state for the management preview, so a
+    /// model on the fit boundary does not flash between fits and
+    /// does-not-fit while requests toggle the blocking peer busy/idle.
+    /// See `supervise::FitLatch`.
+    pub fit_latch: crate::supervise::FitLatch,
     /// Bumped whenever any supervisor's mirrored state, run id, or pid
     /// changes; shared with every supervisor through `SupervisorDeps`.
     pub mirror_changed: ChangeSignal,

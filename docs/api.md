@@ -1053,6 +1053,8 @@ A service's placement preview reports `fits` when strict placement succeeds agai
 
 `does_not_fit` means no placement succeeds after all currently eligible peers are removed under that model. Its shortfalls report the remaining device deficits. Fitting on empty hardware alone does not imply `needs_eviction`.
 
+The reported verdict is sticky in one direction: once a service reports `does_not_fit`, it keeps reporting `does_not_fit` until it fits with at least 5% headroom on every device it would occupy, or it fits strictly on a device no other service has pledged (where the only remaining deficit is fixed driver overhead), or until it is running. The held verdict's shortfalls always come from the freshest computation, so the numbers never go stale while the kind is held. This holds the verdict steady while in-flight requests toggle a blocking peer between busy and idle and while observed free memory wobbles around the fit boundary, so the service list does not flash between fits and does-not-fit. Admission is unaffected: the supervisor still plans placements against the fresh computation.
+
 ### Disabled reasons
 
 A `disabled` service says why in `disabled_reason`, which the service list, the service detail, and the `state_changed` event carry exactly when the state is `disabled`:

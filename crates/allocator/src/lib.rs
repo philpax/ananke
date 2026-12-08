@@ -54,6 +54,41 @@ pub fn can_fit_after_eviction(
     can_fit(want, &post_snapshot, &remaining, exclude)
 }
 
+/// Bytes other services have pledged on `slot`, excluding `exclude`'s own
+/// row. Shared by [`available_bytes`] and the fit latch's margin check —
+/// which additionally needs to know whether anyone else holds the device
+/// at all — so the two cannot disagree about what is reserved.
+pub fn pledged_bytes(
+    slot: &DeviceSlot,
+    reserved: &AllocationTable,
+    exclude: Option<&SmolStr>,
+) -> u64 {
+    reserved
+        .iter()
+        .filter(|(k, _)| exclude.is_none_or(|x| *k != x))
+        .filter_map(|(_, alloc)| alloc.get(slot))
+        .sum::<u64>()
+        * 1024
+        * 1024
+}
+
+/// Bytes a slot can still offer `want` under the pledge book and the live
+/// snapshot, excluding `exclude`'s own reservation. This is the one
+/// definition of "available" the admission gate and every preview —
+/// including the fit latch's clear-margin check — must agree on, so it
+/// lives here rather than being re-derived per caller.
+pub fn available_bytes(
+    slot: &DeviceSlot,
+    snapshot: &DeviceSnapshot,
+    reserved: &AllocationTable,
+    exclude: Option<&SmolStr>,
+) -> u64 {
+    let free = snapshot.free_bytes(slot).unwrap_or(0);
+    let total = snapshot.total_bytes(slot).unwrap_or(free);
+    let optimistic = total.saturating_sub(pledged_bytes(slot, reserved, exclude));
+    free.min(optimistic)
+}
+
 /// Check whether `want` (per-slot MB from `placement_override`) fits in
 /// the device snapshot given our pledge book.
 ///
@@ -80,17 +115,7 @@ pub fn can_fit(
 ) -> Result<(), NoFit> {
     for (slot, want_mb) in want {
         let need = want_mb * 1024 * 1024;
-        let free = snapshot.free_bytes(slot).unwrap_or(0);
-        let total = snapshot.total_bytes(slot).unwrap_or(free);
-        let reserved_bytes: u64 = reserved
-            .iter()
-            .filter(|(k, _)| exclude.is_none_or(|x| *k != x))
-            .filter_map(|(_, alloc)| alloc.get(slot))
-            .sum::<u64>()
-            * 1024
-            * 1024;
-        let optimistic = total.saturating_sub(reserved_bytes);
-        let available = free.min(optimistic);
+        let available = available_bytes(slot, snapshot, reserved, exclude);
         if available < need {
             return Err(NoFit {
                 slot: slot.clone(),
