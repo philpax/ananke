@@ -23,7 +23,7 @@ The backend's crates, leaves first. Package names keep the `ananke-` prefix; the
 | `ananke-tuning-schema` | `crates/tuning-schema` | the type of `tuning.json`, shared by everything that reads or writes it | `serde` |
 | `ananke-tuning` | `crates/tuning` | `tuning.json` and the build script that turns it into constants | `ananke-tuning-schema` (build) |
 | `ananke-events` | `crates/events` | the daemon-wide `EventBus` with its bounded history, `ChangeSignal`, and the generic estimate cache | `ananke-api`, `ananke-time`, `tokio` |
-| `ananke-config` | `crates/config` | config defaults, the descriptor table the docs are generated from, the placement vocabulary (`SplitMode`, `DeviceSlot`), the parse → merge → validate pipeline, the config manager, and the input distillers | `ananke-api`, `ananke-errors`, `ananke-events`, `ananke-fs`, `ananke-gguf`, `ananke-time` |
+| `ananke-config` | `crates/config` | config defaults, the placement vocabulary (`SplitMode`, `DeviceSlot`), the parse → merge → validate pipeline (its parse structs are the wire format `gen-config` generates the docs and Nix options from), the config manager, and the input distillers | `ananke-api`, `ananke-errors`, `ananke-events`, `ananke-fs`, `ananke-gguf`, `ananke-time` |
 | `ananke-estimate` | `crates/estimate` | the VRAM estimator and the design-column contract the fitter shares | the four above |
 | `ananke-placement` | `crates/placement` | the packer, the device snapshot types, `ServiceRegistry<T>`, `KillHandle`, `DrainReason`, and the `estimate` example | `ananke-config`, `ananke-estimate`, `ananke-gguf` |
 | `ananke-api` | `crates/api` | the DTOs that cross the wire to the frontend | — |
@@ -75,9 +75,15 @@ The one thing that does sit behind a trait is **every outside-world capability t
 
 ### Dev shell
 
-A `shell.nix` at the repo root wires up the toolchain (rustc, cargo, clippy, rustfmt, rust-analyzer, uv, Python 3.12) and — importantly — exports `LD_LIBRARY_PATH=/run/opengl-driver/lib` so `nvml-wrapper` can `dlopen` the driver. Enter with `nix-shell`. Without the shell (or an equivalent env export) on NixOS, the daemon logs "NVML init failed", falls back to CPU-only, and every GPU-bound service fails placement.
+The flake's devShell (`nix develop`) wires up the toolchain — a nightly Rust toolchain via rust-overlay (the workspace's formatter and the `cargo xtask gen-config` generator both require nightly), plus pkg-config, openssl, uv, Python 3.12, and Node 24 — and, importantly, exports `LD_LIBRARY_PATH=/run/opengl-driver/lib` so `nvml-wrapper` can `dlopen` the driver. Without the shell (or an equivalent env export) on NixOS, the daemon logs "NVML init failed", falls back to CPU-only, and every GPU-bound service fails placement.
 
-This shell is for local development only. Packaging + a systemd unit live in a separate NixOS module.
+Inside the shell the nightly is the active toolchain, so `cargo fmt` and `cargo xtask gen-config` run without a `+nightly` qualifier; outside it, keep using `cargo +nightly fmt` and `cargo +nightly xtask gen-config`. The former top-level `shell.nix` is gone — the flake devShell absorbs it.
+
+This shell is for local development only. Packaging + a systemd unit live in `nix/modules/default.nix`.
+
+### NixOS integration
+
+The flake exposes `nixosModules.default`: a `services.ananke` module with the daemon package, a settings option tree generated from the config wire format (`nix/config-options.nix`), a dedicated `ananke` system user, and a systemd unit. A NixOS system can integrate ananke without the repo checked out; see the README for the usage snippet.
 
 ### Task automation
 
@@ -165,7 +171,7 @@ Regenerating makes new fields *typed*; it doesn't make them *visible*. When a ba
 - Always use the Oxford comma.
 - Don't omit articles ("a", "an", "the"). Write "the file has a newer version" not "file has newer version".
 - Comments describe the present state. Reserve past-tense narration for the rare case where history explains a standing "why".
-- Keep the user-facing docs in sync with code changes. Generate the document from the code and check it in CI, rather than relying on anyone remembering. The source of truth for config defaults is the `DEFAULT_*` constants in `crates/config/src/docs/` and `crates/config/src/defaults.rs`; the source of truth for config struct fields is `ananke/src/config/parse/` and `ananke/src/config/validate/`. When you add, remove, rename, or change the default of a config field, update the descriptor table in `ananke_config::docs::all_sections()` and run `cargo xtask gen-config-docs` to regenerate `docs/configuration.md`. CI enforces this with `--check`. Likewise, changes to service states or the management/OpenAI API surface should be reflected in `docs/api.md` (run `cargo xtask gen-api-docs` to regenerate). Treat a code change that touches these areas as incomplete until the docs are updated.
+- Keep the user-facing docs in sync with code changes. Generate the documents from the code and check them in CI, rather than relying on anyone remembering. `docs/configuration.md` and `nix/config-options.nix` are both generated by `cargo xtask gen-config` from the config wire format, which it reads through rustdoc JSON. The source of truth for config fields is `crates/config/src/parse/` (the wire format) and `crates/config/src/validate/` (the validated form); the source of truth for config defaults is the `DEFAULT_*` constants in `crates/config/src/docs/` and `crates/config/src/defaults.rs`, read at generation time. Change a parse struct, run `cargo xtask gen-config`, and CI enforces the result with `--check`. The generator reads rustdoc JSON, whose format is nightly-only and unstable, so run it under an active nightly toolchain (`cargo +nightly xtask gen-config`); if a rustdoc format-version bump ever breaks it, bump the `rustdoc-types` dependency and regenerate. Likewise, changes to service states or the management/OpenAI API surface should be reflected in `docs/api.md` (run `cargo xtask gen-api-docs` to regenerate). Treat a code change that touches these areas as incomplete until the docs are updated.
 
 ### Code organization
 

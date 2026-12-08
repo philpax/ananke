@@ -1,0 +1,13 @@
+---
+source: xtask/src/gen_config/tests.rs
+expression: table
+---
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | unset (daemon default) | Optional string. |
+| `path` | path | unset (daemon default) | Optional path. |
+| `renamed` | string | unset (daemon default) | A field with a TOML alias. |
+| `enabled` | bool | `false` | A bare-default bool. |
+| `required_field` | string | *required* | A required field. |
+| `metadata` | map string → string | unset (daemon default) | A free-form map. |
+| `trigger` | bool or table | unset (daemon default) | A toggle trigger. |

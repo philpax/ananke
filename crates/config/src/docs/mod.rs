@@ -1,26 +1,12 @@
-//! Config-default constants and the documentation descriptor table.
+//! Config-default constants and the duration formatting helper.
 //!
-//! The `DEFAULT_*` constants are the single source of truth for every
-//! default the daemon applies when a config field is omitted. The
-//! descriptor table (`all_sections`) is what the `gen-config-docs` xtask
-//! renders into `docs/configuration.md`; because it references these
-//! constants directly, changing a constant changes the generated doc and
-//! trips `--check` in CI.
-//!
-//! The descriptors themselves live in per-section sibling modules (see
-//! below); this module holds the `DEFAULT_*` constants, the shared
-//! `SectionDoc`/`FieldDoc` types and builder helpers, and the `all_sections`
-//! assembly that stitches the sibling modules' output back into the single
-//! vector the xtask renders.
-
-use serde::Serialize;
-
-mod auto_restart;
-mod command;
-mod container;
-mod daemon;
-mod llama_cpp;
-mod service;
+//! The `DEFAULT_*` constants are the single source of truth for every default
+//! the daemon applies when a config field is omitted. The `gen-config` xtask
+//! reads them at runtime when it renders `docs/configuration.md` and the Nix
+//! option descriptions, so changing a constant changes the generated artifacts
+//! and trips `--check` in CI. The config fields themselves are sourced from the
+//! wire format (`crate::parse`) through rustdoc JSON; there is no hand-written
+//! descriptor table.
 
 // ── default constants ───────────────────────────────────────────────────
 
@@ -168,86 +154,6 @@ pub fn fmt_duration_ms(ms: u64) -> String {
     format!("{ms}ms")
 }
 
-// ── descriptor structs ──────────────────────────────────────────────────
-
-/// A documentation section containing a field-reference table.
-#[derive(Debug, Serialize)]
-pub struct SectionDoc {
-    /// Anchor id used for intra-doc links (e.g. "daemon", "openai_api").
-    pub id: &'static str,
-    /// Heading text for the section (e.g. "Daemon Settings").
-    pub title: &'static str,
-    /// Field descriptors rendered as table rows.
-    pub fields: Vec<FieldDoc>,
-}
-
-/// A single field's documentation rendered as a table row.
-#[derive(Debug, Serialize)]
-pub struct FieldDoc {
-    /// TOML field name (e.g. "management_listen").
-    pub name: &'static str,
-    /// Type string shown in the Type column (e.g. "string", "duration string", "u16").
-    pub ty: &'static str,
-    /// Rendered default value (e.g. "127.0.0.1:7071", "10m", "50").
-    pub default: String,
-    /// One-line description shown in the Description column. Accepts a
-    /// computed `String` so fields with an enum vocabulary can render the
-    /// accepted-value list straight from [`crate::flags`].
-    pub description: String,
-}
-
-/// Convenience constructor for a `FieldDoc`.
-pub(crate) fn field(
-    name: &'static str,
-    ty: &'static str,
-    default: impl Into<String>,
-    description: impl Into<String>,
-) -> FieldDoc {
-    FieldDoc {
-        name,
-        ty,
-        default: default.into(),
-        description: description.into(),
-    }
-}
-
-/// Render an enum vocabulary from [`crate::flags`] as a backtick-quoted,
-/// comma-separated list for a field's Description column, e.g.
-/// `` `"layer"`, `"row"`, `"tensor"` ``. Keeps the accepted-value list in
-/// the docs sourced from the same constants the daemon validates against.
-pub(crate) fn code_values(values: &[&str]) -> String {
-    values
-        .iter()
-        .map(|v| format!("`\"{v}\"`"))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// Wrap a value in backticks for the Default column.
-pub(crate) fn bt(v: impl std::fmt::Display) -> String {
-    format!("`{v}`")
-}
-
-/// Wrap a duration constant in backticks.
-pub(crate) fn bt_dur(ms: u64) -> String {
-    bt(fmt_duration_ms(ms))
-}
-
-/// Return every field-reference table in `docs/configuration.md`.
-///
-/// The descriptor table is hand-maintained: adding a new config field
-/// requires adding an entry here for it to appear in the generated docs.
-/// CI's `--check` catches default-value drift (a constant change) but not
-/// a missing entry — code review is the backstop for the latter.
-pub fn all_sections() -> Vec<SectionDoc> {
-    let mut sections = daemon::sections();
-    sections.extend(service::sections());
-    sections.extend(auto_restart::sections());
-    sections.extend(llama_cpp::sections());
-    sections.extend(command::sections());
-    sections.extend(container::sections());
-    sections
-}
 // ── tests ───────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -267,48 +173,6 @@ mod tests {
         // Non-clean values fall back to raw ms.
         assert_eq!(fmt_duration_ms(5_500), "5500ms");
         assert_eq!(fmt_duration_ms(90_000), "90000ms");
-    }
-
-    #[test]
-    fn test_all_sections_covered() {
-        let sections = all_sections();
-        assert!(!sections.is_empty(), "all_sections() must not be empty");
-
-        let mut ids = std::collections::HashSet::new();
-        for s in &sections {
-            assert!(!s.id.is_empty(), "section id must not be empty");
-            assert!(!s.title.is_empty(), "section title must not be empty");
-            assert!(ids.insert(s.id), "duplicate section id: {}", s.id);
-            assert!(!s.fields.is_empty(), "section {} has no fields", s.id);
-            for f in &s.fields {
-                assert!(!f.name.is_empty(), "field name empty in {}", s.id);
-                assert!(!f.ty.is_empty(), "field {} type empty in {}", f.name, s.id);
-                assert!(
-                    !f.default.is_empty(),
-                    "field {} default empty in {}",
-                    f.name,
-                    s.id
-                );
-                assert!(
-                    !f.description.is_empty(),
-                    "field {} description empty in {}",
-                    f.name,
-                    s.id
-                );
-            }
-        }
-
-        // Spot-check: idle_timeout default references the constant correctly.
-        let defaults = sections
-            .iter()
-            .find(|s| s.id == "defaults")
-            .expect("defaults section must exist");
-        let idle = defaults
-            .fields
-            .iter()
-            .find(|f| f.name == "idle_timeout")
-            .expect("idle_timeout field must exist");
-        assert_eq!(idle.default, "`10m`");
     }
 
     #[test]

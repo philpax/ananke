@@ -54,6 +54,18 @@ jobs:
       - name: Test (no default features, lib only)
         run: cargo test --workspace --no-default-features --lib
 
+      # The flake's sample-config check renders a production-shaped settings
+      # attrset to TOML through the module's own pipeline (null-stripping,
+      # TOML nesting, settings shape); the offline validator must accept the
+      # result. This exercises the rendering pipeline end to end — the drift
+      # guarantee itself stays generation + `gen-config --check`.
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v23
+      - name: Sample config round-trip
+        run: |
+          rendered=$(nix build .#checks.x86_64-linux.sample-config --print-out-paths --no-link)
+          cargo run -p ananke-supervise --example validate-config -- "$rendered"
+
       # The estimator's measured constants are generated from the calibration
       # dataset. This fails if the committed file no longer matches what the
       # data produces — which is the whole guarantee: a constant cannot drift
@@ -76,7 +88,7 @@ jobs:
       - name: Docs check (configuration)
         env:
           ANANKE_SKIP_FRONTEND_BUILD: "1"
-        run: cargo xtask gen-config-docs --check
+        run: cargo +nightly xtask gen-config --check
 
       - name: Docs check (api)
         env:
@@ -103,6 +115,52 @@ jobs:
         env:
           ANANKE_SKIP_FRONTEND_BUILD: "1"
         run: cargo xtask gen-api-types --check
+
+  nix:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v23
+
+      - name: Flake check
+        run: nix flake check
+
+      - name: Build package
+        run: nix build .#packages.x86_64-linux.default --no-link
+
+      - name: CLI smoke
+        run: nix run .#anankectl -- --help
+
+      # The devShell's nightly is the active toolchain, so the generator runs
+      # self-contained in it — no rustup, no `+nightly` qualifier.
+      - name: devShell toolchain
+        run: nix develop --command cargo --version
+
+      # The hook is only observably exercised on hosts that have the NVIDIA
+      # driver libraries; CI runners do not, hence the conditional.
+      - name: devShell LD_LIBRARY_PATH hook
+        run: |
+          nix develop --command bash -c \
+            '[ ! -d /run/opengl-driver/lib ] || [[ "$LD_LIBRARY_PATH" == */run/opengl-driver/lib* ]]'
+
+      - name: devShell generator
+        run: nix develop --command cargo xtask gen-config --check
+
+      # The descriptor table and its generator are gone; nothing may point
+      # back at them. The prose pattern is deliberately absent from the grep:
+      # the surviving docs mention the old table only to say it is gone. This
+      # workflow is excluded because the check's own pattern literals would
+      # otherwise match it.
+      - name: Stale references
+        run: |
+          if grep -rnE 'gen-config-docs|all_sections\(|SectionDoc|FieldDoc' \
+            --exclude-dir=node_modules --exclude-dir=target --exclude-dir=.git \
+            --exclude=ci.yml .; then
+            echo 'stale references to the descriptor table or gen-config-docs found'
+            exit 1
+          fi
 
   frontend:
     runs-on: ubuntu-22.04
