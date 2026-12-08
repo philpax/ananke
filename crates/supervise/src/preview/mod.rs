@@ -27,7 +27,8 @@ use ananke_system::Fs;
 use ananke_templates::SubstituteError;
 use ananke_tracking::rolling::Corrections;
 pub use verdict::{
-    PreviewContext, preview_command_placement, preview_override_placement, preview_placement,
+    FitLatch, PreviewContext, preview_command_placement, preview_override_placement,
+    preview_placement,
 };
 
 pub use crate::eviction::eviction_candidates;

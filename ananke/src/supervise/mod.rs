@@ -5,7 +5,7 @@
 
 pub use ananke_supervise::{
     DisableResult, EnableResult, EnsureFailure, EnsureOutcome, EnsureResponse, EnsureSource,
-    KillHandle, OrphanDisposition, PersistentWatchDeps, PlacementOutcome, PreviewError,
+    FitLatch, KillHandle, OrphanDisposition, PersistentWatchDeps, PlacementOutcome, PreviewError,
     ServiceIdentity, SpawnConfig, StartFailure, StartFailureKind, StartOutcome, SupervisorCommand,
     SupervisorDeps, SupervisorHandle, SupervisorInit, SupervisorSnapshot, await_ensure, drain,
     ensure, estimate_cache, genstall, handle, health, launch, logs, orphans, persistent_watcher,

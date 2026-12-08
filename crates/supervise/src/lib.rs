@@ -61,7 +61,7 @@ pub use crate::{
         SupervisorInit, SupervisorSnapshot, spawn_supervisor,
     },
     preview::{
-        PlacementOutcome, PreviewError, preview_command, preview_command_placement,
+        FitLatch, PlacementOutcome, PreviewError, preview_command, preview_command_placement,
         preview_container_command, preview_override_placement, preview_placement,
     },
     spawn::{SpawnConfig, render_argv},

@@ -708,6 +708,322 @@ fn command_placement_needs_eviction_names_both_gpus() {
     );
 }
 
+fn shortfall(device: &str, requested_bytes: u64, available_bytes: u64) -> DeviceShortfall {
+    DeviceShortfall {
+        device: device.into(),
+        requested_bytes,
+        available_bytes,
+    }
+}
+
+/// A placement carrying one GPU device at `bytes`, for driving the
+/// latch's marginal-fit paths. The latch reads only the devices, so the
+/// helper hands it the map directly.
+fn devices_gb(bytes: u64) -> BTreeMap<DeviceId, u64> {
+    BTreeMap::from([(DeviceId::Gpu(0), bytes << 30)])
+}
+
+/// A `does_not_fit` verdict sets the latch at once and holds it through a
+/// `needs_eviction` fresh verdict carrying that attempt's shortfalls, so
+/// a peer toggling busy/idle between requests cannot flash the label
+/// off. The held shortfalls are the strict attempt's — the devices where
+/// currently-free memory came up short — not the latched-forever ones.
+#[test]
+fn fit_latch_holds_through_needs_eviction_with_fresh_shortfalls() {
+    let latch = FitLatch::new();
+    let name = SmolStr::new("m");
+    let snap = gpus_with_free(24);
+    let empty = AllocationTable::new();
+
+    let set = latch.apply(
+        &name,
+        FitVerdict::DoesNotFit {
+            shortfalls: vec![shortfall("gpu:0", 20 << 30, 1 << 30)],
+        },
+        false,
+        None,
+        &snap,
+        &empty,
+    );
+    assert!(matches!(set, FitVerdict::DoesNotFit { .. }));
+
+    // The strict attempt's shortfall: 20 GiB requested, 18 GiB currently
+    // free. Under the held kind it still reads available < requested.
+    let held = latch.apply(
+        &name,
+        FitVerdict::NeedsEviction {
+            shortfalls: vec![shortfall("gpu:0", 20 << 30, 18 << 30)],
+        },
+        false,
+        None,
+        &snap,
+        &empty,
+    );
+    let FitVerdict::DoesNotFit { shortfalls } = &held else {
+        panic!("latched needs_eviction must report does_not_fit, got {held:?}");
+    };
+    assert_eq!(
+        shortfalls,
+        &vec![shortfall("gpu:0", 20 << 30, 18 << 30)],
+        "the held verdict carries the fresh strict-attempt shortfalls"
+    );
+}
+
+/// An unlatched `needs_eviction` passes through unchanged, so the latch
+/// never invents a failure for a service that was never unplaceable.
+#[test]
+fn fit_latch_passes_needs_eviction_through_when_unlatched() {
+    let latch = FitLatch::new();
+    let name = SmolStr::new("m");
+    let snap = gpus_with_free(24);
+    let empty = AllocationTable::new();
+    let out = latch.apply(
+        &name,
+        FitVerdict::NeedsEviction {
+            shortfalls: vec![shortfall("gpu:0", 8 << 30, 1 << 30)],
+        },
+        false,
+        None,
+        &snap,
+        &empty,
+    );
+    assert!(matches!(out, FitVerdict::NeedsEviction { .. }));
+}
+
+/// A marginal strict fit does not clear the latch, and its held verdict
+/// carries shortfalls synthesised from the *current* placement and
+/// availability — not the numbers frozen when the latch set. A fit with
+/// margin clears, and a running service clears immediately regardless.
+#[test]
+fn fit_latch_holds_marginal_fit_with_currently_synthesised_shortfalls() {
+    let latch = FitLatch::new();
+    let name = SmolStr::new("m");
+    let mut snap = gpus_with_free(24);
+    snap.gpus[0].free_bytes = (20u64 << 30) + (512u64 << 20);
+    let mut pledged = AllocationTable::new();
+    pledged.insert(
+        SmolStr::new("peer"),
+        BTreeMap::from([(DeviceSlot::Gpu(0), 5 * 1024)]),
+    );
+    let empty = AllocationTable::new();
+
+    let _ = latch.apply(
+        &name,
+        FitVerdict::DoesNotFit {
+            shortfalls: vec![shortfall("gpu:0", 20 << 30, 1 << 30)],
+        },
+        false,
+        None,
+        &snap,
+        &empty,
+    );
+
+    // A strict pack fits (20.5 GiB free >= the 20 GiB placement) but a
+    // 5 GiB peer pledge caps availability at 19 GiB — under both the
+    // bytes and the 5% margin — so the latch holds and reports today's
+    // numbers.
+    let devices = devices_gb(20);
+    let held = latch.apply(
+        &name,
+        FitVerdict::Fits,
+        false,
+        Some(&devices),
+        &snap,
+        &pledged,
+    );
+    let FitVerdict::DoesNotFit { shortfalls } = &held else {
+        panic!("a held marginal fit must report does_not_fit, got {held:?}");
+    };
+    assert_eq!(
+        shortfalls,
+        &vec![shortfall("gpu:0", 20 << 30, 19 << 30)],
+        "held shortfalls are synthesised now: available reflects the peer pledge, not the frozen 1 GiB"
+    );
+
+    // Bare card with a genuine margin clears.
+    let roomy = gpus_with_free(24);
+    let devices = devices_gb(20);
+    let cleared = latch.apply(
+        &name,
+        FitVerdict::Fits,
+        false,
+        Some(&devices),
+        &roomy,
+        &empty,
+    );
+    assert_eq!(cleared, FitVerdict::Fits);
+
+    // Running clears immediately, even back through a fresh latch set.
+    let _ = latch.apply(
+        &name,
+        FitVerdict::DoesNotFit {
+            shortfalls: vec![shortfall("gpu:0", 20 << 30, 1 << 30)],
+        },
+        false,
+        None,
+        &snap,
+        &empty,
+    );
+    let devices = devices_gb(20);
+    let running = latch.apply(
+        &name,
+        FitVerdict::Fits,
+        true,
+        Some(&devices),
+        &snap,
+        &pledged,
+    );
+    assert_eq!(running, FitVerdict::Fits);
+}
+
+/// Pruning drops latch entries for services removed from the config, so
+/// a reload cannot strand a name in the table.
+#[test]
+fn fit_latch_prune_drops_removed_services() {
+    let latch = FitLatch::new();
+    let gone = SmolStr::new("gone");
+    let staying = SmolStr::new("staying");
+    let snap = gpus_with_free(24);
+    let empty = AllocationTable::new();
+    for name in [&gone, &staying] {
+        let _ = latch.apply(
+            name,
+            FitVerdict::DoesNotFit {
+                shortfalls: Vec::new(),
+            },
+            false,
+            None,
+            &snap,
+            &empty,
+        );
+    }
+    latch.prune(&std::collections::BTreeSet::from([staying.clone()]));
+    // A removed-then-re-added name starts unlatched: a marginal fit for
+    // it clears straight away instead of being held by the stale entry.
+    let devices = devices_gb(20);
+    assert_eq!(
+        latch.apply(
+            &gone,
+            FitVerdict::Fits,
+            false,
+            Some(&devices),
+            &snap,
+            &empty
+        ),
+        FitVerdict::Fits
+    );
+    // The staying service is still latched and still held by a peer.
+    let mut pledged = AllocationTable::new();
+    pledged.insert(
+        SmolStr::new("peer"),
+        BTreeMap::from([(DeviceSlot::Gpu(0), 4 * 1024)]),
+    );
+    assert!(matches!(
+        latch.apply(
+            &staying,
+            FitVerdict::Fits,
+            false,
+            Some(&devices),
+            &snap,
+            &pledged
+        ),
+        FitVerdict::DoesNotFit { .. }
+    ));
+}
+
+fn margin_snapshot(free_gib: u64) -> DeviceSnapshot {
+    let mut snap = gpus_with_free(free_gib);
+    snap.gpus.retain(|g| g.id == 0);
+    snap
+}
+
+/// The 5% clear margin: at 20 GiB requested on a 24 GiB card it needs
+/// 21 GiB available, so a strict fit at 20.5 GiB free with a peer pledge
+/// stays latched while a bare card with room clears. Peer pledges count
+/// through the shared availability view.
+#[test]
+fn fits_with_margin_requires_five_percent_unless_unpledged() {
+    let name = SmolStr::new("m");
+    let empty = AllocationTable::new();
+    let gib_bytes = |gib: f64| (gib * (1u64 << 30) as f64) as u64;
+    let devices = BTreeMap::from([(DeviceId::Gpu(0), 20u64 << 30)]);
+
+    assert!(
+        fits_with_margin(&devices, &margin_snapshot(24), &empty, &name),
+        "a bare card clears a 20 GiB placement"
+    );
+    // 20.5 GiB free is a strict fit but under the 21 GiB margin; a peer
+    // pledge keeps the margin requirement in force, so it stays latched.
+    let mut tight = gpus_with_free(24);
+    tight.gpus[0].free_bytes = gib_bytes(20.5);
+    let mut pledged = AllocationTable::new();
+    pledged.insert(
+        SmolStr::new("peer"),
+        BTreeMap::from([(DeviceSlot::Gpu(0), 1024)]),
+    );
+    assert!(
+        !fits_with_margin(&devices, &tight, &pledged, &name),
+        "under-margin with a peer pledge must not clear"
+    );
+    // The same under-margin numbers on a device nobody pledges clear:
+    // the only deficit left is fixed driver overhead.
+    assert!(
+        fits_with_margin(&devices, &tight, &empty, &name),
+        "a strict fit on an unpledged device clears despite the thin margin"
+    );
+
+    let mut pledged = AllocationTable::new();
+    pledged.insert(
+        SmolStr::new("peer"),
+        BTreeMap::from([(DeviceSlot::Gpu(0), 4 * 1024)]),
+    );
+    assert!(
+        !fits_with_margin(&devices, &margin_snapshot(24), &pledged, &name),
+        "a 4 GiB peer pledge leaves 20 GiB available, under the 21 GiB margin"
+    );
+    // The service's own pledge never counts against itself.
+    let mut own = AllocationTable::new();
+    own.insert(
+        name.clone(),
+        BTreeMap::from([(DeviceSlot::Gpu(0), 4 * 1024)]),
+    );
+    assert!(
+        fits_with_margin(&devices, &margin_snapshot(24), &own, &name),
+        "excluding self, the placement clears on the bare card"
+    );
+}
+
+/// Regression: NVML free on a bare card is total minus fixed driver
+/// overhead, never the total. A 23 GiB placement on a 24 GiB card with
+/// 23.5 GiB free and no peer pledges is a strict fit that cannot meet
+/// the capped margin — it must still clear, or the latch strands it
+/// `does_not_fit` forever. With a peer pledge the cap is attainable
+/// only at the full total, so the same numbers stay latched.
+#[test]
+fn fits_with_margin_clears_near_card_size_placement_on_bare_card() {
+    let name = SmolStr::new("m");
+    let empty = AllocationTable::new();
+    let devices = BTreeMap::from([(DeviceId::Gpu(0), 23u64 << 30)]);
+
+    let mut snap = gpus_with_free(24);
+    snap.gpus[0].free_bytes = (23u64 << 30) + (512u64 << 20);
+
+    assert!(
+        fits_with_margin(&devices, &snap, &empty, &name),
+        "a strict fit on an unpledged bare card clears despite driver overhead"
+    );
+
+    let mut pledged = AllocationTable::new();
+    pledged.insert(
+        SmolStr::new("peer"),
+        BTreeMap::from([(DeviceSlot::Gpu(0), 512)]),
+    );
+    assert!(
+        !fits_with_margin(&devices, &snap, &pledged, &name),
+        "with a peer pledge the margin stays in force and the fit is marginal"
+    );
+}
+
 /// The wire shortfalls of a `needs_eviction` verdict; panics on any other
 /// verdict so a wrong one fails loudly.
 fn needs_eviction_shortfalls(verdict: &FitVerdict) -> Vec<DeviceShortfall> {

@@ -3,12 +3,13 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use ananke_allocator::{
-    AllocationTable,
+    AllocationTable, available_bytes,
     eviction::{EvictionCandidate, plan_eviction},
     placement::{self, PackError},
+    pledged_bytes,
 };
 use ananke_api::internal::fit_verdict::{DeviceShortfall, FitVerdict};
 use ananke_config::{AllocationMode, DeviceSlot, PlacementPolicy, ServiceConfig};
@@ -16,6 +17,8 @@ use ananke_devices::{DeviceId, DeviceSnapshot};
 use ananke_estimate::Estimate;
 use ananke_placement::service_inputs::placement_inputs;
 use ananke_tracking::rolling::Corrections;
+use parking_lot::Mutex;
+use smol_str::SmolStr;
 
 use crate::preview::PlacementOutcome;
 
@@ -297,4 +300,184 @@ fn wire_shortfalls(err: &PackError) -> Vec<DeviceShortfall> {
             available_bytes: s.available_bytes,
         })
         .collect()
+}
+
+/// Whether a placement fits with enough headroom to clear a latched
+/// `does_not_fit` verdict.
+///
+/// A plain strict fit is not enough to clear the latch: the verdict is
+/// computed from the live NVML free bytes and the blocking peer's
+/// in-flight state, both of which wobble request-by-request, so a model
+/// sitting exactly on the fit boundary would flash between fits and
+/// does-not-fit on successive snapshots. Clearing therefore requires
+/// [`CLEAR_MARGIN_PERCENT`] percent more room than the placement needs
+/// on every device it would occupy — the verdict only flips back once
+/// the fit is no longer marginal.
+///
+/// Two attainability guards keep that margin from stranding a model
+/// forever:
+///
+/// - The margin is capped at the device's total capacity, so a model
+///   that only fits a bare card can still clear in principle.
+/// - NVML's bare-card free bytes are never the total — driver and
+///   context overhead hold back hundreds of MiB — so that cap alone is
+///   not enough. When no other service pledges the device, the only
+///   remaining deficit is that fixed overhead, which does not wobble
+///   away with requests; a strict fit then clears on its own. Any peer
+///   pledge restores the full margin requirement (and the cap).
+pub fn fits_with_margin(
+    devices: &BTreeMap<DeviceId, u64>,
+    snapshot: &DeviceSnapshot,
+    table: &AllocationTable,
+    name: &SmolStr,
+) -> bool {
+    // A placement that occupies nothing has no device to hold a margin
+    // against; report it as clearing so the latch cannot strand a service
+    // whose placement simply names no devices.
+    devices.iter().all(|(device, bytes)| {
+        let slot = device.to_slot();
+        let available = available_bytes(&slot, snapshot, table, Some(name));
+        if available < *bytes {
+            return false;
+        }
+        let needed_with_margin = bytes.saturating_mul(100 + CLEAR_MARGIN_PERCENT) / 100;
+        if needed_with_margin <= available {
+            return true;
+        }
+        // Under the margin: clear only on a device no peer pledges, where
+        // the strict fit above is all the attainment there is — NVML free
+        // on a bare card is total minus fixed driver overhead, so the
+        // capped requirement can otherwise never be met.
+        pledged_bytes(&slot, table, Some(name)) == 0
+    })
+}
+
+/// Headroom, as a percentage of the placement's own size, that a latched
+/// `does_not_fit` verdict needs before it may clear. See
+/// [`fits_with_margin`].
+const CLEAR_MARGIN_PERCENT: u64 = 5;
+
+/// Sticky `does_not_fit` state for the management preview.
+///
+/// The fresh verdict behind a snapshot is a pure function of two live
+/// inputs that oscillate while requests are in flight: NVML free bytes
+/// (resampled every 2 s and clamped via `min(free, total - pledged)`)
+/// and the blocking peer's eviction eligibility (an in-flight request
+/// makes it busy and untouchable; between requests it is idle and
+/// evictable). A model on the fit boundary therefore flips between
+/// `does_not_fit` and `needs_eviction`/`fits` snapshot-to-snapshot, and
+/// the list flashes its label red on every busy tick.
+///
+/// The latch is asymmetric: it sets the instant the fresh verdict is
+/// `does_not_fit` (red is never debounced), holds that verdict while the
+/// fresh verdicts say `needs_eviction` or a marginal `fits`, and clears
+/// only on a fit with margin ([`fits_with_margin`]) or once the service
+/// is running. The latch stores membership only — never a verdict — so
+/// every held `does_not_fit` is synthesised from the freshest
+/// computation at hold time and its numbers cannot go stale: a held
+/// `needs_eviction` reports that strict attempt's shortfalls (the
+/// devices where currently-free memory came up short, which is exactly
+/// what "does not fit under current conditions" means while the peer is
+/// busy), and a held marginal `fits` derives per-device shortfalls from
+/// the current placement and availability. Admission is unaffected: the
+/// supervisor keeps planning against [`plan_eviction`] directly; the
+/// latch lives only in the preview projection.
+#[derive(Clone, Default)]
+pub struct FitLatch {
+    inner: Arc<Mutex<std::collections::BTreeSet<SmolStr>>>,
+}
+
+impl FitLatch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Drop latch entries for services that no longer exist in the
+    /// config, so a reload cannot leak a stale name into the table.
+    pub fn prune(&self, live: &std::collections::BTreeSet<SmolStr>) {
+        self.inner.lock().retain(|name| live.contains(name));
+    }
+
+    /// Apply the latch to a freshly computed verdict and return the
+    /// verdict to report.
+    ///
+    /// `devices` is the placement behind `fresh` — the per-device bytes
+    /// the fresh computation would occupy (`None` in tests that only
+    /// exercise the kind rules). `fits_with_margin` is consulted only
+    /// when the service is latched and the fresh verdict is `fits`, and
+    /// a running service always clears, since a live pledge is a
+    /// placement that demonstrably happened. The margin is computed by
+    /// [`fits_with_margin`] here, under the lock, from the caller's
+    /// snapshot/table clones — the caller supplies the inputs, never a
+    /// precomputed verdict about them.
+    pub fn apply(
+        &self,
+        name: &SmolStr,
+        fresh: FitVerdict,
+        running: bool,
+        devices: Option<&BTreeMap<DeviceId, u64>>,
+        snapshot: &DeviceSnapshot,
+        table: &AllocationTable,
+    ) -> FitVerdict {
+        let mut guard = self.inner.lock();
+        if running {
+            guard.remove(name);
+            return fresh;
+        }
+        match fresh {
+            FitVerdict::DoesNotFit { .. } => {
+                guard.insert(name.clone());
+                fresh
+            }
+            FitVerdict::NeedsEviction { shortfalls } => {
+                if guard.contains(name) {
+                    // Hold the latched kind with this attempt's fresh
+                    // shortfalls: they name where currently-free memory
+                    // came up short, which is the honest deficit to show
+                    // under `does_not_fit` while the peer is busy.
+                    FitVerdict::DoesNotFit { shortfalls }
+                } else {
+                    FitVerdict::NeedsEviction { shortfalls }
+                }
+            }
+            FitVerdict::Fits => {
+                if !guard.contains(name) {
+                    return fresh;
+                }
+                let clears = match devices {
+                    Some(devices) => fits_with_margin(devices, snapshot, table, name),
+                    None => true,
+                };
+                if clears {
+                    guard.remove(name);
+                    fresh
+                } else {
+                    // Marginal fit: still held. Synthesise the shortfalls
+                    // from the placement and the current availability —
+                    // never replay a stored verdict, whose numbers froze
+                    // when the latch first set.
+                    let shortfalls = match devices {
+                        Some(devices) => devices
+                            .iter()
+                            .map(|(device, bytes)| {
+                                let slot = device.to_slot();
+                                DeviceShortfall {
+                                    device: device.as_display(),
+                                    requested_bytes: *bytes,
+                                    available_bytes: available_bytes(
+                                        &slot,
+                                        snapshot,
+                                        table,
+                                        Some(name),
+                                    ),
+                                }
+                            })
+                            .collect(),
+                        None => Vec::new(),
+                    };
+                    FitVerdict::DoesNotFit { shortfalls }
+                }
+            }
+        }
+    }
 }

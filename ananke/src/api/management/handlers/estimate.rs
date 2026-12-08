@@ -57,6 +57,19 @@ pub(crate) fn placement_preview(
     estimate: Option<&ananke_estimate::Estimate>,
     running: bool,
 ) -> Option<PlacementPreview> {
+    // Drop latch entries for services a reload removed. This runs on
+    // every preview call — list, detail, and live snapshots alike — so a
+    // detail-only poll cannot resurrect a stale entry left by a
+    // remove-and-re-add under the same name.
+    state.fit_latch.prune(
+        &state
+            .config
+            .effective()
+            .services
+            .iter()
+            .map(|svc| svc.name.clone())
+            .collect::<std::collections::BTreeSet<_>>(),
+    );
     let snapshot = state.snapshot.read().clone();
     let table = state.allocations.lock().clone();
     let candidates = crate::supervise::preview::eviction_candidates(
@@ -108,6 +121,25 @@ pub(crate) fn placement_preview(
         crate::supervise::preview_placement(svc_cfg, est, &snapshot, &table, context, corrections)
     };
 
+    // Hold a latched `does_not_fit` through marginal fits and through
+    // `needs_eviction` verdicts that only hold while the blocking peer
+    // happens to be idle between requests, so the list does not flash
+    // red on every busy tick. The latch clears on a fit with margin
+    // (checked against the placement's own devices) or once the service
+    // is running. See `supervise::FitLatch`.
+    let verdict = {
+        let devices = &outcome.devices;
+        let verdict = outcome.verdict;
+        state.fit_latch.apply(
+            &svc_cfg.name,
+            verdict,
+            running,
+            Some(devices),
+            &snapshot,
+            &table,
+        )
+    };
+
     // A dynamic command service can grow past its reserved floor up to its
     // configured maximum; every other service is pinned at `bytes`.
     let growth_ceiling = match svc_cfg.allocation_mode {
@@ -149,7 +181,7 @@ pub(crate) fn placement_preview(
         .collect();
     Some(PlacementPreview {
         devices,
-        verdict: outcome.verdict,
+        verdict,
         expert_offload_bytes,
         expert_offload_layers,
     })
