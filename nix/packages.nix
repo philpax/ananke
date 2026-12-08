@@ -49,7 +49,7 @@ let
     inherit version src;
 
     cargoBuildFlags = [ "-p" "ananke" "-p" "anankectl" ];
-    cargoHash = "sha256-ERIl+iJ7A9E9UPcT6xdsC2pFL9MqmXaAwbgbaQsQWPk=";
+    cargoHash = "sha256-SZABU7nx1c8G9/vFeew16dzUX7KJixTkNEUbboCNSTE=";
 
     # build.rs would otherwise shell out to npm; the frontend is already
     # built above and copied into place by preBuild.
