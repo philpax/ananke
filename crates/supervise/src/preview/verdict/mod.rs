@@ -35,7 +35,7 @@ pub fn preview_placement(
     context: PreviewContext<'_>,
     corrections: Corrections,
 ) -> PlacementOutcome {
-    let result = plan_eviction(
+    let planned = plan_eviction_capturing_strict(
         snapshot,
         table,
         context.candidates,
@@ -67,8 +67,8 @@ pub fn preview_placement(
             Ok(packed)
         },
     );
-    let verdict = verdict(&result, context.running);
-    let packed = result.ok().map(|(packed, _)| packed).or_else(|| {
+    let verdict = verdict(&planned.plan, planned.strict_shortfalls, context.running);
+    let packed = planned.plan.ok().map(|(packed, _)| packed).or_else(|| {
         placement::pack_corrected(
             est,
             &placement_inputs(svc),
@@ -113,7 +113,7 @@ pub fn preview_override_placement(
     table: &AllocationTable,
     context: PreviewContext<'_>,
 ) -> PlacementOutcome {
-    let result = plan_eviction(
+    let planned = plan_eviction_capturing_strict(
         snapshot,
         table,
         context.candidates,
@@ -141,7 +141,7 @@ pub fn preview_override_placement(
             .iter()
             .map(|(slot, mib)| (DeviceId::from_slot(slot), mib.saturating_mul(1024 * 1024)))
             .collect(),
-        verdict: verdict(&result, context.running),
+        verdict: verdict(&planned.plan, planned.strict_shortfalls, context.running),
         expert_offload_bytes: 0,
         expert_offload_layers: 0,
     }
@@ -162,15 +162,15 @@ pub fn preview_command_placement(
     if min_mb == 0 {
         return None;
     }
-    let result = plan_eviction(
+    let planned = plan_eviction_capturing_strict(
         snapshot,
         table,
         context.candidates,
         svc,
         |snap, remaining| command_device(svc, snap, remaining, min_mb, prefer_mb, false),
     );
-    let verdict = verdict(&result, context.running);
-    let device = result.ok().map(|(device, _)| device).or_else(|| {
+    let verdict = verdict(&planned.plan, planned.strict_shortfalls, context.running);
+    let device = planned.plan.ok().map(|(device, _)| device).or_else(|| {
         command_device(
             svc,
             snapshot,
@@ -233,8 +233,38 @@ fn command_device(
     })
 }
 
+/// The planner's outcome paired with the strict attempt's per-device
+/// shortfalls: the planner's first probe is the strict placement, and its
+/// shortfalls are what a `NeedsEviction` verdict reports.
+struct PlannedEviction<T> {
+    plan: Result<(T, Vec<smol_str::SmolStr>), PackError>,
+    strict_shortfalls: Option<Vec<DeviceShortfall>>,
+}
+
+fn plan_eviction_capturing_strict<T>(
+    snapshot: &DeviceSnapshot,
+    table: &AllocationTable,
+    candidates: &[EvictionCandidate],
+    svc: &ServiceConfig,
+    mut try_fit: impl FnMut(&DeviceSnapshot, &AllocationTable) -> Result<T, PackError>,
+) -> PlannedEviction<T> {
+    let mut strict_shortfalls: Option<Vec<DeviceShortfall>> = None;
+    let plan = plan_eviction(snapshot, table, candidates, svc, |snap, remaining| {
+        let outcome = try_fit(snap, remaining);
+        if strict_shortfalls.is_none() {
+            strict_shortfalls = outcome.as_ref().err().map(wire_shortfalls);
+        }
+        outcome
+    });
+    PlannedEviction {
+        plan,
+        strict_shortfalls,
+    }
+}
+
 fn verdict<T>(
     result: &Result<(T, Vec<smol_str::SmolStr>), PackError>,
+    strict_shortfalls: Option<Vec<DeviceShortfall>>,
     running: bool,
 ) -> FitVerdict {
     if running {
@@ -242,21 +272,29 @@ fn verdict<T>(
     }
     match result {
         Ok((_, victims)) if victims.is_empty() => FitVerdict::Fits,
-        Ok(_) => FitVerdict::NeedsEviction,
+        // The strict attempt failed on currently-free memory; its shortfalls
+        // name the devices the planned victims must make room on.
+        Ok(_) => FitVerdict::NeedsEviction {
+            shortfalls: strict_shortfalls.unwrap_or_default(),
+        },
         Err(err) => does_not_fit(err),
     }
 }
 
 fn does_not_fit(err: &PackError) -> FitVerdict {
     FitVerdict::DoesNotFit {
-        shortfalls: err
-            .shortfalls()
-            .into_iter()
-            .map(|shortfall| DeviceShortfall {
-                device: shortfall.device.as_display(),
-                requested_bytes: shortfall.requested_bytes,
-                available_bytes: shortfall.available_bytes,
-            })
-            .collect(),
+        shortfalls: wire_shortfalls(err),
     }
+}
+
+/// The wire form of a packer failure's per-device shortfalls.
+fn wire_shortfalls(err: &PackError) -> Vec<DeviceShortfall> {
+    err.shortfalls()
+        .into_iter()
+        .map(|s| DeviceShortfall {
+            device: s.device.as_display(),
+            requested_bytes: s.requested_bytes,
+            available_bytes: s.available_bytes,
+        })
+        .collect()
 }

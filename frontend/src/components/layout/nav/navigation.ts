@@ -42,12 +42,13 @@ export type LastService = Pick<
   "name" | "modality" | "openai_compat"
 >;
 
-/// Where a section's nav item points. Services reopens the last service,
-/// except from within Services, where it leads back to the list (on a
-/// phone, the only other way back is the page's own link). Chat preselects
-/// the last service when it is a chat model. `range` is the current time
-/// range's query (`rangeSearch`), carried into the sections that read
-/// it, Services, Events, and Stats, so moving between them keeps the range.
+/// Where a section's nav item points. Services reopens the last service
+/// the caller remembers, and leads to the list when it remembers none:
+/// the last view was the list, or the caller is already in Services.
+/// Chat preselects the last service when it is a chat model. `range` is
+/// the current time range's query (`rangeSearch`), carried into the
+/// sections that read it, Services, Events, and Stats, so moving between
+/// them keeps the range.
 export function sectionHref(
   section: Section,
   lastService: LastService | undefined,

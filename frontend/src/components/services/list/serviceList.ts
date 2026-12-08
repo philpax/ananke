@@ -102,3 +102,13 @@ function compareBy(
     }
   }
 }
+
+/// The devices a placement came up short on — needing eviction to fit, or
+/// not fitting at all; the row's footprint colour-codes them.
+export function shortfallDevices(service: ServiceSummary): ReadonlySet<string> {
+  const verdict = service.fit_verdict;
+  if (verdict?.kind === "does_not_fit" || verdict?.kind === "needs_eviction") {
+    return new Set(verdict.shortfalls.map((s) => s.device));
+  }
+  return new Set();
+}

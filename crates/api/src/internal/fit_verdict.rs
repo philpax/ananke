@@ -19,7 +19,14 @@ pub enum FitVerdict {
     /// Fits after evicting an eligible prefix of managed peers in eviction order.
     /// Reclaim credit uses their per-device pledges; external pressure remains.
     /// Pledges can overstate reclaim when a peer has not materialized its reservation.
-    NeedsEviction,
+    /// `shortfalls` names the devices where currently-free memory came up
+    /// short, so a caller can colour-code them instead of just reporting the
+    /// verdict.
+    NeedsEviction {
+        /// The devices where currently-free memory came up short, and by how
+        /// much.
+        shortfalls: Vec<DeviceShortfall>,
+    },
     /// No placement fits after all currently eligible peers are removed.
     /// External pressure and protected peers remain. `shortfalls` reports the
     /// remaining deficits, or is empty for a configuration or device-selection error.

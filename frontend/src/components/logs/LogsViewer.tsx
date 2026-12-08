@@ -3,7 +3,7 @@
 // shows that window without following. Scrolling to the top fetches older
 // lines a page at a time.
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useLogWindow } from "../../api/logs/useLogWindow.ts";
@@ -12,6 +12,7 @@ import { EmptyState } from "../ui/feedback/EmptyState.tsx";
 import { Message } from "../ui/feedback/Message.tsx";
 import { logWindowFor, type TimeRange } from "../ui/form/timeRange.ts";
 import { LogRow } from "./LogRow.tsx";
+import { LogStatusBar } from "./LogStatusBar.tsx";
 import { LogToolbar } from "./LogToolbar.tsx";
 import { filterLines, type StreamFilter } from "./logFilter.ts";
 
@@ -24,7 +25,7 @@ export function LogsViewer({
 }) {
   const { t } = useTranslation();
   const win = useLogWindow(name, logWindowFor(range));
-  const [stream, setStream] = useState<StreamFilter>("both");
+  const [stream, setStream] = useState<StreamFilter>("all");
   const [search, setSearch] = useState("");
   const [run, setRun] = useState<number | null>(null);
 
@@ -39,19 +40,70 @@ export function LogsViewer({
     useStickToBottom(lines);
   const onListScroll = () => {
     onScroll();
+    computeVisible();
     if (scrollRef.current?.scrollTop === 0 && win.hasOlder) win.loadOlder();
   };
+
+  // The status bar reports the rows actually in view, so the range is
+  // measured from the scroll container rather than derived from the
+  // filters. Row rects descend the list, so both bounds binary-search.
+  const [visible, setVisible] = useState<{ from: number; to: number } | null>(
+    null,
+  );
+  const computeVisible = useCallback(() => {
+    const el = scrollRef.current;
+    const rows = el
+      ? Array.from(el.children).filter(
+          (c): c is HTMLElement =>
+            c instanceof HTMLElement && c.tagName === "DIV",
+        )
+      : [];
+    const clear = () => setVisible((v) => (v === null ? v : null));
+    if (el === null || lines.length === 0 || rows.length === 0) {
+      clear();
+      return;
+    }
+    const { top, bottom } = el.getBoundingClientRect();
+    let first = rows.length;
+    {
+      let lo = 0;
+      let hi = rows.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (rows[mid]!.getBoundingClientRect().bottom > top) hi = mid;
+        else lo = mid + 1;
+      }
+      first = lo;
+    }
+    let last = -1;
+    {
+      let lo = -1;
+      let hi = rows.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (rows[mid]!.getBoundingClientRect().top < bottom) lo = mid;
+        else hi = mid - 1;
+      }
+      last = lo;
+    }
+    if (first > last) {
+      clear();
+      return;
+    }
+    setVisible((v) =>
+      v !== null && v.from === first + 1 && v.to === last + 1
+        ? v
+        : { from: first + 1, to: last + 1 },
+    );
+  }, [scrollRef, lines]);
+  useEffect(() => {
+    computeVisible();
+  }, [lines, computeVisible]);
 
   return (
     <div className="flex h-96 flex-col">
       <LogToolbar
-        status={{
-          fixed: range.kind === "fixed",
-          live: win.isLive,
-          skipped: win.skipped,
-          truncated: win.truncated,
-          lineCount: lines.length,
-        }}
+        fixed={range.kind === "fixed"}
         stream={stream}
         onStream={setStream}
         search={search}
@@ -93,6 +145,17 @@ export function LogsViewer({
           ))
         )}
       </div>
+      <LogStatusBar
+        status={{
+          fixed: range.kind === "fixed",
+          skipped: win.skipped,
+          truncated: win.truncated,
+          total: lines.length,
+          visible,
+          from: win.lines[0]?.timestamp_ms ?? null,
+          to: win.lines.at(-1)?.timestamp_ms ?? null,
+        }}
+      />
     </div>
   );
 }

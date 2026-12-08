@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+import { hashHue } from "../../../util.ts";
 import { EMPTY_STATS, type Message } from "../state/chatStore.ts";
 import { Turn } from "./Turn.tsx";
 
@@ -36,7 +37,34 @@ describe("Turn", () => {
     );
     expect(screen.getByRole("heading", { name: "qwen" })).toBeVisible();
     expect(screen.getByText("14:30:05")).toBeVisible();
-    expect(screen.getByText("12 in · 3 out · 30.0 tok/s")).toBeVisible();
+    expect(screen.getByText("12 in | 3 out | 30.0 tok/s")).toBeVisible();
+  });
+
+  it("gives the model side the hue of its model name", () => {
+    const { container } = render(<Turn message={reply()} liveStats={null} />);
+    const article = container.querySelector("article");
+    expect(article?.style.getPropertyValue("--model-h")).toBe(
+      String(hashHue("qwen")),
+    );
+  });
+
+  it("leaves the user side without a model hue", () => {
+    const { container } = render(
+      <Turn
+        message={reply({ role: "user", model: undefined })}
+        liveStats={null}
+      />,
+    );
+    const article = container.querySelector("article");
+    expect(article?.style.getPropertyValue("--model-h")).toBe("");
+  });
+
+  it("leaves a model-less reply on the default rotation", () => {
+    const { container } = render(
+      <Turn message={reply({ model: undefined })} liveStats={null} />,
+    );
+    const article = container.querySelector("article");
+    expect(article?.style.getPropertyValue("--model-h")).toBe("");
   });
 
   it("copies a code block's source with its language shown", async () => {

@@ -80,19 +80,9 @@ export function ChatView() {
       <PageHeader
         title={t("chat.title")}
         meta={
-          <>
-            <span className="font-mono text-body">
-              {model ?? t("chat.noModel")}
-            </span>
-            {" · "}
-            {t("chat.exchanges", { count: meta.exchanges })}
-            {meta.contextTokens !== null && (
-              <>
-                {" · "}
-                {t("chat.contextTokens", { count: meta.contextTokens })}
-              </>
-            )}
-          </>
+          meta.contextTokens !== null
+            ? t("chat.contextTokens", { count: meta.contextTokens })
+            : undefined
         }
         actions={
           <Button

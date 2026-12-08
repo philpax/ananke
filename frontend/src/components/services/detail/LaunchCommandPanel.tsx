@@ -10,7 +10,6 @@ import { useServiceCommand } from "../../../api/hooks.ts";
 import { CopyButton } from "../../ui/feedback/CopyButton.tsx";
 import { Message } from "../../ui/feedback/Message.tsx";
 import { Panel } from "../../ui/layout/Panel.tsx";
-import { Chip } from "../../ui/status/Chip.tsx";
 import { renderCommand } from "./launchCommandFormat.ts";
 
 export function LaunchCommandPanel({ name }: { readonly name: string }) {
@@ -63,9 +62,9 @@ export function CommandPanel({
       <div className="mb-1 flex flex-wrap items-center gap-2">
         <h3 className="text-xs text-muted">{label}</h3>
         {command?.container ? (
-          <Chip tone="accent">
+          <span className="font-mono text-xs text-muted">
             {command.container.runtime} · {command.container.image}
-          </Chip>
+          </span>
         ) : (
           command && (
             <span
@@ -74,25 +73,24 @@ export function CommandPanel({
                   ? "serviceDetail.envInheritOnHint"
                   : "serviceDetail.envInheritOffHint",
               )}
+              className={command.env_inherit ? "text-muted" : "text-warn"}
             >
-              <Chip tone={command.env_inherit ? "neutral" : "warn"}>
-                {t(
-                  command.env_inherit
-                    ? "serviceDetail.envInheritOn"
-                    : "serviceDetail.envInheritOff",
-                )}
-              </Chip>
+              {t(
+                command.env_inherit
+                  ? "serviceDetail.envInheritOn"
+                  : "serviceDetail.envInheritOff",
+              )}
             </span>
           )
         )}
         {rendered && <CopyButton value={rendered} label={label} />}
       </div>
       {rendered ? (
-        <pre className="overflow-x-auto border border-line bg-canvas p-2 font-mono text-xs text-ink">
+        <pre className="overflow-x-auto border border-line bg-panel p-2 font-mono text-xs text-ink">
           {rendered}
         </pre>
       ) : (
-        <p className="border border-line bg-canvas p-4 text-center text-xs text-danger">
+        <p className="border border-line bg-panel p-4 text-center text-xs text-danger">
           {t("serviceDetail.doesNotFitCurrent")}
         </p>
       )}

@@ -26,7 +26,7 @@ export function GroupHeader({
   return (
     <div
       className={cn(
-        "flex items-center gap-2 border-y border-line bg-raised px-4 py-1 text-2xs font-semibold tracking-wider text-muted uppercase",
+        "flex items-center gap-2 border-y border-line bg-detail px-4 py-1 text-2xs font-semibold tracking-wider text-muted uppercase",
         sticky && "sticky top-0 z-10",
         className,
       )}

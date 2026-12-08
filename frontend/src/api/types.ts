@@ -909,6 +909,11 @@ export interface components {
       | {
           /** @enum {string} */
           kind: "needs_eviction";
+          /**
+           * @description The devices where currently-free memory came up short, and by how
+           *     much.
+           */
+          shortfalls: components["schemas"]["DeviceShortfall"][];
         }
       | {
           /** @enum {string} */

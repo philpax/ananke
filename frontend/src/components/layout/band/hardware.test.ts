@@ -5,10 +5,6 @@ import {
   bandSummary,
   deviceHolders,
   deviceUsage,
-  formatUptime,
-  gpuGrid,
-  gpuShortId,
-  shortDeviceName,
   splitDevices,
   usageTone,
 } from "./hardware.ts";
@@ -67,24 +63,6 @@ describe("usageTone", () => {
   });
 });
 
-describe("gpuGrid", () => {
-  it.each([
-    [0, 0, 0, false],
-    [1, 1, 1, false],
-    [3, 1, 3, false],
-    [4, 2, 2, false],
-    [8, 2, 4, false],
-    [9, 3, 3, false],
-    [12, 3, 4, false],
-    [13, 4, 4, false],
-    [16, 4, 4, false],
-    [17, 1, 17, true],
-    [32, 1, 32, true],
-  ] as const)("%d cards: %d × %d", (count, rows, columns, dense) => {
-    expect(gpuGrid(count)).toEqual({ rows, columns, dense });
-  });
-});
-
 describe("splitDevices", () => {
   it("orders GPUs by index, not by string", () => {
     const { gpus, cpu } = splitDevices([
@@ -94,13 +72,6 @@ describe("splitDevices", () => {
     ]);
     expect(gpus.map((d) => d.id)).toEqual(["gpu:2", "gpu:10"]);
     expect(cpu?.id).toBe("cpu");
-  });
-});
-
-describe("gpuShortId", () => {
-  it("keeps only the index of a GPU id", () => {
-    expect(gpuShortId("gpu:3")).toBe("3");
-    expect(gpuShortId("cpu")).toBe("cpu");
   });
 });
 
@@ -150,26 +121,5 @@ describe("deviceHolders", () => {
       ]),
     );
     expect(holders.map((r) => r.service)).toEqual(["big", "small"]);
-  });
-});
-
-describe("formatUptime", () => {
-  it.each([
-    [59_000, "59s"],
-    [3_600_000, "1h 0m"],
-    [26 * 3_600_000, "1d 2h"],
-    [40 * 86_400_000, "40d 0h"],
-  ])("%d ms is %s", (ms, text) => {
-    expect(formatUptime(ms)).toBe(text);
-  });
-});
-
-describe("shortDeviceName", () => {
-  it("drops the vendor and consumer line", () => {
-    expect(shortDeviceName("NVIDIA GeForce RTX 4090")).toBe("RTX 4090");
-  });
-
-  it("keeps a name with no known prefix", () => {
-    expect(shortDeviceName("CPU")).toBe("CPU");
   });
 });

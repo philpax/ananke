@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
+import { Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -25,16 +26,15 @@ const services = [
 ];
 
 function renderList(route = "/") {
-  return renderLive(<ServiceList selected={undefined} onHide={() => {}} />, {
+  return renderLive(<ServiceList selected={undefined} />, {
     route,
     services,
   });
 }
 
 describe("ServiceList", () => {
-  it("groups services by state with counts", () => {
+  it("groups services by state", () => {
     renderList();
-    expect(screen.getByText("4 / 4 shown")).toBeInTheDocument();
     const idle = screen.getByRole("list", { name: "idle" });
     expect(within(idle).getAllByRole("listitem")).toHaveLength(2);
     expect(
@@ -59,7 +59,7 @@ describe("ServiceList", () => {
         target: { value: "code" },
       },
     );
-    expect(screen.getByText("1 / 4 shown")).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
     expect(screen.getByRole("link", { name: "qwen" })).toBeInTheDocument();
 
     fireEvent.change(
@@ -72,7 +72,7 @@ describe("ServiceList", () => {
     act(() =>
       screen.getByRole("checkbox", { name: "Favourites only" }).click(),
     );
-    expect(screen.getByText("1 / 4 shown")).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
     expect(screen.getByRole("link", { name: "llama" })).toBeInTheDocument();
   });
 
@@ -87,6 +87,58 @@ describe("ServiceList", () => {
     expect(links[1]).toHaveAttribute("tabindex", "0");
     fireEvent.keyDown(links[1]!, { key: "End" });
     expect(document.activeElement).toBe(links.at(-1));
+  });
+
+  it("navigates on a plain row click, and the controls do not", () => {
+    renderLive(
+      <>
+        <ServiceList selected={undefined} />
+        <Routes>
+          <Route path="/services/qwen" element={<p>probe</p>} />
+        </Routes>
+      </>,
+      { route: "/", services },
+    );
+    act(() => screen.getByRole("button", { name: "Favourite qwen" }).click());
+    expect(screen.queryByText("probe")).not.toBeInTheDocument();
+
+    const row = screen.getByRole("link", { name: "qwen" }).closest("li");
+    act(() => row?.click());
+    expect(screen.getByText("probe")).toBeInTheDocument();
+  });
+
+  it("colour-codes the memory that won't fit instead of badgeing it", () => {
+    renderLive(<ServiceList selected={undefined} />, {
+      route: "/",
+      services: [
+        service("tight", "idle", {
+          footprint_devices: [
+            { device: "cpu", bytes: 1024 },
+            { device: "gpu:0", bytes: 2048 },
+          ],
+          fit_verdict: {
+            kind: "does_not_fit",
+            shortfalls: [
+              {
+                device: "gpu:0",
+                available_bytes: 1024,
+                requested_bytes: 2048,
+              },
+            ],
+          },
+        }),
+      ],
+    });
+    const row = screen.getByRole("link", { name: "tight" }).closest("li");
+    expect(screen.queryByText("won't fit")).not.toBeInTheDocument();
+    expect(screen.queryByText("needs eviction")).not.toBeInTheDocument();
+
+    const gpu = within(row ?? document.body).getByText("gpu:0");
+    const gpuEntry = gpu.parentElement?.parentElement ?? document.body;
+    expect(gpuEntry).toHaveClass("text-danger");
+    const cpu = within(row ?? document.body).getByText("cpu");
+    const cpuEntry = cpu.parentElement?.parentElement ?? document.body;
+    expect(cpuEntry).not.toHaveClass("text-danger");
   });
 
   it("carries the time range into service links", () => {

@@ -61,7 +61,7 @@ export function MetricsView() {
     <div className="flex h-full min-h-0 flex-col">
       <PageHeader
         title={t("stats.title")}
-        meta={service ?? t("stats.allServices")}
+        meta={service}
         actions={
           <label className="flex items-center gap-2 text-xs text-muted">
             {t("stats.service")}
@@ -83,7 +83,7 @@ export function MetricsView() {
           </label>
         }
       />
-      <div className="shrink-0 border-b border-line bg-surface px-4 py-2">
+      <div className="shrink-0 border-b border-line bg-detail px-4 py-2">
         <TimeRangeSelect value={range} onChange={setRange} />
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto bg-canvas p-4">

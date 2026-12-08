@@ -1,8 +1,7 @@
 // Events (`/events`): the daemon's event history over the shared time
 // range, merged with the persisted restart log, newest first. The history
 // is a live resource, so new events arrive on their own; the socket
-// reconnects by itself, so the header shows its state rather than a
-// reconnect button.
+// reconnects by itself.
 //
 // Newest first means following new events needs no code: at the top, a
 // new row appears above the others; scrolled down, the browser's scroll
@@ -13,8 +12,6 @@ import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
 
 import { useEventFeed, useRestarts } from "../../api/hooks.ts";
-import type { LiveStatus } from "../../api/live/socket.ts";
-import { useLiveStatus } from "../../api/live/useLive.ts";
 import { formatTimestamp } from "../../util.ts";
 import { EmptyState } from "../ui/feedback/EmptyState.tsx";
 import { Message } from "../ui/feedback/Message.tsx";
@@ -22,8 +19,6 @@ import { TimeRangeSelect } from "../ui/form/TimeRangeSelect.tsx";
 import { rangeSearch } from "../ui/form/timeRange.ts";
 import { useResolvedRange, useTimeRange } from "../ui/form/useTimeRange.ts";
 import { PageHeader } from "../ui/layout/PageHeader.tsx";
-import { Chip } from "../ui/status/Chip.tsx";
-import type { ChipTone } from "../ui/status/chipVariants.ts";
 import { EventList } from "./EventList.tsx";
 import { EventTypeFilter } from "./EventTypeFilter.tsx";
 import { eventsInRange, type EventType } from "./eventLog.ts";
@@ -36,7 +31,6 @@ export function EventsView() {
   const [types, setTypes] = useState<ReadonlySet<EventType>>(NO_TYPES);
   const feed = useEventFeed();
   const restarts = useRestarts(undefined, since, until ?? end);
-  const status = useLiveStatus();
   const liveSince = feed.data?.since_ms;
   // A rolling range's end lags the clock by up to a step; events newer
   // than it still belong.
@@ -60,11 +54,8 @@ export function EventsView() {
         ]
           .filter((part) => part !== null)
           .join(" · ")}
-        actions={
-          <Chip tone={STATUS_TONE[status]}>{t(`events.status.${status}`)}</Chip>
-        }
       />
-      <div className="flex shrink-0 flex-col gap-2 border-b border-line bg-surface px-4 py-2">
+      <div className="flex shrink-0 flex-col gap-2 border-b border-line bg-detail px-4 py-2">
         <TimeRangeSelect value={range} onChange={setRange} />
         <EventTypeFilter selected={types} onChange={setTypes} />
       </div>
@@ -99,9 +90,3 @@ export function EventsView() {
 }
 
 const NO_TYPES: ReadonlySet<EventType> = new Set();
-
-const STATUS_TONE: Readonly<Record<LiveStatus, ChipTone>> = {
-  open: "ok",
-  connecting: "neutral",
-  reconnecting: "warn",
-};

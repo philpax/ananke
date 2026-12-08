@@ -7,10 +7,13 @@ import { Link, useLocation } from "react-router-dom";
 
 import { useEventFeed, useRestarts } from "../../../../api/hooks.ts";
 import { formatTimestamp, relativeTime } from "../../../../util.ts";
+import { eventTypeLabelKey } from "../../../events/eventLog.ts";
 import { summarizeEvent } from "../../../events/eventSummary.ts";
+import { cn } from "../../../ui/cn.ts";
 import { EmptyState } from "../../../ui/feedback/EmptyState.tsx";
 import { rangeSearch } from "../../../ui/form/timeRange.ts";
 import type { ResolvedRange } from "../../../ui/form/useTimeRange.ts";
+import { ColumnHeader } from "../../../ui/layout/ColumnHeader.tsx";
 import { Panel } from "../../../ui/layout/Panel.tsx";
 import { serviceEvents } from "./serviceEvents.ts";
 
@@ -51,30 +54,52 @@ export function ServiceEvents({
         </Link>
       }
       padding="none"
+      className="@container/activity flex h-64 flex-col"
     >
       {events.length === 0 ? (
         <EmptyState message={t("services.detail.noEvents")} />
       ) : (
-        <ol className="divide-y divide-line-subtle">
-          {events.map((event, i) => (
-            <li
-              key={`${event.at_ms}-${event.type}-${i}`}
-              className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-1.5 text-sm"
-            >
-              <time
-                dateTime={new Date(event.at_ms).toISOString()}
-                title={formatTimestamp(event.at_ms)}
-                className="w-20 shrink-0 font-mono text-xs text-muted tabular-nums"
+        <>
+          <ColumnHeader
+            className={cn(
+              "hidden shrink-0 bg-panel-head @min-activity-cols/activity:grid",
+              columnsClassName,
+            )}
+          >
+            <span>{t("events.time")}</span>
+            <span>{t("events.type")}</span>
+            <span>{t("events.summary")}</span>
+          </ColumnHeader>
+          <ol className="min-h-0 flex-1 divide-y divide-line overflow-auto">
+            {events.map((event, i) => (
+              <li
+                key={`${event.at_ms}-${event.type}-${i}`}
+                className={cn(
+                  "flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2 text-sm @min-activity-cols/activity:grid @min-activity-cols/activity:items-center @min-activity-cols/activity:gap-y-0",
+                  columnsClassName,
+                )}
               >
-                {relativeTime(event.at_ms)}
-              </time>
-              <span className="min-w-0 wrap-anywhere text-body">
-                {summarizeEvent(event, t)}
-              </span>
-            </li>
-          ))}
-        </ol>
+                <time
+                  dateTime={new Date(event.at_ms).toISOString()}
+                  title={formatTimestamp(event.at_ms)}
+                  className="shrink-0 font-mono text-xs text-muted tabular-nums"
+                >
+                  {relativeTime(event.at_ms)}
+                </time>
+                <span className="shrink-0 text-xs text-muted">
+                  {t(eventTypeLabelKey(event.type))}
+                </span>
+                <span className="min-w-0 basis-full wrap-anywhere text-body @min-activity-cols/activity:basis-auto">
+                  {summarizeEvent(event, t)}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </>
       )}
     </Panel>
   );
 }
+
+const columnsClassName =
+  "@min-activity-cols/activity:grid-cols-[5.5rem_auto_minmax(0,1fr)]";

@@ -1,5 +1,5 @@
-// The narrow-screen stand-in for the device cells: "gpu 45% · cpu 30%" as
-// a button that opens the cells below the band.
+// The narrow-screen stand-in for the device cells: one glyph and percent
+// per device kind, as a button that opens the cells below the band.
 
 import type { Ref } from "react";
 import { useTranslation } from "react-i18next";
@@ -40,14 +40,16 @@ export function BandSummary({
       {gpu === undefined && cpu === undefined && (
         <span className="text-muted">{t("band.summary.empty")}</span>
       )}
-      {gpu !== undefined && (
-        <span className={toneText({ tone: gpu.tone })}>
-          {gpu.showMax
-            ? t("band.summary.gpuWithMax", {
-                percent: gpu.mean,
-                max: gpu.max,
-              })
-            : t("band.summary.gpu", { percent: gpu.mean })}
+      {cpu !== undefined && (
+        <span
+          className={cn(
+            "inline-flex items-center gap-1",
+            toneText({ tone: cpu.tone }),
+          )}
+        >
+          <span className="sr-only">{t("band.summary.cpuKind")}</span>
+          <Icon name="cpu" size="3.5" />
+          {t("band.summary.cpu", { percent: cpu.percent })}
         </span>
       )}
       {gpu !== undefined && cpu !== undefined && (
@@ -55,9 +57,21 @@ export function BandSummary({
           ·
         </span>
       )}
-      {cpu !== undefined && (
-        <span className={toneText({ tone: cpu.tone })}>
-          {t("band.summary.cpu", { percent: cpu.percent })}
+      {gpu !== undefined && (
+        <span
+          className={cn(
+            "inline-flex items-center gap-1",
+            toneText({ tone: gpu.tone }),
+          )}
+        >
+          <span className="sr-only">{t("band.summary.gpuKind")}</span>
+          <Icon name="gpu" size="3.5" />
+          {gpu.showMax
+            ? t("band.summary.gpuWithMax", {
+                percent: gpu.mean,
+                max: gpu.max,
+              })
+            : t("band.summary.gpu", { percent: gpu.mean })}
         </span>
       )}
       <Icon

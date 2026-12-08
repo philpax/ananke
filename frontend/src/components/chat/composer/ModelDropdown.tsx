@@ -10,7 +10,6 @@ import { cn } from "../../ui/cn.ts";
 import { fieldVariants } from "../../ui/form/fieldVariants.ts";
 import { TextInput } from "../../ui/form/TextInput.tsx";
 import { Icon } from "../../ui/icon/Icon.tsx";
-import { Chip } from "../../ui/status/Chip.tsx";
 import { StatusDot } from "../../ui/status/StatusDot.tsx";
 
 type ModelDropdownProps = {
@@ -132,9 +131,10 @@ function ModelLabel({ service }: { readonly service: ServiceSummary }) {
         {service.name}
       </span>
       {service.has_mmproj && (
-        <Chip tone="vision" className="shrink-0">
-          vision
-        </Chip>
+        <span className="inline-flex shrink-0 items-center" title="vision">
+          <Icon name="eye" size="3.5" className="text-vision" />
+          <span className="sr-only">vision</span>
+        </span>
       )}
     </>
   );

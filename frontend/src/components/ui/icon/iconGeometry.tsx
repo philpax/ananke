@@ -12,6 +12,8 @@ export type IconName =
   | "stats"
   | "config"
   | "mark"
+  | "cpu"
+  | "gpu"
   | "copy"
   | "check"
   | "star"
@@ -33,7 +35,9 @@ export type IconName =
   | "close"
   | "empty"
   | "sun"
-  | "moon";
+  | "moon"
+  | "eye"
+  | "scatter";
 
 export type IconGeometry = {
   readonly shape: ReactNode;
@@ -84,10 +88,12 @@ export const ICON_GEOMETRY: Readonly<Record<IconName, IconGeometry>> = {
   },
   config: {
     strokeWidth: STROKE,
+    // The cog silhouette follows Lucide's settings icon (ISC): a closed
+    // outline whose teeth are part of the contour, not rays off a rim.
     shape: (
       <>
-        <circle cx="12" cy="12" r="3.4" />
-        <path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2" />
+        <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+        <circle cx="12" cy="12" r="3" />
       </>
     ),
   },
@@ -98,6 +104,27 @@ export const ICON_GEOMETRY: Readonly<Record<IconName, IconGeometry>> = {
         <circle cx="12" cy="12" r="8" />
         <circle cx="12" cy="12" r="2.3" fill="currentColor" stroke="none" />
         <path d="M12 1.5v4M12 18.5v4" strokeLinecap="round" />
+      </>
+    ),
+  },
+  cpu: {
+    strokeWidth: STROKE,
+    strokeLinecap: "round",
+    shape: (
+      <>
+        <rect x="6.5" y="6.5" width="11" height="11" />
+        <rect x="10" y="10" width="4" height="4" />
+        <path d="M10 6.5V4M14 6.5V4M10 17.5V20M14 17.5V20M6.5 10H4M6.5 14H4M17.5 10H20M17.5 14H20" />
+      </>
+    ),
+  },
+  gpu: {
+    strokeWidth: STROKE,
+    shape: (
+      <>
+        <rect x="3" y="6.5" width="18" height="11" />
+        <circle cx="8.5" cy="12" r="3.25" />
+        <path d="M14.5 10.5h3.5M14.5 13.5h3.5" strokeLinecap="round" />
       </>
     ),
   },
@@ -184,6 +211,26 @@ export const ICON_GEOMETRY: Readonly<Record<IconName, IconGeometry>> = {
         <path d="M3 6h18" />
         <path d="M8 6V3h8v3" />
         <path d="M5 6l1 15h12l1-15" />
+      </>
+    ),
+  },
+  eye: {
+    strokeWidth: STROKE,
+    shape: (
+      <>
+        <path d="M2 12a10 6.5 0 0 1 20 0 10 6.5 0 0 1-20 0" />
+        <circle cx="12" cy="12" r="2.8" />
+      </>
+    ),
+  },
+  scatter: {
+    strokeWidth: STROKE,
+    shape: (
+      <>
+        <circle cx="5" cy="16" r="1.7" fill="currentColor" stroke="none" />
+        <circle cx="10" cy="9" r="1.7" fill="currentColor" stroke="none" />
+        <circle cx="15" cy="14" r="1.7" fill="currentColor" stroke="none" />
+        <circle cx="19" cy="6" r="1.7" fill="currentColor" stroke="none" />
       </>
     ),
   },

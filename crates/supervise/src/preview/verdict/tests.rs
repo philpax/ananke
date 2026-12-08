@@ -141,6 +141,59 @@ fn placement_external_pressure_does_not_fit() {
     );
 }
 
+/// The same tight cards as `placement_external_pressure_does_not_fit`, but
+/// with an evictable peer whose pledge makes room: the verdict is
+/// needs-eviction, carrying the strict attempt's per-device shortfalls.
+#[test]
+fn placement_needs_eviction_when_free_is_low() {
+    let svc = llama_svc();
+    let mut table = AllocationTable::new();
+    table.insert(
+        SmolStr::new("peer"),
+        BTreeMap::from([(DeviceSlot::Gpu(0), 20_480u64)]),
+    );
+    let candidates = [EvictionCandidate {
+        name: "peer".into(),
+        priority: svc.priority,
+        lifecycle: ananke_config::Lifecycle::OnDemand,
+        idle: true,
+        allocation_bytes: 20 << 30,
+    }];
+    // 1 GiB free per card: the 16 GiB model fits the hardware but not
+    // currently-free memory; evicting the idle peer's 20 GiB pledge on
+    // GPU 0 makes room.
+    let out = preview_placement(
+        &svc,
+        &estimate_gib(16, 1),
+        &gpus_with_free(1),
+        &table,
+        PreviewContext {
+            running: false,
+            candidates: &candidates,
+        },
+        Corrections::NEUTRAL,
+    );
+    let shortfalls = needs_eviction_shortfalls(&out.verdict);
+    assert!(
+        !shortfalls.is_empty(),
+        "needs-eviction names the devices where free memory came up short"
+    );
+    assert!(
+        shortfalls
+            .iter()
+            .all(|s| s.device == "gpu:0" || s.device == "gpu:1"),
+        "shortfalls name the snapshot's GPUs, got {:?}",
+        shortfalls
+            .iter()
+            .map(|s| s.device.as_str())
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        !out.devices.is_empty(),
+        "needs-eviction still shows where it would land"
+    );
+}
+
 /// 60 GiB can't fit on two 24 GiB cards even with everything else gone.
 #[test]
 fn placement_does_not_fit_when_too_large() {
@@ -258,6 +311,40 @@ fn override_placement_uses_override_and_checks_fit() {
     let tight =
         preview_override_placement(&svc, &gpus_with_free(1), &table, PreviewContext::default());
     assert!(matches!(tight.verdict, FitVerdict::DoesNotFit { .. }));
+
+    // An evictable peer whose pledge lands on the override's GPU makes
+    // room: the verdict is needs-eviction, and its shortfalls name the GPU
+    // where currently-free memory came up short.
+    let mut reclaimable_table = AllocationTable::new();
+    reclaimable_table.insert(
+        SmolStr::new("peer"),
+        BTreeMap::from([(DeviceSlot::Gpu(1), 8_000u64)]),
+    );
+    let candidates = [EvictionCandidate {
+        name: "peer".into(),
+        priority: svc.priority,
+        lifecycle: ananke_config::Lifecycle::OnDemand,
+        idle: true,
+        allocation_bytes: 8_000 * 1024 * 1024,
+    }];
+    let reclaimable = preview_override_placement(
+        &svc,
+        &gpus_with_free(1),
+        &reclaimable_table,
+        PreviewContext {
+            running: false,
+            candidates: &candidates,
+        },
+    );
+    let shortfalls = needs_eviction_shortfalls(&reclaimable.verdict);
+    assert_eq!(
+        shortfalls
+            .iter()
+            .map(|s| s.device.as_str())
+            .collect::<Vec<_>>(),
+        vec!["gpu:1"],
+        "the override's declared GPU is the device that came up short"
+    );
 
     // A running override service is always reported as fitting.
     let live = preview_override_placement(
@@ -467,7 +554,7 @@ fn eviction_preview_matrix_covers_all_paths() {
         ];
         for (path, outcome) in outcomes.into_iter().enumerate() {
             assert_eq!(
-                matches!(outcome.verdict, FitVerdict::NeedsEviction),
+                matches!(outcome.verdict, FitVerdict::NeedsEviction { .. }),
                 expected,
                 "{case}, path {path}: {:?}",
                 outcome.verdict
@@ -527,7 +614,7 @@ fn cpu_command_and_override_require_achievable_reclaim() {
             if peers.is_empty() {
                 assert!(matches!(outcome.verdict, FitVerdict::DoesNotFit { .. }));
             } else {
-                assert_eq!(outcome.verdict, FitVerdict::NeedsEviction);
+                assert!(matches!(outcome.verdict, FitVerdict::NeedsEviction { .. }));
                 assert_eq!(outcome.devices.get(&DeviceId::Cpu), Some(&(8 << 30)));
             }
         }
@@ -567,4 +654,65 @@ fn override_placement_too_large_does_not_fit() {
     assert_eq!(shortfalls[0].device, "gpu:0");
     assert_eq!(shortfalls[0].requested_bytes, 30_000 * 1024 * 1024);
     assert_eq!(shortfalls[0].available_bytes, 24 << 30);
+}
+
+#[test]
+fn command_placement_needs_eviction_names_both_gpus() {
+    let mut svc = minimal_command_service(
+        "comfy",
+        vec!["comfyui-start".into(), "--port".into(), "${port}".into()],
+    );
+    svc.placement_override.clear();
+    svc.placement_policy = PlacementPolicy::GpuOnly;
+    svc.allocation_mode = AllocationMode::Static { reserve_mb: 2048 };
+
+    // 1 GiB free per card: the 2 GiB reservation fits neither card's free
+    // memory. An evictable peer's pledge on GPU 0 makes room, so the verdict
+    // is needs-eviction — and its shortfalls are the strict attempt's: both
+    // GPUs at their currently-free memory.
+    let mut table = AllocationTable::new();
+    table.insert(
+        SmolStr::new("peer"),
+        BTreeMap::from([(DeviceSlot::Gpu(0), 4096u64)]),
+    );
+    let candidates = [EvictionCandidate {
+        name: "peer".into(),
+        priority: svc.priority,
+        lifecycle: ananke_config::Lifecycle::OnDemand,
+        idle: true,
+        allocation_bytes: 4 << 30,
+    }];
+    let out = preview_command_placement(
+        &svc,
+        &gpus_with_free(1),
+        &table,
+        PreviewContext {
+            running: false,
+            candidates: &candidates,
+        },
+    )
+    .expect("a reserving command service has a placement");
+
+    let shortfalls = needs_eviction_shortfalls(&out.verdict);
+    assert_eq!(
+        shortfalls
+            .iter()
+            .map(|s| s.device.as_str())
+            .collect::<Vec<_>>(),
+        vec!["gpu:0", "gpu:1"],
+        "both GPUs are named: each could offer only its free memory"
+    );
+    assert!(
+        shortfalls.iter().all(|s| s.available_bytes == 1 << 30),
+        "each GPU's available figure is its currently-free memory"
+    );
+}
+
+/// The wire shortfalls of a `needs_eviction` verdict; panics on any other
+/// verdict so a wrong one fails loudly.
+fn needs_eviction_shortfalls(verdict: &FitVerdict) -> Vec<DeviceShortfall> {
+    match verdict {
+        FitVerdict::NeedsEviction { shortfalls } => shortfalls.clone(),
+        other => panic!("expected needs_eviction, got {other:?}"),
+    }
 }

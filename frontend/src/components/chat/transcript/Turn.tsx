@@ -2,9 +2,10 @@
 // wrote it, when, the reply's token figures, and a copy button, then the
 // reasoning, the text, and any images.
 
+import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 
-import { formatTokenRate } from "../../../util.ts";
+import { formatTokenRate, hashHue } from "../../../util.ts";
 import { cn } from "../../ui/cn.ts";
 import { CopyButton } from "../../ui/feedback/CopyButton.tsx";
 import { replyRates } from "../chatMeta.ts";
@@ -23,18 +24,28 @@ export function Turn({ message, liveStats }: TurnProps) {
   const { t } = useTranslation();
   const user = message.role !== "assistant";
   const stats = liveStats ?? message.stats ?? null;
+  // The model side carries the hue of the model that wrote it; the mapped
+  // model colours in `theme.css` read `--model-h` at the use site, so the
+  // whole subtree resolves its own model colours. The cast is for the
+  // custom property, which React sets through `style.setProperty`.
+  const modelStyle = message.model
+    ? ({ "--model-h": String(hashHue(message.model)) } as CSSProperties)
+    : undefined;
   return (
     <article
       className={cn(
         "border",
-        user ? "border-user-line bg-user" : "border-model-line bg-model",
+        user
+          ? "border-user-line bg-user md:ml-16"
+          : "border-model-line bg-model",
       )}
+      style={user ? undefined : modelStyle}
     >
       <header
         className={cn(
           "flex flex-wrap items-center gap-x-2.5 gap-y-0.5 border-b py-1 pr-1 pl-3",
           user
-            ? "border-user-line-soft bg-hover"
+            ? "border-user-line bg-user-raised"
             : "border-model-line bg-model-raised",
         )}
       >
@@ -48,18 +59,17 @@ export function Turn({ message, liveStats }: TurnProps) {
         >
           {user ? t("chat.you") : (message.model ?? t("chat.assistant"))}
         </h2>
+        {!user && stats && <ReplyStats stats={stats} />}
         <time
-          className="font-mono text-xs text-muted"
+          className="ml-auto font-mono text-xs text-muted"
           dateTime={message.timestamp}
           title={message.timestamp}
         >
           {message.timestamp.slice(11, 19)}
         </time>
-        {!user && stats && <ReplyStats stats={stats} />}
         <CopyButton
           value={message.content}
           label={user ? t("chat.copyMessage") : t("chat.copyReply")}
-          className="ml-auto"
         />
       </header>
       <div className="p-3">
@@ -106,6 +116,6 @@ function ReplyStats({ stats }: { readonly stats: StreamStats }) {
       t("chat.tokensPerSecond", { value: formatTokenRate(rates.rate) }),
   ].filter((part) => typeof part === "string");
   return (
-    <span className="font-mono text-xs text-body">{parts.join(" · ")}</span>
+    <span className="font-mono text-xs text-body">{parts.join(" | ")}</span>
   );
 }

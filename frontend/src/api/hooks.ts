@@ -4,6 +4,7 @@
 // socket (see `logs/`). Everything else uses TanStack Query with sensible
 // refetch cadences.
 
+import { useMemo } from "react";
 import {
   useMutation,
   useQuery,
@@ -12,6 +13,7 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 
+import { shortDeviceName } from "../util.ts";
 import {
   api,
   type ConfigResponse,
@@ -53,6 +55,20 @@ function selectServices(response: { services: ServiceSummary[] }) {
 
 export function useDevices(): UseQueryResult<DeviceSummary[], Error> {
   return useLive(devicesQuery);
+}
+
+/// Resolves a device id to its display name, vendor prefix stripped, or
+/// undefined until the device list has loaded. Callers push the name into
+/// device labels; the labels themselves never look anything up.
+export function useDeviceName(): (id: string) => string | undefined {
+  const devices = useDevices();
+  return useMemo(() => {
+    const names = new Map<string, string>();
+    for (const d of devices.data ?? []) {
+      names.set(d.id, shortDeviceName(d.name));
+    }
+    return (id: string) => names.get(id);
+  }, [devices.data]);
 }
 
 export function useEventFeed(): UseQueryResult<EventHistory, Error> {

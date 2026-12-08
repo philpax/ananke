@@ -34,13 +34,7 @@
   },
   "shell": {
     "skipToContent": "Skip to content",
-    "build": "Daemon build {{build}}",
-    "connection": {
-      "open": "Connected",
-      "connecting": "Connecting",
-      "reconnecting": "Reconnecting",
-      "reconnectingDetail": "Reconnecting. Showing the last known state."
-    }
+    "build": "Daemon build {{build}}"
   },
   "band": {
     "cells": "Device memory",
@@ -50,14 +44,14 @@
     "holders": "Held by",
     "noHolders": "No services hold memory here.",
     "elastic": "elastic",
-    "noGpus": "No GPUs",
     "noDevices": "No devices reported.",
-    "uptime": "up {{value}}",
     "summary": {
       "label": "Hardware resources:",
-      "gpu": "gpu {{percent}}%",
-      "gpuWithMax": "gpu {{percent}}% (max {{max}}%)",
-      "cpu": "ram {{percent}}%",
+      "gpu": "{{percent}}%",
+      "gpuWithMax": "{{percent}}% (max {{max}}%)",
+      "gpuKind": "gpu",
+      "cpu": "{{percent}}%",
+      "cpuKind": "ram",
       "empty": "no devices"
     }
   },
@@ -102,7 +96,6 @@
       "user_disabled": "by operator",
       "auto_restart_loop": "restart loop"
     },
-    "footprintNeeded": "needed",
     "placement": {
       "policy": "Policy",
       "policies": {
@@ -129,10 +122,7 @@
     "queueFull": "The start queue is full; try again shortly.",
     "detail": {
       "allServices": "All services",
-      "browse_one": "Browse {{count}} service",
-      "browse_other": "Browse {{count}} services",
-      "pid": "pid {{pid}}",
-      "open": "Open :{{port}}",
+      "open": "Open",
       "chatNotOpenai": "Not on the OpenAI API, so it cannot be chatted with.",
       "chatEmbedding": "An embedding model cannot be chatted with.",
       "chatDisabled": "Enable the service to chat with it.",
@@ -143,8 +133,8 @@
     },
     "selectService": "Select a service to see its state, placement, and activity.",
     "list": {
-      "shown": "{{shown}} / {{total}} shown",
       "hide": "Hide the service list",
+      "show": "Show the service list",
       "search": "Search services",
       "searchPlaceholder": "search…",
       "sort": "Sort order",
@@ -158,7 +148,6 @@
       "favourite": "Favourite {{name}}",
       "inflight_one": "{{count}} in flight",
       "inflight_other": "{{count}} in flight",
-      "wontFit": "won't fit",
       "resize": "Resize the service list",
       "resizeHint": "Drag or use the arrow keys to resize; Enter hides the list."
     }
@@ -166,9 +155,6 @@
   "chat": {
     "title": "Chat",
     "emptyState": "Choose a model and send a message.",
-    "noModel": "No model chosen",
-    "exchanges_one": "{{count}} exchange",
-    "exchanges_other": "{{count}} exchanges",
     "contextTokens_one": "{{count}} token in context",
     "contextTokens_other": "{{count}} tokens in context",
     "newChat": "New chat",
@@ -183,8 +169,7 @@
     "send": "Send",
     "stop": "Stop",
     "message": "Message",
-    "typePlaceholder": "Type a message…",
-    "enterHint": "Enter to send · Shift+Enter for a new line",
+    "typePlaceholder": "Type a message; Enter to send, Shift+Enter for a new line.",
     "selectModelFirst": "Select a model first",
     "selectModelPlaceholder": "Select a model…",
     "modelName": "the model name",
@@ -205,6 +190,7 @@
     "reasoningLines_other": "Reasoning · {{count}} lines",
     "copyMessage": "your message",
     "copyReply": "the reply",
+    "copyReasoning": "the reasoning",
     "copyCode": "the code",
     "plainText": "text",
     "imageAlt": "Attachment {{index}}"
@@ -238,11 +224,6 @@
       "config_reloaded": "Config reloaded",
       "estimator_drift": "Estimate drift",
       "auto_restarted": "Auto-restarted"
-    },
-    "status": {
-      "open": "Live",
-      "connecting": "Connecting",
-      "reconnecting": "Reconnecting, showing the last events received"
     },
     "olderThanLive": "The live history starts at {{time}}; before that, only recorded restarts are shown."
   },
@@ -345,8 +326,12 @@
     "flagOff": "off",
     "context": "Context",
     "idleTimeout": "Idle timeout",
+    "services": "Services",
+    "pid": "PID",
+    "runtimeState": "Runtime state",
     "lastUsed": "Last used",
     "runId": "Run ID",
+    "publicPort": "Public port",
     "privatePort": "Private port",
     "estimatorDrift": "Estimator drift (VRAM)",
     "estimatorDriftHost": "Estimator drift (host)",
@@ -355,7 +340,6 @@
     "kvAtContext": "KV @ {{ctx}} ctx",
     "computeDev": "Compute/dev",
     "total": "Total",
-    "preview": "Preview",
     "containerRuntime": "Container runtime",
     "containerNetwork": "Container network",
     "containerId": "Container ID",
@@ -371,9 +355,7 @@
     "usedByOthers": "used by others",
     "thisService": "this service",
     "growthHeadroom": "growth headroom",
-    "fitsNow": "fits now",
     "needsEviction": "needs eviction",
-    "doesNotFit": "does not fit",
     "expandToCompute": "Expand to compute launch command",
     "cannotCompute": "Cannot compute: {{error}}",
     "standalone": "Standalone",
@@ -415,16 +397,16 @@
     "streamFilter": "Stream",
     "search": "search…",
     "emptyState": "No logs in this window.",
-    "live": "live",
     "dropped": "{{value}} dropped",
-    "truncated": "truncated",
+    "truncated": "older lines above; scroll to load",
     "loadOlder": "load older lines",
     "loadingOlder": "loading older lines…",
     "follow": "follow",
     "allRuns": "all runs",
     "run": "run {{value}}",
-    "lines": "{{value}} lines",
-    "both": "both",
+    "window": "showing {{from}}-{{to}} of {{total}} lines",
+    "span": "{{from}} – {{to}}",
+    "all": "all",
     "stdout": "stdout",
     "stderr": "stderr",
     "combined": "combined",

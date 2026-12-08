@@ -16,7 +16,7 @@ import { Nav } from "./nav/Nav.tsx";
 export function AppShell({ children }: { readonly children: ReactNode }) {
   const { t } = useTranslation();
   return (
-    <div className="grid h-dvh grid-rows-[auto_auto_auto_minmax(0,1fr)] bg-canvas pb-[env(safe-area-inset-bottom)] text-ink md:grid-cols-[var(--spacing-nav)_minmax(0,1fr)] md:grid-rows-[auto_auto_minmax(0,1fr)]">
+    <div className="grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_auto_minmax(0,1fr)] bg-canvas pb-[env(safe-area-inset-bottom)] text-ink md:grid-cols-[var(--spacing-nav)_minmax(0,1fr)] md:grid-rows-[auto_auto_minmax(0,1fr)]">
       <a
         href="#main"
         className="sr-only z-10 border border-line-strong bg-raised px-3 py-2 text-sm text-ink focus:not-sr-only focus:absolute focus:top-2 focus:left-2"

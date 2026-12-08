@@ -11,6 +11,7 @@ import {
 import { bucketMsOf } from "../../../../util.ts";
 import { Chart, type ChartSeries } from "../../../ui/chart/Chart.tsx";
 import { Stat } from "../../../ui/data/Stat.tsx";
+import { TimeRangeSelect } from "../../../ui/form/TimeRangeSelect.tsx";
 import { rangeLabel, type TimeRange } from "../../../ui/form/timeRange.ts";
 import type { ResolvedRange } from "../../../ui/form/useTimeRange.ts";
 import { Panel } from "../../../ui/layout/Panel.tsx";
@@ -20,10 +21,12 @@ export function ServiceHistory({
   name,
   range,
   resolved,
+  onRangeChange,
 }: {
   readonly name: string;
   readonly range: TimeRange;
   readonly resolved: ResolvedRange;
+  readonly onRangeChange: (range: TimeRange) => void;
 }) {
   const { t } = useTranslation();
   const { since, until, end, bucket } = resolved;
@@ -64,44 +67,61 @@ export function ServiceHistory({
   ];
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <Stat
-          label={t("serviceDetail.requestsInPeriod", {
-            range: rangeLabel(range, t),
-          })}
-          value={summary.requests}
-        />
-        <Stat label={t("serviceDetail.errors")} value={summary.errors} />
-        <Stat
-          label={t("serviceDetail.inputTokens")}
-          value={summary.inputTokens.toLocaleString()}
-        />
-        <Stat
-          label={t("serviceDetail.outputTokens")}
-          value={summary.outputTokens.toLocaleString()}
-        />
-        <Stat
-          label={t("serviceDetail.avgLatency")}
-          value={fixed(summary.avgLatencyMs, 0, "ms")}
-        />
-        {summary.hasSplitTps && (
-          <>
-            <Stat
-              label={t("serviceDetail.avgTpsIn")}
-              value={fixed(summary.avgInputTps, 1)}
-            />
-            <Stat
-              label={t("serviceDetail.avgTpsOut")}
-              value={fixed(summary.avgOutputTps, 1)}
-            />
-          </>
-        )}
-        <Stat
-          label={t("serviceDetail.avgTpsEffective")}
-          value={fixed(summary.avgEffectiveTps, 1)}
-        />
-      </div>
+    <>
+      <Panel
+        heading={t("services.detail.activity")}
+        actions={<TimeRangeSelect value={range} onChange={onRangeChange} />}
+        padding="none"
+      >
+        <div className="grid grid-cols-2 gap-px bg-line sm:grid-cols-4">
+          <Stat
+            className="bg-panel p-3"
+            label={t("serviceDetail.requestsInPeriod", {
+              range: rangeLabel(range, t),
+            })}
+            value={summary.requests}
+          />
+          <Stat
+            className="bg-panel p-3"
+            label={t("serviceDetail.errors")}
+            value={summary.errors}
+          />
+          <Stat
+            className="bg-panel p-3"
+            label={t("serviceDetail.inputTokens")}
+            value={summary.inputTokens.toLocaleString()}
+          />
+          <Stat
+            className="bg-panel p-3"
+            label={t("serviceDetail.outputTokens")}
+            value={summary.outputTokens.toLocaleString()}
+          />
+          <Stat
+            className="bg-panel p-3"
+            label={t("serviceDetail.avgLatency")}
+            value={fixed(summary.avgLatencyMs, 0, "ms")}
+          />
+          {summary.hasSplitTps && (
+            <>
+              <Stat
+                className="bg-panel p-3"
+                label={t("serviceDetail.avgTpsIn")}
+                value={fixed(summary.avgInputTps, 1)}
+              />
+              <Stat
+                className="bg-panel p-3"
+                label={t("serviceDetail.avgTpsOut")}
+                value={fixed(summary.avgOutputTps, 1)}
+              />
+            </>
+          )}
+          <Stat
+            className="bg-panel p-3"
+            label={t("serviceDetail.avgTpsEffective")}
+            value={fixed(summary.avgEffectiveTps, 1)}
+          />
+        </div>
+      </Panel>
       <div className="grid grid-cols-1 gap-4 @min-detail-2col/detail:grid-cols-2">
         <Panel heading={t("stats.requestRate")}>
           <Chart
@@ -171,6 +191,6 @@ export function ServiceHistory({
           />
         </Panel>
       </div>
-    </div>
+    </>
   );
 }

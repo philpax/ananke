@@ -21,12 +21,16 @@ export function Stat({
   className,
 }: StatProps) {
   return (
-    <div className={className}>
+    <div className={cn("@container", className)}>
       <div className="text-xs text-muted">{label}</div>
       <div
         className={cn(
           "mt-0.5 font-mono text-ink",
-          size === "xl" ? "text-xl" : "text-sm",
+          // The cell can be narrower than the widest value, so the value
+          // steps down with the cell's own width rather than the viewport's.
+          size === "xl"
+            ? "text-sm @min-[5.5rem]:text-base @min-[7rem]:text-xl"
+            : "text-sm",
         )}
       >
         {value}

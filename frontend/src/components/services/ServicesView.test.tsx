@@ -58,9 +58,11 @@ describe("ServicesView", () => {
     renderLive(<ServicesView />, { services: [service("qwen")] });
     fireEvent.keyDown(screen.getByRole("separator"), { key: "Enter" });
     expect(screen.queryByRole("separator")).not.toBeInTheDocument();
-    const browse = screen.getByRole("button", { name: "Browse 1 service" });
-    expect(browse).toHaveFocus();
-    fireEvent.click(browse);
+    const toggle = screen.getByRole("button", {
+      name: "Show the service list",
+    });
+    expect(toggle).toHaveFocus();
+    fireEvent.click(toggle);
     expect(screen.getByRole("separator")).toBeInTheDocument();
   });
 });

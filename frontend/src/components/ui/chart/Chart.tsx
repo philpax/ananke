@@ -152,10 +152,14 @@ export function Chart({ data, series, height = 160, xMin, xMax }: ChartProps) {
       plotRef.current = null;
     };
     // The plot is rebuilt only when its shape or the theme changes; data
-    // updates go through `setData` below. `seriesKey` stands in for
-    // `series`, whose identity changes every render.
+    // and x-bounds updates go through `setData`/`setScale` below. Rebuilding
+    // on every bounds change destroys and recreates the canvases within one
+    // effect flush, and the layout read at creation clamps the page's scroll
+    // position to the collapsed height — a visible snap on each rolling-range
+    // tick. `seriesKey` stands in for `series`, whose identity changes every
+    // render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seriesKey, height, boundsKey, theme]);
+  }, [seriesKey, height, theme]);
 
   useEffect(() => {
     plotRef.current?.setData(aligned);
