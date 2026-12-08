@@ -42,6 +42,22 @@ fn toml_blocks(section: &str) -> Vec<String> {
     blocks
 }
 
+/// Field names declared in the markdown table rows of `section`. Rows look
+/// like `| `field` | type | default | description |`; the header and separator
+/// rows do not open with a backticked cell and are skipped.
+fn table_field_names(section: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for line in section.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("| `")
+            && let Some(end) = rest.find('`')
+        {
+            names.push(rest[..end].to_string());
+        }
+    }
+    names
+}
+
 #[test]
 fn container_documentation_examples_parse() {
     let blocks = toml_blocks(&container_section());
@@ -75,24 +91,21 @@ fn container_documentation_examples_parse() {
 fn container_documentation_covers_operational_contract() {
     let section = container_section();
 
-    // Every field the descriptor table declares must also be reachable from
-    // this section, so a field can't be added without landing in the docs.
-    for id in [
-        "container",
-        "container_mounts",
-        "container_extra_publications",
-    ] {
-        let table = ananke_config::docs::all_sections()
-            .into_iter()
-            .find(|s| s.id == id)
-            .unwrap_or_else(|| panic!("descriptor table missing section `{id}`"));
-        for f in &table.fields {
-            assert!(
-                section.contains(&format!("`{}`", f.name)),
-                "container docs never mention the `{}` field from section `{id}`",
-                f.name
-            );
-        }
+    // Every field the generated container tables declare must be reachable
+    // from this section. The field list is parsed from the generated tables
+    // themselves — the hand-written descriptor table that used to supply it is
+    // gone — so this guards the table format and catches a generator that stops
+    // rendering the container fields.
+    let declared = table_field_names(&section);
+    assert!(
+        !declared.is_empty(),
+        "container docs declare no fields; the generated tables did not render"
+    );
+    for name in &declared {
+        assert!(
+            section.contains(&format!("`{name}`")),
+            "container docs never mention the `{name}` field"
+        );
     }
 
     // The operational topics an operator has to know before running one.

@@ -40,40 +40,34 @@ const FORMAT_VERSION: u32 = model::SUPPORTED_FORMAT_VERSION;
 // Prose fragments transcluded at compile time. They live beside the old
 // `gen_config_docs` module until that module is removed; the paths move with
 // it.
-const PROSE_OVERVIEW: &str = include_str!("../gen_config_docs/prose/overview.md");
-const PROSE_DAEMON: &str = include_str!("../gen_config_docs/prose/daemon.md");
-const PROSE_OPENAI_API: &str = include_str!("../gen_config_docs/prose/openai_api.md");
-const PROSE_DEFAULTS: &str = include_str!("../gen_config_docs/prose/defaults.md");
-const PROSE_DEVICES: &str = include_str!("../gen_config_docs/prose/devices.md");
-const PROSE_SERVICE_COMMON: &str = include_str!("../gen_config_docs/prose/service_common.md");
-const PROSE_SERVICE_LIFECYCLE: &str = include_str!("../gen_config_docs/prose/service_lifecycle.md");
-const PROSE_SERVICE_PLACEMENT: &str = include_str!("../gen_config_docs/prose/service_placement.md");
-const PROSE_HEALTH: &str = include_str!("../gen_config_docs/prose/health.md");
-const PROSE_RESOURCE_ALLOCATION: &str =
-    include_str!("../gen_config_docs/prose/resource_allocation.md");
-const PROSE_FILTERS: &str = include_str!("../gen_config_docs/prose/filters.md");
-const PROSE_METADATA: &str = include_str!("../gen_config_docs/prose/metadata.md");
-const PROSE_TRACKING: &str = include_str!("../gen_config_docs/prose/tracking.md");
-const PROSE_AUTO_RESTART: &str = include_str!("../gen_config_docs/prose/auto_restart.md");
-const PROSE_AUTO_RESTART_ERROR_RATE: &str =
-    include_str!("../gen_config_docs/prose/auto_restart_error_rate.md");
-const PROSE_AUTO_RESTART_PERIODIC: &str =
-    include_str!("../gen_config_docs/prose/auto_restart_periodic.md");
-const PROSE_AUTO_RESTART_TTFT_STALL: &str =
-    include_str!("../gen_config_docs/prose/auto_restart_ttft_stall.md");
+const PROSE_OVERVIEW: &str = include_str!("prose/overview.md");
+const PROSE_DAEMON: &str = include_str!("prose/daemon.md");
+const PROSE_OPENAI_API: &str = include_str!("prose/openai_api.md");
+const PROSE_DEFAULTS: &str = include_str!("prose/defaults.md");
+const PROSE_DEVICES: &str = include_str!("prose/devices.md");
+const PROSE_SERVICE_COMMON: &str = include_str!("prose/service_common.md");
+const PROSE_SERVICE_LIFECYCLE: &str = include_str!("prose/service_lifecycle.md");
+const PROSE_SERVICE_PLACEMENT: &str = include_str!("prose/service_placement.md");
+const PROSE_HEALTH: &str = include_str!("prose/health.md");
+const PROSE_RESOURCE_ALLOCATION: &str = include_str!("prose/resource_allocation.md");
+const PROSE_FILTERS: &str = include_str!("prose/filters.md");
+const PROSE_METADATA: &str = include_str!("prose/metadata.md");
+const PROSE_TRACKING: &str = include_str!("prose/tracking.md");
+const PROSE_AUTO_RESTART: &str = include_str!("prose/auto_restart.md");
+const PROSE_AUTO_RESTART_ERROR_RATE: &str = include_str!("prose/auto_restart_error_rate.md");
+const PROSE_AUTO_RESTART_PERIODIC: &str = include_str!("prose/auto_restart_periodic.md");
+const PROSE_AUTO_RESTART_TTFT_STALL: &str = include_str!("prose/auto_restart_ttft_stall.md");
 const PROSE_AUTO_RESTART_GENERATION_STALL: &str =
-    include_str!("../gen_config_docs/prose/auto_restart_generation_stall.md");
-const PROSE_AUTO_RESTART_SPEC_COLLAPSE: &str =
-    include_str!("../gen_config_docs/prose/auto_restart_spec_collapse.md");
-const PROSE_AUTO_RESTART_FOOTER: &str =
-    include_str!("../gen_config_docs/prose/auto_restart_footer.md");
-const PROSE_LLAMA_CPP: &str = include_str!("../gen_config_docs/prose/llama_cpp.md");
-const PROSE_ESTIMATION: &str = include_str!("../gen_config_docs/prose/estimation.md");
-const PROSE_SAMPLING: &str = include_str!("../gen_config_docs/prose/sampling.md");
-const PROSE_COMMAND: &str = include_str!("../gen_config_docs/prose/command.md");
-const PROSE_OPENAI_PROXY: &str = include_str!("../gen_config_docs/prose/openai_proxy.md");
-const PROSE_CONTAINER: &str = include_str!("../gen_config_docs/prose/container.md");
-const PROSE_INHERITANCE: &str = include_str!("../gen_config_docs/prose/inheritance.md");
+    include_str!("prose/auto_restart_generation_stall.md");
+const PROSE_AUTO_RESTART_SPEC_COLLAPSE: &str = include_str!("prose/auto_restart_spec_collapse.md");
+const PROSE_AUTO_RESTART_FOOTER: &str = include_str!("prose/auto_restart_footer.md");
+const PROSE_LLAMA_CPP: &str = include_str!("prose/llama_cpp.md");
+const PROSE_ESTIMATION: &str = include_str!("prose/estimation.md");
+const PROSE_SAMPLING: &str = include_str!("prose/sampling.md");
+const PROSE_COMMAND: &str = include_str!("prose/command.md");
+const PROSE_OPENAI_PROXY: &str = include_str!("prose/openai_proxy.md");
+const PROSE_CONTAINER: &str = include_str!("prose/container.md");
+const PROSE_INHERITANCE: &str = include_str!("prose/inheritance.md");
 
 #[derive(Args)]
 pub struct GenConfigArgs {

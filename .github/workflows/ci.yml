@@ -76,7 +76,7 @@ jobs:
       - name: Docs check (configuration)
         env:
           ANANKE_SKIP_FRONTEND_BUILD: "1"
-        run: cargo xtask gen-config-docs --check
+        run: cargo +nightly xtask gen-config --check
 
       - name: Docs check (api)
         env:

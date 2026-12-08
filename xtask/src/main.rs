@@ -11,7 +11,6 @@ use clap::{Parser, Subcommand};
 mod gen_api_docs;
 mod gen_api_types;
 mod gen_config;
-mod gen_config_docs;
 mod release;
 mod subset_fonts;
 
@@ -33,8 +32,6 @@ enum Command {
     /// Generate `docs/configuration.md` and `nix/config-options.nix` from the
     /// config wire format.
     GenConfig(gen_config::GenConfigArgs),
-    /// Generate `docs/configuration.md` from the descriptor table.
-    GenConfigDocs(gen_config_docs::GenConfigDocsArgs),
     /// Regenerate the frontend's Iosevka web fonts from the pinned release.
     SubsetFonts(subset_fonts::SubsetFontsArgs),
 }
@@ -46,7 +43,6 @@ fn main() -> ExitCode {
         Command::GenApiDocs(args) => gen_api_docs::run(args).map_err(Into::into),
         Command::GenApiTypes(args) => gen_api_types::run(args).map_err(Into::into),
         Command::GenConfig(args) => gen_config::run(args),
-        Command::GenConfigDocs(args) => gen_config_docs::run(args).map_err(Into::into),
         Command::SubsetFonts(args) => subset_fonts::run(args).map_err(Into::into),
     };
     match result {
