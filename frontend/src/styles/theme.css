@@ -85,10 +85,29 @@
   --color-user-line: var(--role-user-line);
   --color-user-line-soft: var(--role-user-line-soft);
   --color-user-raised: var(--role-user-raised);
-  --color-model: var(--role-model-surface);
-  --color-model-raised: var(--role-model-raised);
-  --color-model-line: var(--role-model-line);
-  --color-model-accent: var(--role-model-accent);
+  /* The model-role colours carry the per-message hue indirection, so
+   * their expressions live here rather than in `tokens.css`: `inline`
+   * puts the expression at the use site, where `var(--model-h)` resolves
+   * per element — `Turn.tsx` sets it from the model name, and outside a
+   * message subtree the fallback keeps the `--theme-h - 55` rotation. A
+   * `:root` declaration would substitute the `var()` once, and a subtree
+   * override could not flow through it. */
+  --color-model: light-dark(
+    hsl(calc(var(--model-h, calc(var(--theme-h) - 55))) 40% 97%),
+    hsl(calc(var(--model-h, calc(var(--theme-h) - 55))) 30% 11%)
+  );
+  --color-model-raised: light-dark(
+    hsl(calc(var(--model-h, calc(var(--theme-h) - 55))) 35% 93%),
+    hsl(calc(var(--model-h, calc(var(--theme-h) - 55))) 31% 15%)
+  );
+  --color-model-line: light-dark(
+    hsl(calc(var(--model-h, calc(var(--theme-h) - 55))) 25% 76%),
+    hsl(calc(var(--model-h, calc(var(--theme-h) - 55))) 25% 27%)
+  );
+  --color-model-accent: light-dark(
+    hsl(calc(var(--model-h, calc(var(--theme-h) - 55))) 40% 42%),
+    hsl(calc(var(--model-h, calc(var(--theme-h) - 55))) 38% 54%)
+  );
 
   --color-syntax-keyword: var(--syntax-keyword);
   --color-syntax-string: var(--syntax-string);
