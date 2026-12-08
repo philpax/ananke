@@ -15,6 +15,12 @@ toml_edit.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 cargo_metadata = "0.18"
+# rustdoc JSON substrate for `gen-config`: the Builder shells out to
+# `cargo rustdoc` and the types crate deserializes the result into the
+# official data model. rustdoc-json pulls cargo_metadata 0.23 alongside
+# the 0.18 pinned above; the two coexist harmlessly in the graph.
+rustdoc-json = "0.9"
+rustdoc-types = "0.61"
 # Font subsetting for `subset-fonts`. The HarfBuzz wrapper compiles HarfBuzz
 # from C++ in its build script, which is one reason these stay xtask-only.
 mkwebfont_hb-subset = "0.5"

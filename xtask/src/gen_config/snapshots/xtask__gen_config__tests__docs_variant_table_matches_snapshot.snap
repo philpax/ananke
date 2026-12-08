@@ -1,0 +1,7 @@
+---
+source: xtask/src/gen_config/tests.rs
+expression: table
+---
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `command` | array of string | *required* | A required command. |
