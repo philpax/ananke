@@ -18,6 +18,36 @@ ananke is currently Linux-only.
 
 The easiest way to get ananke is to download a prebuilt binary from the [GitHub releases](https://github.com/philpax/ananke/releases). Drop `ananke` and `anankectl` onto your `PATH` and you're ready to go.
 
+### NixOS
+
+The repo ships a flake with a `services.ananke` module, so a NixOS system can run the daemon without checking the repo out:
+
+```nix
+# flake.nix
+inputs.ananke.url = "github:philpax/ananke";
+
+# configuration.nix
+{
+  imports = [ ananke.nixosModules.default ];
+
+  services.ananke = {
+    enable = true;
+    # The settings option tree mirrors the TOML wire format; unset options
+    # fall back to the daemon's own defaults. See docs/configuration.md.
+    settings.service = [
+      {
+        template = "llama-cpp";
+        name = "example";
+        port = 8200;
+        model = "/srv/models/example.gguf";
+      }
+    ];
+  };
+}
+```
+
+The CLI runs straight from the flake too: `nix run github:philpax/ananke#anankectl`.
+
 ### Building from source
 
 If you'd rather build it yourself (requires `cargo` and `npm`):

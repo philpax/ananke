@@ -75,9 +75,15 @@ The one thing that does sit behind a trait is **every outside-world capability t
 
 ### Dev shell
 
-A `shell.nix` at the repo root wires up the toolchain (rustc, cargo, clippy, rustfmt, rust-analyzer, uv, Python 3.12) and — importantly — exports `LD_LIBRARY_PATH=/run/opengl-driver/lib` so `nvml-wrapper` can `dlopen` the driver. Enter with `nix-shell`. Without the shell (or an equivalent env export) on NixOS, the daemon logs "NVML init failed", falls back to CPU-only, and every GPU-bound service fails placement.
+The flake's devShell (`nix develop`) wires up the toolchain — a nightly Rust toolchain via rust-overlay (the workspace's formatter and the `cargo xtask gen-config` generator both require nightly), plus pkg-config, openssl, uv, Python 3.12, and Node 24 — and, importantly, exports `LD_LIBRARY_PATH=/run/opengl-driver/lib` so `nvml-wrapper` can `dlopen` the driver. Without the shell (or an equivalent env export) on NixOS, the daemon logs "NVML init failed", falls back to CPU-only, and every GPU-bound service fails placement.
 
-This shell is for local development only. Packaging + a systemd unit live in a separate NixOS module.
+Inside the shell the nightly is the active toolchain, so `cargo fmt` and `cargo xtask gen-config` run without a `+nightly` qualifier; outside it, keep using `cargo +nightly fmt` and `cargo +nightly xtask gen-config`. The former top-level `shell.nix` is gone — the flake devShell absorbs it.
+
+This shell is for local development only. Packaging + a systemd unit live in `nix/modules/default.nix`.
+
+### NixOS integration
+
+The flake exposes `nixosModules.default`: a `services.ananke` module with the daemon package, a settings option tree generated from the config wire format (`nix/config-options.nix`), a dedicated `ananke` system user, and a systemd unit. A NixOS system can integrate ananke without the repo checked out; see the README for the usage snippet.
 
 ### Task automation
 

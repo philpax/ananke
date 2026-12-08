@@ -63,12 +63,12 @@
       lib.types.submodule (_: {
         options = {
           gpu_ids = lib.mkOption {
-            type = lib.types.nullOr lib.types.listOf lib.types.int;
+            type = lib.types.nullOr (lib.types.listOf lib.types.int);
             default = null;
             description = "GPU indices the daemon is allowed to use; unset means all visible.";
           };
           gpu_reserved_mb = lib.mkOption {
-            type = lib.types.nullOr lib.types.attrsOf lib.types.int;
+            type = lib.types.nullOr (lib.types.attrsOf lib.types.int);
             default = null;
             description = "Per-GPU reserved memory (MiB) that placement must keep free.";
           };
@@ -387,12 +387,12 @@
                 lib.types.submodule (_: {
                   options = {
                     strip_params = lib.mkOption {
-                      type = lib.types.nullOr lib.types.listOf lib.types.str;
+                      type = lib.types.nullOr (lib.types.listOf lib.types.str);
                       default = null;
                       description = "Query parameters stripped from every proxied request.";
                     };
                     set_params = lib.mkOption {
-                      type = lib.types.nullOr lib.types.attrsOf lib.types.anything;
+                      type = lib.types.nullOr (lib.types.attrsOf lib.types.anything);
                       default = null;
                       description = "Query parameters injected (or overridden) on every proxied request.";
                     };
@@ -403,7 +403,7 @@
               description = "Request-scrubbing rules applied before forwarding.";
             };
             metadata = lib.mkOption {
-              type = lib.types.nullOr lib.types.attrsOf lib.types.anything;
+              type = lib.types.nullOr (lib.types.attrsOf lib.types.anything);
               default = null;
               description = "Arbitrary key/value metadata attached to the service, exposed through the management API and usable for service discovery.";
             };
@@ -417,12 +417,12 @@
                       description = "Placement policy name from the global `[devices.placement]` table.";
                     };
                     gpu_allow = lib.mkOption {
-                      type = lib.types.nullOr lib.types.listOf lib.types.int;
+                      type = lib.types.nullOr (lib.types.listOf lib.types.int);
                       default = null;
                       description = "GPU indices this service may be placed on.";
                     };
                     placement_override = lib.mkOption {
-                      type = lib.types.nullOr lib.types.attrsOf lib.types.int;
+                      type = lib.types.nullOr (lib.types.attrsOf lib.types.int);
                       default = null;
                       description = "Per-GPU overrides of the placement policy's reservation weights.";
                     };
@@ -437,7 +437,7 @@
                       description = "`--split-mode` for multi-GPU llama.cpp services: `\"layer\"` (default), `\"row\"`, or `\"tensor\"`. Validated into `crate::SplitMode`.";
                     };
                     tensor_split_weights = lib.mkOption {
-                      type = lib.types.nullOr lib.types.listOf lib.types.float;
+                      type = lib.types.nullOr (lib.types.listOf lib.types.float);
                       default = null;
                       description = "Optional per-GPU weights for the `--tensor-split` ratio in sharded (`row`/`tensor`) modes. One positive float per allowed GPU, in ascending GPU-id order. Unset keeps the historical equal `1,1,...` split.";
                     };
@@ -448,17 +448,17 @@
               description = "Which GPUs and split the service is allowed to use.";
             };
             extra_args = lib.mkOption {
-              type = lib.types.nullOr lib.types.listOf lib.types.str;
+              type = lib.types.nullOr (lib.types.listOf lib.types.str);
               default = null;
               description = "Extra arguments appended to the resolved command line.";
             };
             extra_args_append = lib.mkOption {
-              type = lib.types.nullOr lib.types.listOf lib.types.str;
+              type = lib.types.nullOr (lib.types.listOf lib.types.str);
               default = null;
               description = "Extra arguments appended after any inherited `extra_args`.";
             };
             env = lib.mkOption {
-              type = lib.types.nullOr lib.types.attrsOf lib.types.str;
+              type = lib.types.nullOr (lib.types.attrsOf lib.types.str);
               default = null;
               description = "Environment variables set on the child process.";
             };
@@ -752,7 +752,7 @@
               description = "Number of GPU layers (negative offloads the last layers to CPU).";
             };
             expert_offload = lib.mkOption {
-              type = lib.types.nullOr lib.types.oneOf [ lib.types.int lib.types.str ];
+              type = lib.types.nullOr (lib.types.oneOf [ lib.types.int lib.types.str ]);
               default = null;
               description = "MoE expert-offload policy: `\"off\"` (no expert offload — whole-layer CPU spill only), `\"auto\"` (the packer offloads the minimum experts to fit live VRAM), or an integer `N` (offload the experts of the N tail-most expert layers). Validated into `crate::OffloadMode`. Requires a CPU-allowing placement (`placement = \"hybrid\"`) when not `\"off\"`.";
             };
@@ -862,7 +862,7 @@
               description = "Custom chat-template file override (`--chat-template-file`).";
             };
             override_tensor = lib.mkOption {
-              type = lib.types.nullOr lib.types.listOf lib.types.str;
+              type = lib.types.nullOr (lib.types.listOf lib.types.str);
               default = null;
               description = "Per-tensor overrides of the model's tensor layout.";
             };
@@ -927,7 +927,7 @@
               description = "Per-service override of the llama-server executable. Overrides the daemon-level `daemon.llama_server` default. Has no effect when `launcher` is set — the launcher's first element is the executable in that case.";
             };
             launcher = lib.mkOption {
-              type = lib.types.nullOr lib.types.listOf lib.types.str;
+              type = lib.types.nullOr (lib.types.listOf lib.types.str);
               default = null;
               description = "Full argv template that replaces the default `llama-server -m <model> …` invocation. When set, `launcher[0]` is the executable and `launcher[1..]` is its argv. Each entry is substituted with the standard placeholders (`\${model}`, `\${mmproj}`, `\${port}`, `\${name}`, `\${gpu_ids}`) plus the splat `\${args}`, which expands to every llama-server flag ananke would otherwise have emitted (excluding `-m <model>` — that lives in `\${model}` so wrappers can position it freely). Lets operators front llama-server with a docker/podman wrapper that has its own argv shape. Rejected when `[service.container]` is present because both replace the host execution boundary.";
             };
@@ -1041,17 +1041,17 @@
                       description = "Additional port publications beyond the service endpoint. Only valid in bridge mode.";
                     };
                     env = lib.mkOption {
-                      type = lib.types.nullOr lib.types.attrsOf lib.types.str;
+                      type = lib.types.nullOr (lib.types.attrsOf lib.types.str);
                       default = null;
                       description = "Container-specific environment variables merged with the service's `env` map. The container does not inherit the daemon's environment implicitly.";
                     };
                     env_passthrough = lib.mkOption {
-                      type = lib.types.nullOr lib.types.listOf lib.types.str;
+                      type = lib.types.nullOr (lib.types.listOf lib.types.str);
                       default = null;
                       description = "Environment variables passed through from the host environment into the container. Unlike `env_inherit` (which copies the full daemon environment for native processes), this is an explicit allowlist.";
                     };
                     labels = lib.mkOption {
-                      type = lib.types.nullOr lib.types.attrsOf lib.types.str;
+                      type = lib.types.nullOr (lib.types.attrsOf lib.types.str);
                       default = null;
                       description = "User-defined labels merged with mandatory reserved labels. The entire `io.ananke.*` namespace is reserved and cannot be overridden.";
                     };
@@ -1062,7 +1062,7 @@
               description = "Container configuration for Docker/Podman workloads. When present, the service runs inside a container rather than as a native process.";
             };
             command = lib.mkOption {
-              type = lib.types.nullOr lib.types.listOf lib.types.str;
+              type = lib.types.nullOr (lib.types.listOf lib.types.str);
               default = null;
               description = "argv to execute. Required; emptiness is caught by the validator.";
             };
@@ -1112,7 +1112,7 @@
               description = "Upstream port ananke's reverse proxy should forward to. When absent, ananke picks one from the daemon's private-port pool and substitutes it into `command` / `env` via the `\${port}` placeholder. Set it explicitly when the external service binds a fixed port (e.g. a docker container exposing 18188 on the host).";
             };
             shutdown_command = lib.mkOption {
-              type = lib.types.nullOr lib.types.listOf lib.types.str;
+              type = lib.types.nullOr (lib.types.listOf lib.types.str);
               default = null;
               description = "Optional argv run at drain time after SIGTERM-then-SIGKILL completes. Useful for external services that don't stop via signal — e.g. a docker-run wrapper where SIGTERM reaches the host shell but the container needs an explicit `docker stop`. Accepts the same placeholder substitutions as `command`. Rejected when `[service.container]` is present because native runtime cleanup replaces it.";
             };

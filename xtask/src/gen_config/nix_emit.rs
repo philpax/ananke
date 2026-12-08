@@ -117,7 +117,7 @@ fn emit_type_stmt(
     };
     if let Some(simple) = simple_repr(model, inner)? {
         if optional {
-            out.push(format!("{p}type = lib.types.nullOr {simple};"));
+            out.push(format!("{p}type = lib.types.nullOr {};", nix_arg(&simple)));
         } else {
             out.push(format!("{p}type = {simple};"));
         }
@@ -152,10 +152,10 @@ fn simple_repr(model: &WireModel, ty: &WireType) -> Result<Option<String>, Error
         WireType::Str | WireType::PathBuf => Ok(Some("lib.types.str".to_string())),
         WireType::TomlValue => Ok(Some("lib.types.anything".to_string())),
         WireType::Vec(inner) => {
-            Ok(simple_repr(model, inner)?.map(|s| format!("lib.types.listOf {s}")))
+            Ok(simple_repr(model, inner)?.map(|s| format!("lib.types.listOf {}", nix_arg(&s))))
         }
         WireType::Map { value, .. } => {
-            Ok(simple_repr(model, value)?.map(|s| format!("lib.types.attrsOf {s}")))
+            Ok(simple_repr(model, value)?.map(|s| format!("lib.types.attrsOf {}", nix_arg(&s))))
         }
         WireType::Enum(id) => {
             let e = model
@@ -346,6 +346,19 @@ fn emit_flattened_union(
 /// Collapse a doc comment onto one line for a Nix description.
 fn flatten_docs(docs: &str) -> String {
     docs.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Parenthesise a type expression when it is passed as an argument. Nix
+/// parses `f a b` as `(f a) b`, so a composite expression (`listOf …`,
+/// `attrsOf …`, `oneOf […]`) must be parenthesised before it becomes the
+/// argument of `nullOr`, `listOf`, or `attrsOf`; a bare atom (`lib.types.str`)
+/// needs none.
+fn nix_arg(s: &str) -> String {
+    if s.contains(' ') {
+        format!("({s})")
+    } else {
+        s.to_string()
+    }
 }
 
 /// Quote a string as a Nix double-quoted literal, escaping `\`, `"`, and the

@@ -58,6 +58,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - `GET /api/config` reports `path`, the file the daemon reads its config from.
 - The service detail reports the placement constraints a service runs under (`placement`: policy, allowed GPUs, split mode and tensor-split weights, GPU headroom, and allocation mode), a command service's settings (`command`: upstream model, shutdown command, whether the private port is fixed, and working directory), and the configured `n_gpu_layers`, `context`, and resolved prompt-cache cap under `serving`. The list and detail report `openai_compat` and `description`.
 - The service list and detail report why a disabled service is disabled, as `disabled_reason` (`launch_failed`, `health_timeout`, `oom`, `user_disabled`, or `auto_restart_loop`), and `state_changed` events carry it. `anankectl services` shows it beside the state, `anankectl status` counts the services disabled after a fault, and the web UI colours those services as failed and counts them on the Services tab.
+- A Nix flake: a `services.ananke` NixOS module (dedicated system user, a settings option tree generated from the config wire format, systemd unit), a development shell (`nix develop`), and `nix run github:philpax/ananke#anankectl` for the CLI — ananke can be integrated into a NixOS system, or run ad hoc, without the repo checked out. The top-level `shell.nix` is gone; the flake devShell replaces it and now ships the nightly toolchain the formatter and the config generator need.
 
 ### Changed
 

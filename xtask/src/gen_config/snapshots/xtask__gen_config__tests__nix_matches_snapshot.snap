@@ -41,7 +41,7 @@ expression: nix
             description = "A required field.";
           };
           metadata = lib.mkOption {
-            type = lib.types.nullOr lib.types.attrsOf lib.types.str;
+            type = lib.types.nullOr (lib.types.attrsOf lib.types.str);
             default = null;
             description = "A free-form map.";
           };
@@ -91,7 +91,7 @@ expression: nix
               description = "An optional count.";
             };
             offload = lib.mkOption {
-              type = lib.types.nullOr lib.types.oneOf [ lib.types.int lib.types.str ];
+              type = lib.types.nullOr (lib.types.oneOf [ lib.types.int lib.types.str ]);
               default = null;
               description = "An untagged offload knob.";
             };
