@@ -15,8 +15,8 @@
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = lib.genAttrs systems;
 
-      # The toolchain comes from the rust overlay; `allowUnfree` matches the
-      # old shell.nix (some calibration tooling wants it).
+      # The toolchain comes from the rust overlay; `allowUnfree` is set
+      # because some calibration tooling wants it.
       pkgsFor = system:
         import nixpkgs {
           inherit system;

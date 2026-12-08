@@ -148,17 +148,16 @@ jobs:
       - name: devShell generator
         run: nix develop --command cargo xtask gen-config --check
 
-      # The descriptor table and its generator are gone; nothing may point
-      # back at them. The prose pattern is deliberately absent from the grep:
-      # the surviving docs mention the old table only to say it is gone. This
-      # workflow is excluded because the check's own pattern literals would
-      # otherwise match it.
+      # These identifiers belong to no current API: the config docs and Nix
+      # options generate from the wire format. A reference to any of them is
+      # stale. This workflow is excluded because the check's own pattern
+      # literals would otherwise match it.
       - name: Stale references
         run: |
           if grep -rnE 'gen-config-docs|all_sections\(|SectionDoc|FieldDoc' \
             --exclude-dir=node_modules --exclude-dir=target --exclude-dir=.git \
             --exclude=ci.yml .; then
-            echo 'stale references to the descriptor table or gen-config-docs found'
+            echo 'stale references found'
             exit 1
           fi
 

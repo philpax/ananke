@@ -1,4 +1,4 @@
-# Development shell for the ananke repo, absorbing the old shell.nix.
+# Development shell for the ananke repo.
 #
 # Provides a nightly Rust toolchain (the workspace's formatter and the
 # `cargo xtask gen-config` generator both require nightly rustdoc), the

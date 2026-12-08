@@ -6,9 +6,7 @@
 //! wire model by the generator: an entry naming a struct or field that does
 //! not exist is a hard error, so a renamed or removed field cannot leave a
 //! stale default silently behind. A new field with a validate-layer default
-//! and no entry here renders "unset (daemon default)" rather than vanishing —
-//! the residual hole the plan accepts over the old behaviour, where a missing
-//! descriptor entry dropped the field from the docs entirely.
+//! and no entry here renders "unset (daemon default)" rather than vanishing.
 
 use std::fmt::Write as _;
 
