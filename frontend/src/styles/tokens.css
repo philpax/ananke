@@ -59,24 +59,27 @@
   --tone-panel-head: light-dark(hsl(230 20% 97%), #07080b);
   --tone-panel: light-dark(#ffffff, #030405);
 
-  /* Lines. `line-control` is the one at 3:1 for input boundaries. */
+  /* Lines. `line-control` is the one at 3:1 for input boundaries;
+   * `line-hover` holds 3:1 in both modes across the hue band. */
   --line-subtle: light-dark(hsl(230 16% 88%), #292a31);
   --line: light-dark(hsl(230 14% 80%), #35363e);
   --line-strong: light-dark(hsl(230 12% 66%), #454650);
   --line-control: light-dark(hsl(230 10% 50%), #666771);
   --line-hover: light-dark(
-    hsl(var(--theme-h) 25% 60%),
-    hsl(var(--theme-h) 17% 40%)
+    hsl(var(--theme-h) 25% 44%),
+    hsl(var(--theme-h) 17% 48%)
   );
 
-  /* Accent, all derived from the hue. */
+  /* Accent, all derived from the hue. The light side sits one point
+   * darker so magenta keeps 4.5:1 on the canvas; tokens.test.ts sweeps
+   * the band the mapping allows. */
   --accent-strong: hsl(var(--theme-h) var(--theme-s) 48%);
   --accent-data: light-dark(
     hsl(var(--theme-h) 55% 52%),
     hsl(var(--theme-h) 64% 63%)
   );
   --accent: light-dark(
-    hsl(var(--theme-h) 55% 46%),
+    hsl(var(--theme-h) 55% 45%),
     hsl(var(--theme-h) 60% 70%)
   );
   --accent-hover: light-dark(

@@ -1,18 +1,18 @@
-// Holds the WCAG contrast targets for the design tokens in both themes.
-// Parses `tokens.css` directly, resolving `var()`, `light-dark()`, and
-// `hsl()` at the declared hue, so a changed value is checked where it
-// is written.
+// Holds the WCAG contrast targets for the design tokens in both themes,
+// at the declared hue and across every hue an instance can be given.
+// The parsing and measuring mechanics live in `contrast.ts`, so a
+// changed value is checked where it is written.
 
 import { describe, expect, it } from "vitest";
 
-import tokensCss from "./tokens.css?raw";
-
-type Theme = "light" | "dark";
-type Rgb = readonly [number, number, number];
-
-const THEMES: readonly Theme[] = ["light", "dark"];
-
-const declarations = parseDeclarations(tokensCss);
+import {
+  contrast,
+  luminance,
+  parseColor,
+  resolveColor,
+  SWEPT_HUES,
+  THEMES,
+} from "./contrast.ts";
 
 const HIERARCHY_STEPS = [
   ["tone-nav", "tone-list"],
@@ -121,6 +121,128 @@ describe("token contrast", () => {
   }
 });
 
+describe("hue sweep", () => {
+  // The hue-driven pairs, re-checked at every hue an instance can be
+  // given, over both paths the hue can arrive by: the theme hue (the
+  // model-role tokens then run the `--theme-h - 55` fallback) and the
+  // per-message `--model-h` override. The role borders are a grouping
+  // cue rather than a required boundary, so their floor is what the
+  // design delivers at the band's edges, not 3:1; the rest are the WCAG
+  // targets.
+  const cases: readonly (readonly [
+    string,
+    readonly string[],
+    readonly string[],
+    number,
+    readonly ("theme" | "model")[],
+  ])[] = [
+    [
+      "accent on surfaces",
+      ["accent"],
+      ["tone-surface", "tone-canvas", "tone-hero", "tone-device"],
+      4.5,
+      ["theme"],
+    ],
+    ["text on accent", ["text-on-accent"], ["accent-strong"], 4.5, ["theme"]],
+    [
+      "accent-text on selected",
+      ["accent-text"],
+      ["tone-selected"],
+      7,
+      ["theme"],
+    ],
+    ["series-1 on surface", ["series-1"], ["tone-surface"], 3, ["theme"]],
+    [
+      "focus ring",
+      ["accent"],
+      ["tone-surface", "tone-canvas", "tone-hero", "tone-device", "tone-nav"],
+      3,
+      ["theme"],
+    ],
+    [
+      "line-hover",
+      ["line-hover"],
+      ["tone-surface", "tone-canvas"],
+      3,
+      ["theme"],
+    ],
+    [
+      "message text on user surface",
+      ["text-body"],
+      ["role-user-surface"],
+      4.5,
+      ["theme"],
+    ],
+    [
+      "message text on model surface",
+      ["text-body"],
+      ["color-model"],
+      4.5,
+      ["theme", "model"],
+    ],
+    [
+      "user border on surface",
+      ["role-user-line"],
+      ["role-user-surface"],
+      1.5,
+      ["theme"],
+    ],
+    [
+      "user border on raised",
+      ["role-user-line"],
+      ["role-user-raised"],
+      1.3,
+      ["theme"],
+    ],
+    [
+      "model border on surface",
+      ["color-model-line"],
+      ["color-model"],
+      1.4,
+      ["theme", "model"],
+    ],
+    [
+      "model border on raised",
+      ["color-model-line"],
+      ["color-model-raised"],
+      1.3,
+      ["theme", "model"],
+    ],
+    [
+      "model accent on surface",
+      ["color-model-accent"],
+      ["color-model"],
+      3,
+      ["theme", "model"],
+    ],
+  ];
+
+  for (const theme of THEMES) {
+    for (const [label, fgs, bgs, min, paths] of cases) {
+      for (const path of paths) {
+        it(`${theme}: ${label} holds across the ${path} hue band`, () => {
+          for (const hue of SWEPT_HUES) {
+            const opts =
+              path === "theme" ? { themeHue: hue } : { modelHue: hue };
+            for (const fg of fgs) {
+              for (const bg of bgs) {
+                const ratio = contrast(
+                  resolveColor(fg, theme, opts),
+                  resolveColor(bg, theme, opts),
+                );
+                expect(
+                  ratio,
+                  `${fg} on ${bg} at hue ${hue}`,
+                ).toBeGreaterThanOrEqual(min);
+              }
+            }
+          }
+        });
+      }
+    }
+  }
+});
+
 describe("surface hierarchy", () => {
   for (const theme of THEMES) {
     for (const [outer, inner] of HIERARCHY_STEPS) {
@@ -142,97 +264,31 @@ describe("token parsing", () => {
     expect(resolveColor("tone-canvas", "light")).toEqual([240, 241, 245]);
     expect(resolveColor("tone-canvas", "dark")).toEqual([16, 17, 20]);
   });
+
+  it("resolves a var() fallback", () => {
+    // The declared hue 269 sits 55 degrees from the model side.
+    expect(resolveColor("color-model", "light")).toEqual(
+      parseColor("hsl(214 40% 97%)"),
+    );
+  });
+
+  it("lets a --model-h override flow through the mapped model colours", () => {
+    const opts = { modelHue: 320 };
+    expect(resolveColor("color-model", "light", opts)).toEqual(
+      parseColor("hsl(320 40% 97%)"),
+    );
+    expect(resolveColor("color-model", "dark", opts)).toEqual(
+      parseColor("hsl(320 30% 11%)"),
+    );
+    expect(resolveColor("color-model-accent", "dark", opts)).toEqual(
+      parseColor("hsl(320 38% 54%)"),
+    );
+  });
+
+  it("normalises the negative hue the fallback produces below 55 degrees", () => {
+    // The band includes 0..11, where `theme-h - 55` goes negative.
+    expect(resolveColor("color-model", "light", { themeHue: 0 })).toEqual(
+      parseColor("hsl(305 40% 97%)"),
+    );
+  });
 });
-
-function parseDeclarations(css: string): ReadonlyMap<string, string> {
-  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const map = new Map<string, string>();
-  for (const match of withoutComments.matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)) {
-    const [, name, value] = match;
-    if (name !== undefined && value !== undefined) {
-      map.set(name, value.replace(/\s+/g, " ").trim());
-    }
-  }
-  return map;
-}
-
-function resolveColor(name: string, theme: Theme): Rgb {
-  return parseColor(resolveValue(name, theme, 0));
-}
-
-function resolveValue(name: string, theme: Theme, depth: number): string {
-  const raw = declarations.get(name);
-  if (raw === undefined) throw new Error(`unknown token --${name}`);
-  if (depth > 10) throw new Error(`token --${name} is circular`);
-  const substituted = raw.replace(/var\(--([\w-]+)\)/g, (_, inner: string) =>
-    resolveValue(inner, theme, depth + 1),
-  );
-  return evaluateCalc(pickLightDark(substituted, theme));
-}
-
-function pickLightDark(value: string, theme: Theme): string {
-  const start = value.indexOf("light-dark(");
-  if (start < 0) return value;
-  const open = start + "light-dark(".length;
-  let depth = 0;
-  let comma = -1;
-  let end = -1;
-  for (let i = open; i < value.length && end < 0; i++) {
-    const ch = value[i];
-    if (ch === "(") depth++;
-    else if (ch === ")" && depth === 0) end = i;
-    else if (ch === ")") depth--;
-    else if (ch === "," && depth === 0) comma = i;
-  }
-  if (comma < 0 || end < 0) throw new Error(`malformed light-dark: ${value}`);
-  const branch =
-    theme === "light" ? value.slice(open, comma) : value.slice(comma + 1, end);
-  return pickLightDark(
-    value.slice(0, start) + branch.trim() + value.slice(end + 1),
-    theme,
-  );
-}
-
-function evaluateCalc(value: string): string {
-  return value.replace(
-    /calc\(\s*(-?[\d.]+)\s*([+-])\s*(-?[\d.]+)\s*\)/g,
-    (_, a: string, op: string, b: string) =>
-      String(op === "+" ? Number(a) + Number(b) : Number(a) - Number(b)),
-  );
-}
-
-function parseColor(value: string): Rgb {
-  const hex = /^#([0-9a-f]{6})$/i.exec(value);
-  if (hex?.[1] !== undefined) {
-    const n = parseInt(hex[1], 16);
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  }
-  const hsl = /^hsl\(\s*([\d.]+)\s+([\d.]+)%\s+([\d.]+)%\s*\)$/.exec(value);
-  if (hsl?.[1] !== undefined && hsl[2] !== undefined && hsl[3] !== undefined) {
-    return hslToRgb(Number(hsl[1]), Number(hsl[2]) / 100, Number(hsl[3]) / 100);
-  }
-  throw new Error(`cannot parse colour ${value}`);
-}
-
-function hslToRgb(h: number, s: number, l: number): Rgb {
-  const a = s * Math.min(l, 1 - l);
-  const channel = (n: number) => {
-    const k = (n + h / 30) % 12;
-    return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
-  };
-  return [channel(0), channel(8), channel(4)];
-}
-
-function contrast(a: Rgb, b: Rgb): number {
-  const la = luminance(a);
-  const lb = luminance(b);
-  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
-}
-
-function luminance([r, g, b]: Rgb): number {
-  const lin = (c: number) => {
-    const s = c / 255;
-    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-}
