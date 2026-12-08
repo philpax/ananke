@@ -1,16 +1,15 @@
 //! Render `docs/configuration.md` from the wire model and the hand-written
 //! prose fragments.
 //!
-//! The section order and the prose placement mirror the guide's established
-//! structure; only the field tables are generated, from the parse structs via
-//! the wire model. Defaults, duration type hints, and required-ness come from
-//! [`crate::gen_config::sidecar`], which is checked against the model so a
-//! renamed field cannot leave a stale entry behind.
-//!
-//! The tables are more complete than the hand-written descriptor table they
-//! replace: nested blocks gain parent rows (`metadata`, `devices`, `health`,
-//! …), previously undocumented fields gain rows (the `RawIkSettings` knobs),
-//! and serde tags (`template`, `kind`) get rows of their own.
+//! The document is built as a block AST — headings, prose fragments, and
+//! generated field tables — and rendered with exactly one blank line after
+//! each block, so the spacing is structural rather than a sequence of
+//! hand-managed `writeln!` calls. The section order and prose placement
+//! mirror the guide's established structure; only the field tables are
+//! generated, from the parse structs via the wire model. Defaults, duration
+//! type hints, and required-ness come from [`crate::gen_config::sidecar`],
+//! which is checked against the model so a renamed field cannot leave a stale
+//! entry behind.
 
 use std::{collections::BTreeMap, fmt::Write as _};
 
@@ -21,42 +20,34 @@ use crate::gen_config::{
 
 /// The hand-written prose fragments, interleaved with the generated tables.
 pub struct ProseFragments {
-    pub overview: &'static str,
-    pub daemon: &'static str,
-    pub openai_api: &'static str,
-    pub defaults: &'static str,
-    pub devices: &'static str,
-    pub service_common: &'static str,
-    pub service_lifecycle: &'static str,
-    pub service_placement: &'static str,
-    pub health: &'static str,
-    pub resource_allocation: &'static str,
-    pub filters: &'static str,
-    pub metadata: &'static str,
-    pub tracking: &'static str,
-    pub auto_restart: &'static str,
-    pub auto_restart_error_rate: &'static str,
-    pub auto_restart_periodic: &'static str,
-    pub auto_restart_ttft_stall: &'static str,
-    pub auto_restart_generation_stall: &'static str,
-    pub auto_restart_spec_collapse: &'static str,
-    pub auto_restart_footer: &'static str,
-    pub llama_cpp: &'static str,
-    pub llama_cpp_runtime: &'static str,
-    pub estimation: &'static str,
-    pub sampling: &'static str,
-    pub command: &'static str,
-    pub openai_proxy: &'static str,
-    pub container: &'static str,
-    pub inheritance: &'static str,
-}
-
-/// One rendered table row.
-struct Row {
-    name: String,
-    ty: String,
-    default: String,
-    description: String,
+    pub overview: String,
+    pub daemon: String,
+    pub openai_api: String,
+    pub defaults: String,
+    pub devices: String,
+    pub service_common: String,
+    pub service_lifecycle: String,
+    pub service_placement: String,
+    pub health: String,
+    pub resource_allocation: String,
+    pub filters: String,
+    pub metadata: String,
+    pub tracking: String,
+    pub auto_restart: String,
+    pub auto_restart_error_rate: String,
+    pub auto_restart_periodic: String,
+    pub auto_restart_ttft_stall: String,
+    pub auto_restart_generation_stall: String,
+    pub auto_restart_spec_collapse: String,
+    pub auto_restart_footer: String,
+    pub llama_cpp: String,
+    pub llama_cpp_runtime: String,
+    pub estimation: String,
+    pub sampling: String,
+    pub command: String,
+    pub openai_proxy: String,
+    pub container: String,
+    pub inheritance: String,
 }
 
 #[derive(Debug)]
@@ -76,240 +67,135 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-type Index<'a> = BTreeMap<&'a str, &'a WireStruct>;
-
-fn build_index(model: &WireModel) -> Index<'_> {
-    model
-        .structs
-        .values()
-        .map(|s| (s.name.as_str(), s))
-        .collect()
-}
-
+/// Build the guide: the prose fragments in their fixed order, each followed
+/// by the field table generated from its wire struct.
 pub fn render(model: &WireModel, prose: &ProseFragments) -> Result<String, Error> {
     let index = build_index(model);
-    let mut out = String::with_capacity(64 * 1024);
+    let mut doc = Document::new();
 
-    write_prose(&mut out, prose.overview);
-    emit_section(
-        &mut out,
+    doc.prose(&prose.overview);
+    doc.section(
+        2,
         "Daemon Settings",
-        prose.daemon,
-        table_for(&index, model, "DaemonConfig", None)?,
+        &prose.daemon,
+        table(&index, model, "DaemonConfig")?,
     );
-    emit_section(
-        &mut out,
+    doc.section(
+        2,
         "OpenAI API Settings",
-        prose.openai_api,
-        table_for(&index, model, "OpenAiApiConfig", None)?,
+        &prose.openai_api,
+        table(&index, model, "OpenAiApiConfig")?,
     );
 
-    writeln!(out, "## Global Defaults\n").unwrap();
-    write_prose(&mut out, prose.defaults);
-    emit_table(&mut out, &table_for(&index, model, "DefaultsConfig", None)?);
-    writeln!(out).unwrap();
+    doc.heading(2, "Global Defaults");
+    doc.prose(&prose.defaults);
+    doc.table(table(&index, model, "DefaultsConfig")?);
 
-    // [devices]: the DevicesConfig table, then the nested CpuConfig block's
-    // fields under a `cpu.` prefix.
-    writeln!(out, "## Device Configuration\n").unwrap();
-    write_prose(&mut out, prose.devices);
-    let mut devices_rows = table_for_filtered(&index, model, "DevicesConfig", None, &["cpu"])?;
-    devices_rows.extend(table_for(&index, model, "CpuConfig", Some("cpu."))?);
-    emit_table(&mut out, &devices_rows);
-    writeln!(out).unwrap();
+    // The devices section carries the DevicesConfig table plus the nested
+    // CpuConfig block's fields under a `cpu.` prefix.
+    doc.heading(2, "Device Configuration");
+    doc.prose(&prose.devices);
+    let mut devices_rows = table_filtered(&index, model, "DevicesConfig", &["cpu"])?;
+    devices_rows.extend(table_with_prefix(&index, model, "CpuConfig", "cpu.")?);
+    doc.table(devices_rows);
 
-    // Service configuration: common fields (plus the `template` tag), then the
-    // lifecycle/placement prose and the placement table.
-    writeln!(out, "## Service Configuration\n").unwrap();
-    write_prose(&mut out, prose.service_common);
-    let mut common_rows = table_for(&index, model, "RawServiceCommon", None)?;
+    // Service configuration: the common fields plus the `template` tag, then
+    // the lifecycle and placement prose and their tables.
+    doc.heading(2, "Service Configuration");
+    doc.prose(&prose.service_common);
+    let mut common_rows = table(&index, model, "RawServiceCommon")?;
     common_rows.splice(0..0, tag_row("template", model, "RawService"));
-    emit_table(&mut out, &common_rows);
-    writeln!(out).unwrap();
-    write_prose(&mut out, prose.service_lifecycle);
-    emit_table(
-        &mut out,
-        &table_for(&index, model, "RawServiceDevices", None)?,
-    );
-    writeln!(out).unwrap();
-    write_prose(&mut out, prose.service_placement);
+    doc.table(common_rows);
+    doc.prose(&prose.service_lifecycle);
+    doc.table(table(&index, model, "RawServiceDevices")?);
+    doc.prose(&prose.service_placement);
 
-    emit_subsection(
-        &mut out,
+    doc.subsection(
         "Health Checks",
-        prose.health,
-        table_for(&index, model, "RawHealth", None)?,
+        &prose.health,
+        table(&index, model, "RawHealth")?,
     );
-    emit_subsection(
-        &mut out,
+    doc.subsection(
         "Resource Allocation",
-        prose.resource_allocation,
-        table_for(&index, model, "RawAllocation", None)?,
+        &prose.resource_allocation,
+        table(&index, model, "RawAllocation")?,
     );
-    emit_subsection(
-        &mut out,
+    doc.subsection(
         "Request Filters",
-        prose.filters,
-        table_for(&index, model, "RawFilters", None)?,
+        &prose.filters,
+        table(&index, model, "RawFilters")?,
     );
 
-    writeln!(out, "### Metadata\n").unwrap();
-    write_prose(&mut out, prose.metadata);
+    doc.heading(3, "Metadata");
+    doc.prose(&prose.metadata);
 
-    emit_subsection(
-        &mut out,
+    doc.subsection(
         "Tracking",
-        prose.tracking,
-        table_for(&index, model, "RawTracking", None)?,
+        &prose.tracking,
+        table(&index, model, "RawTracking")?,
     );
 
-    // Auto-restart: the policy table, then each trigger's sub-table.
-    emit_subsection(
-        &mut out,
+    // Auto-restart: the policy table, then each trigger's prose and sub-table.
+    doc.subsection(
         "Auto-restart",
-        prose.auto_restart,
-        table_for(&index, model, "RawAutoRestart", None)?,
+        &prose.auto_restart,
+        table(&index, model, "RawAutoRestart")?,
     );
-    write_prose(&mut out, prose.auto_restart_error_rate);
-    emit_table(
-        &mut out,
-        &table_for(&index, model, "RawErrorRateSettings", None)?,
-    );
-    writeln!(out).unwrap();
-    write_prose(&mut out, prose.auto_restart_periodic);
-    emit_table(
-        &mut out,
-        &table_for(&index, model, "RawPeriodicSettings", None)?,
-    );
-    writeln!(out).unwrap();
-    write_prose(&mut out, prose.auto_restart_ttft_stall);
-    emit_table(
-        &mut out,
-        &table_for(&index, model, "RawTtftStallSettings", None)?,
-    );
-    writeln!(out).unwrap();
-    write_prose(&mut out, prose.auto_restart_generation_stall);
-    emit_table(
-        &mut out,
-        &table_for(&index, model, "RawGenerationStallSettings", None)?,
-    );
-    writeln!(out).unwrap();
-    write_prose(&mut out, prose.auto_restart_spec_collapse);
-    emit_table(
-        &mut out,
-        &table_for(&index, model, "RawSpecCollapseSettings", None)?,
-    );
-    writeln!(out).unwrap();
-    write_prose(&mut out, prose.auto_restart_footer);
+    doc.prose(&prose.auto_restart_error_rate);
+    doc.table(table(&index, model, "RawErrorRateSettings")?);
+    doc.prose(&prose.auto_restart_periodic);
+    doc.table(table(&index, model, "RawPeriodicSettings")?);
+    doc.prose(&prose.auto_restart_ttft_stall);
+    doc.table(table(&index, model, "RawTtftStallSettings")?);
+    doc.prose(&prose.auto_restart_generation_stall);
+    doc.table(table(&index, model, "RawGenerationStallSettings")?);
+    doc.prose(&prose.auto_restart_spec_collapse);
+    doc.table(table(&index, model, "RawSpecCollapseSettings")?);
+    doc.prose(&prose.auto_restart_footer);
 
-    // Templates.
-    writeln!(out, "## Templates\n").unwrap();
-    writeln!(out, "### llama-cpp\n").unwrap();
-    write_prose(&mut out, prose.llama_cpp);
-    emit_table(
-        &mut out,
-        &table_for(&index, model, "RawLlamaCppService", None)?,
-    );
-    writeln!(out).unwrap();
+    doc.heading(2, "Templates");
+    doc.heading(3, "llama-cpp");
+    doc.prose(&prose.llama_cpp);
+    doc.table(table(&index, model, "RawLlamaCppService")?);
+
     // The `runtime` table: the `kind` discriminator plus the ik-llama knobs.
-    writeln!(out, "#### Serving Runtime\n").unwrap();
-    if !prose.llama_cpp_runtime.is_empty() {
-        write_prose(&mut out, prose.llama_cpp_runtime);
-    }
+    doc.heading(4, "Serving Runtime");
+    doc.prose(&prose.llama_cpp_runtime);
     let mut runtime_rows = tag_row("kind", model, "RawRuntime");
-    runtime_rows.extend(table_for(&index, model, "RawIkSettings", None)?);
-    emit_table(&mut out, &runtime_rows);
-    writeln!(out).unwrap();
-    writeln!(out, "#### Estimation Overrides\n").unwrap();
-    write_prose(&mut out, prose.estimation);
-    emit_table(
-        &mut out,
-        &table_for(&index, model, "EstimationConfig", None)?,
-    );
-    writeln!(out).unwrap();
-    writeln!(out, "#### Sampling\n").unwrap();
-    write_prose(&mut out, prose.sampling);
-    emit_table(&mut out, &table_for(&index, model, "SamplingConfig", None)?);
-    writeln!(out).unwrap();
+    runtime_rows.extend(table(&index, model, "RawIkSettings")?);
+    doc.table(runtime_rows);
 
-    writeln!(out, "### command\n").unwrap();
-    write_prose(&mut out, prose.command);
-    emit_table(
-        &mut out,
-        &table_for(&index, model, "RawCommandService", None)?,
-    );
-    writeln!(out).unwrap();
-    emit_subsection(
-        &mut out,
+    doc.heading(4, "Estimation Overrides");
+    doc.prose(&prose.estimation);
+    doc.table(table(&index, model, "EstimationConfig")?);
+
+    doc.heading(4, "Sampling");
+    doc.prose(&prose.sampling);
+    doc.table(table(&index, model, "SamplingConfig")?);
+
+    doc.heading(3, "command");
+    doc.prose(&prose.command);
+    doc.table(table(&index, model, "RawCommandService")?);
+    doc.subsection(
         "OpenAI Proxy",
-        prose.openai_proxy,
-        table_for(&index, model, "RawOpenAiProxy", None)?,
+        &prose.openai_proxy,
+        table(&index, model, "RawOpenAiProxy")?,
     );
 
-    // Container workloads.
-    writeln!(out, "## Container Workloads\n").unwrap();
-    write_prose(&mut out, prose.container);
-    emit_table(
-        &mut out,
-        &table_for(&index, model, "RawContainerConfig", None)?,
-    );
-    writeln!(out).unwrap();
-    emit_subsection(
-        &mut out,
-        "Mounts",
-        "",
-        table_for(&index, model, "RawContainerMount", None)?,
-    );
-    emit_subsection(
-        &mut out,
+    doc.heading(2, "Container Workloads");
+    doc.prose(&prose.container);
+    doc.table(table(&index, model, "RawContainerConfig")?);
+    doc.subsection("Mounts", "", table(&index, model, "RawContainerMount")?);
+    doc.subsection(
         "Extra publications",
         "",
-        table_for(&index, model, "RawPortPublication", None)?,
+        table(&index, model, "RawPortPublication")?,
     );
 
-    writeln!(out, "## Service Inheritance\n").unwrap();
-    write_prose(&mut out, prose.inheritance);
+    doc.heading(2, "Service Inheritance");
+    doc.prose(&prose.inheritance);
 
-    // Collapse any triple+ newlines to double.
-    while out.contains("\n\n\n") {
-        out = out.replace("\n\n\n", "\n\n");
-    }
-    Ok(out)
-}
-
-fn emit_section(out: &mut String, title: &str, prose: &str, rows: Vec<Row>) {
-    writeln!(out, "## {title}\n").unwrap();
-    if !prose.is_empty() {
-        write_prose(out, prose);
-    }
-    emit_table(out, &rows);
-    writeln!(out).unwrap();
-}
-
-fn emit_subsection(out: &mut String, title: &str, prose: &str, rows: Vec<Row>) {
-    writeln!(out, "### {title}\n").unwrap();
-    if !prose.is_empty() {
-        write_prose(out, prose);
-    }
-    emit_table(out, &rows);
-    writeln!(out).unwrap();
-}
-
-fn write_prose(out: &mut String, s: &str) {
-    writeln!(out, "{}\n", s.trim_end()).unwrap();
-}
-
-fn emit_table(out: &mut String, rows: &[Row]) {
-    writeln!(out, "| Field | Type | Default | Description |").unwrap();
-    writeln!(out, "| --- | --- | --- | --- |").unwrap();
-    for r in rows {
-        writeln!(
-            out,
-            "| `{}` | {} | {} | {} |",
-            r.name, r.ty, r.default, r.description
-        )
-        .unwrap();
-    }
+    Ok(doc.to_markdown())
 }
 
 /// Render one struct's fields as a standalone markdown table. Exposed for the
@@ -321,16 +207,149 @@ pub(crate) fn struct_table_markdown(
     prefix: Option<&str>,
 ) -> Result<String, Error> {
     let index = build_index(model);
-    let rows = table_for(&index, model, struct_name, prefix)?;
+    let rows = table_rows(&index, model, struct_name, prefix, &[])?;
     let mut out = String::new();
-    emit_table(&mut out, &rows);
+    write_table(&mut out, &rows);
     Ok(out)
 }
 
-/// The table rows for a struct's fields, skipping flattened fields (they are
-/// not TOML keys of their own). `prefix` is prepended to each field name for a
-/// struct folded into another's section. `exclude` names fields to skip.
-fn table_for_filtered(
+// ── document AST ───────────────────────────────────────────────────────
+
+/// One block of the generated guide.
+enum Block {
+    /// A heading, rendered as `level` hash marks plus the title.
+    Heading(u8, String),
+    /// A hand-written prose fragment, rendered verbatim.
+    Prose(String),
+    /// A generated field table.
+    Table(Vec<Row>),
+}
+
+impl Block {
+    /// Write the block's content, without the trailing blank line.
+    fn write_to(&self, out: &mut String) {
+        match self {
+            Self::Heading(level, title) => {
+                writeln!(out, "{} {title}", "#".repeat(usize::from(*level))).unwrap();
+            }
+            Self::Prose(fragment) => {
+                writeln!(out, "{}", fragment.trim_end()).unwrap();
+            }
+            Self::Table(rows) => write_table(out, rows),
+        }
+    }
+}
+
+/// The generated guide: an ordered list of blocks. The renderer puts exactly
+/// one blank line after each block, which is the guide's spacing contract;
+/// no block can produce a blank line of its own, so the result never carries
+/// a run of three newlines.
+struct Document {
+    blocks: Vec<Block>,
+}
+
+impl Document {
+    fn new() -> Self {
+        Self { blocks: Vec::new() }
+    }
+
+    fn heading(&mut self, level: u8, title: &str) {
+        self.blocks.push(Block::Heading(level, title.to_string()));
+    }
+
+    /// An empty fragment contributes no block.
+    fn prose(&mut self, fragment: &str) {
+        if !fragment.is_empty() {
+            self.blocks.push(Block::Prose(fragment.to_string()));
+        }
+    }
+
+    fn table(&mut self, rows: Vec<Row>) {
+        self.blocks.push(Block::Table(rows));
+    }
+
+    /// A heading, its prose, and its field table: the shape most sections
+    /// have.
+    fn section(&mut self, level: u8, title: &str, prose: &str, rows: Vec<Row>) {
+        self.heading(level, title);
+        self.prose(prose);
+        self.table(rows);
+    }
+
+    fn subsection(&mut self, title: &str, prose: &str, rows: Vec<Row>) {
+        self.section(3, title, prose, rows);
+    }
+
+    fn to_markdown(&self) -> String {
+        let mut out = String::with_capacity(64 * 1024);
+        for block in &self.blocks {
+            block.write_to(&mut out);
+            out.push('\n');
+        }
+        out
+    }
+}
+
+/// One rendered table row.
+struct Row {
+    name: String,
+    ty: String,
+    default: String,
+    description: String,
+}
+
+fn write_table(out: &mut String, rows: &[Row]) {
+    writeln!(out, "| Field | Type | Default | Description |").unwrap();
+    writeln!(out, "| --- | --- | --- | --- |").unwrap();
+    for row in rows {
+        writeln!(
+            out,
+            "| `{}` | {} | {} | {} |",
+            row.name, row.ty, row.default, row.description
+        )
+        .unwrap();
+    }
+}
+
+// ── row construction ───────────────────────────────────────────────────
+
+type Index<'a> = BTreeMap<&'a str, &'a WireStruct>;
+
+fn build_index(model: &WireModel) -> Index<'_> {
+    model
+        .structs
+        .values()
+        .map(|s| (s.name.as_str(), s))
+        .collect()
+}
+
+/// The rows for a struct's fields, skipping flattened fields (they are not
+/// TOML keys of their own).
+fn table(index: &Index<'_>, model: &WireModel, struct_name: &str) -> Result<Vec<Row>, Error> {
+    table_rows(index, model, struct_name, None, &[])
+}
+
+fn table_filtered(
+    index: &Index<'_>,
+    model: &WireModel,
+    struct_name: &str,
+    exclude: &[&str],
+) -> Result<Vec<Row>, Error> {
+    table_rows(index, model, struct_name, None, exclude)
+}
+
+/// The rows for a struct folded into another's section, each field name
+/// carrying `prefix`.
+fn table_with_prefix(
+    index: &Index<'_>,
+    model: &WireModel,
+    struct_name: &str,
+    prefix: &str,
+) -> Result<Vec<Row>, Error> {
+    table_rows(index, model, struct_name, Some(prefix), &[])
+}
+
+fn table_rows(
     index: &Index<'_>,
     model: &WireModel,
     struct_name: &str,
@@ -348,15 +367,6 @@ fn table_for_filtered(
         rows.push(row_for(model, struct_name, prefix, field)?);
     }
     Ok(rows)
-}
-
-fn table_for(
-    index: &Index<'_>,
-    model: &WireModel,
-    struct_name: &str,
-    prefix: Option<&str>,
-) -> Result<Vec<Row>, Error> {
-    table_for_filtered(index, model, struct_name, prefix, &[])
 }
 
 fn row_for(
@@ -396,6 +406,8 @@ fn tag_row(tag: &str, model: &WireModel, enum_name: &str) -> Vec<Row> {
         })
         .unwrap_or_default()
 }
+
+// ── cell rendering ─────────────────────────────────────────────────────
 
 /// The Type-column string for a field's type, with the sidecar's duration
 /// overrides applied.

@@ -27,7 +27,10 @@ mod sidecar;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use clap::Args;
 
@@ -36,38 +39,6 @@ use crate::gen_config::docs_emit::ProseFragments;
 /// The rustdoc JSON format version this generator targets; see
 /// [`model::SUPPORTED_FORMAT_VERSION`].
 const FORMAT_VERSION: u32 = model::SUPPORTED_FORMAT_VERSION;
-
-// Prose fragments transcluded at compile time. They live beside the old
-// `gen_config_docs` module until that module is removed; the paths move with
-// it.
-const PROSE_OVERVIEW: &str = include_str!("prose/overview.md");
-const PROSE_DAEMON: &str = include_str!("prose/daemon.md");
-const PROSE_OPENAI_API: &str = include_str!("prose/openai_api.md");
-const PROSE_DEFAULTS: &str = include_str!("prose/defaults.md");
-const PROSE_DEVICES: &str = include_str!("prose/devices.md");
-const PROSE_SERVICE_COMMON: &str = include_str!("prose/service_common.md");
-const PROSE_SERVICE_LIFECYCLE: &str = include_str!("prose/service_lifecycle.md");
-const PROSE_SERVICE_PLACEMENT: &str = include_str!("prose/service_placement.md");
-const PROSE_HEALTH: &str = include_str!("prose/health.md");
-const PROSE_RESOURCE_ALLOCATION: &str = include_str!("prose/resource_allocation.md");
-const PROSE_FILTERS: &str = include_str!("prose/filters.md");
-const PROSE_METADATA: &str = include_str!("prose/metadata.md");
-const PROSE_TRACKING: &str = include_str!("prose/tracking.md");
-const PROSE_AUTO_RESTART: &str = include_str!("prose/auto_restart.md");
-const PROSE_AUTO_RESTART_ERROR_RATE: &str = include_str!("prose/auto_restart_error_rate.md");
-const PROSE_AUTO_RESTART_PERIODIC: &str = include_str!("prose/auto_restart_periodic.md");
-const PROSE_AUTO_RESTART_TTFT_STALL: &str = include_str!("prose/auto_restart_ttft_stall.md");
-const PROSE_AUTO_RESTART_GENERATION_STALL: &str =
-    include_str!("prose/auto_restart_generation_stall.md");
-const PROSE_AUTO_RESTART_SPEC_COLLAPSE: &str = include_str!("prose/auto_restart_spec_collapse.md");
-const PROSE_AUTO_RESTART_FOOTER: &str = include_str!("prose/auto_restart_footer.md");
-const PROSE_LLAMA_CPP: &str = include_str!("prose/llama_cpp.md");
-const PROSE_ESTIMATION: &str = include_str!("prose/estimation.md");
-const PROSE_SAMPLING: &str = include_str!("prose/sampling.md");
-const PROSE_COMMAND: &str = include_str!("prose/command.md");
-const PROSE_OPENAI_PROXY: &str = include_str!("prose/openai_proxy.md");
-const PROSE_CONTAINER: &str = include_str!("prose/container.md");
-const PROSE_INHERITANCE: &str = include_str!("prose/inheritance.md");
 
 #[derive(Args)]
 pub struct GenConfigArgs {
@@ -90,7 +61,7 @@ pub fn run(args: GenConfigArgs) -> Result<(), Box<dyn std::error::Error>> {
     validate(&model)?;
 
     let nix = nix_emit::render(&model)?;
-    let docs = docs_emit::render(&model, &prose())?;
+    let docs = docs_emit::render(&model, &load_prose(&repo)?)?;
     let artifacts = [
         (repo.join("nix").join("config-options.nix"), nix),
         (repo.join("docs").join("configuration.md"), docs),
@@ -128,40 +99,79 @@ pub fn run(args: GenConfigArgs) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// The hand-written prose fragments, keyed to the sections they introduce. The
-/// serving-runtime section carries no prose of its own; its table speaks for
-/// itself.
-fn prose() -> ProseFragments {
-    ProseFragments {
-        overview: PROSE_OVERVIEW,
-        daemon: PROSE_DAEMON,
-        openai_api: PROSE_OPENAI_API,
-        defaults: PROSE_DEFAULTS,
-        devices: PROSE_DEVICES,
-        service_common: PROSE_SERVICE_COMMON,
-        service_lifecycle: PROSE_SERVICE_LIFECYCLE,
-        service_placement: PROSE_SERVICE_PLACEMENT,
-        health: PROSE_HEALTH,
-        resource_allocation: PROSE_RESOURCE_ALLOCATION,
-        filters: PROSE_FILTERS,
-        metadata: PROSE_METADATA,
-        tracking: PROSE_TRACKING,
-        auto_restart: PROSE_AUTO_RESTART,
-        auto_restart_error_rate: PROSE_AUTO_RESTART_ERROR_RATE,
-        auto_restart_periodic: PROSE_AUTO_RESTART_PERIODIC,
-        auto_restart_ttft_stall: PROSE_AUTO_RESTART_TTFT_STALL,
-        auto_restart_generation_stall: PROSE_AUTO_RESTART_GENERATION_STALL,
-        auto_restart_spec_collapse: PROSE_AUTO_RESTART_SPEC_COLLAPSE,
-        auto_restart_footer: PROSE_AUTO_RESTART_FOOTER,
-        llama_cpp: PROSE_LLAMA_CPP,
-        llama_cpp_runtime: "",
-        estimation: PROSE_ESTIMATION,
-        sampling: PROSE_SAMPLING,
-        command: PROSE_COMMAND,
-        openai_proxy: PROSE_OPENAI_PROXY,
-        container: PROSE_CONTAINER,
-        inheritance: PROSE_INHERITANCE,
+/// The prose directory, relative to the workspace root.
+const PROSE_DIR: &str = "xtask/src/gen_config/prose";
+
+/// Load the hand-written prose fragments from the prose directory. The guide
+/// references each fragment by file stem; every referenced fragment must
+/// exist, and every file in the directory must be referenced, so a missing or
+/// orphaned fragment fails the run. The serving-runtime fragment is optional:
+/// that section carries no prose of its own; its table speaks for itself.
+fn load_prose(repo: &Path) -> Result<ProseFragments, Box<dyn std::error::Error>> {
+    let dir = repo.join(PROSE_DIR);
+    let mut fragments: BTreeMap<String, String> = BTreeMap::new();
+    let entries = std::fs::read_dir(&dir)
+        .map_err(|source| format!("failed to read prose directory {}: {source}", dir.display()))?;
+    for entry in entries {
+        let path = entry?.path();
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or_else(|| format!("prose entry has no usable name: {}", path.display()))?
+            .to_string();
+        let contents = std::fs::read_to_string(&path).map_err(|source| {
+            format!("failed to read prose fragment {}: {source}", path.display())
+        })?;
+        fragments.insert(stem, contents);
     }
+
+    let llama_cpp_runtime = fragments.remove("llama_cpp_runtime").unwrap_or_default();
+    let mut take = |name: &str| -> Result<String, Box<dyn std::error::Error>> {
+        fragments.remove(name).ok_or_else(|| {
+            format!("missing prose fragment `{name}.md` in {}", dir.display()).into()
+        })
+    };
+
+    let prose = ProseFragments {
+        overview: take("overview")?,
+        daemon: take("daemon")?,
+        openai_api: take("openai_api")?,
+        defaults: take("defaults")?,
+        devices: take("devices")?,
+        service_common: take("service_common")?,
+        service_lifecycle: take("service_lifecycle")?,
+        service_placement: take("service_placement")?,
+        health: take("health")?,
+        resource_allocation: take("resource_allocation")?,
+        filters: take("filters")?,
+        metadata: take("metadata")?,
+        tracking: take("tracking")?,
+        auto_restart: take("auto_restart")?,
+        auto_restart_error_rate: take("auto_restart_error_rate")?,
+        auto_restart_periodic: take("auto_restart_periodic")?,
+        auto_restart_ttft_stall: take("auto_restart_ttft_stall")?,
+        auto_restart_generation_stall: take("auto_restart_generation_stall")?,
+        auto_restart_spec_collapse: take("auto_restart_spec_collapse")?,
+        auto_restart_footer: take("auto_restart_footer")?,
+        llama_cpp: take("llama_cpp")?,
+        llama_cpp_runtime,
+        estimation: take("estimation")?,
+        sampling: take("sampling")?,
+        command: take("command")?,
+        openai_proxy: take("openai_proxy")?,
+        container: take("container")?,
+        inheritance: take("inheritance")?,
+    };
+
+    if !fragments.is_empty() {
+        let orphans = fragments.keys().cloned().collect::<Vec<_>>().join(", ");
+        return Err(format!(
+            "unreferenced prose fragment(s) in {}: {orphans}",
+            dir.display()
+        )
+        .into());
+    }
+    Ok(prose)
 }
 
 /// Build the rustdoc JSON for `ananke-config` and return its path.
