@@ -11,7 +11,7 @@ use crate::parse::{
 /// Template-tagged service: the `template = "llama-cpp" | "command"` field
 /// selects a variant. Each variant flattens `RawServiceCommon` so all shared
 /// fields appear at the top level of the service table in TOML.
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
 #[serde(tag = "template", rename_all = "kebab-case")]
 pub enum RawService {
     /// Both variants are boxed: each inner struct flattens
@@ -58,3 +58,10 @@ impl RawService {
             .unwrap_or(DEFAULT_START_QUEUE_DEPTH)
     }
 }
+
+/// The config-schema registry for this module (see `ananke-config-schema`).
+#[cfg(feature = "config-schema")]
+pub const SCHEMA_TYPES: &[ananke_config_schema::ConfigSpecRef] =
+    &[ananke_config_schema::ConfigSpecRef::Enum(
+        SCHEMA_RAW_SERVICE,
+    )];

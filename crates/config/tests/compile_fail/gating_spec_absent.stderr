@@ -1,0 +1,14 @@
+error[E0425]: cannot find value `SCHEMA_RAW_CONFIG` in module `ananke_config::parse`
+ --> tests/compile_fail/gating_spec_absent.rs:2:35
+  |
+2 |     let _ = ananke_config::parse::SCHEMA_RAW_CONFIG;
+  |                                   ^^^^^^^^^^^^^^^^^ not found in `ananke_config::parse`
+  |
+note: found an item that was configured out
+ --> src/parse/mod.rs
+  |
+  | #[cfg(feature = "config-schema")]
+  |       ------------------------- the item is gated behind the `config-schema` feature
+...
+  |     SCHEMA_OPEN_AI_API_CONFIG, SCHEMA_RAW_ALLOCATION, SCHEMA_RAW_CONFIG,
+  |                                                       ^^^^^^^^^^^^^^^^^
