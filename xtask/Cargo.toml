@@ -8,19 +8,19 @@ publish = false
 name = "xtask"
 path = "src/main.rs"
 
+[features]
+# Satisfies the derive's textual cfg(feature = "config-schema") gate when the
+# sample derive targets in the generator tests are the host crate.
+config-schema = []
+
 [dependencies]
-ananke-config = { path = "../crates/config" }
+ananke-config = { path = "../crates/config", features = ["config-schema"] }
+ananke-config-schema.workspace = true
 clap.workspace = true
 toml_edit.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 cargo_metadata = "0.18"
-# rustdoc JSON substrate for `gen-config`: the Builder shells out to
-# `cargo rustdoc` and the types crate deserializes the result into the
-# official data model. rustdoc-json pulls cargo_metadata 0.23 alongside
-# the 0.18 pinned above; the two coexist harmlessly in the graph.
-rustdoc-json = "0.9"
-rustdoc-types = "0.61"
 # Font subsetting for `subset-fonts`. The HarfBuzz wrapper compiles HarfBuzz
 # from C++ in its build script, which is one reason these stay xtask-only.
 mkwebfont_hb-subset = "0.5"
@@ -30,3 +30,5 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 
 [dev-dependencies]
 insta = "1"
+smol_str.workspace = true
+serde.workspace = true

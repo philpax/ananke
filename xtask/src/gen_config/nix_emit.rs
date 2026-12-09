@@ -16,8 +16,6 @@
 
 use std::collections::BTreeSet;
 
-use rustdoc_types::Id;
-
 use crate::gen_config::model::{
     WireEnum, WireEnumKind, WireField, WireModel, WireType, WireVariant,
 };
@@ -34,7 +32,7 @@ pub const HEADER: &str = "\
 ";
 
 pub fn render(model: &WireModel) -> Result<String, Error> {
-    let root = model.struct_at(model.root).ok_or(Error::NoRoot)?;
+    let root = model.struct_at(&model.root).ok_or(Error::NoRoot)?;
     let mut out: Vec<String> = Vec::new();
     out.push(HEADER.to_string());
     out.push("{ lib }:".to_string());
@@ -51,7 +49,7 @@ pub enum Error {
     /// The wire model has no root struct.
     NoRoot,
     /// A referenced struct or enum is not in the model.
-    UnresolvedItem(&'static str, Id),
+    UnresolvedItem(&'static str, String),
 }
 
 impl std::fmt::Display for Error {
@@ -159,8 +157,8 @@ fn simple_repr(model: &WireModel, ty: &WireType) -> Result<Option<String>, Error
         }
         WireType::Enum(id) => {
             let e = model
-                .enum_at(*id)
-                .ok_or(Error::UnresolvedItem("enum", *id))?;
+                .enum_at(id)
+                .ok_or(Error::UnresolvedItem("enum", id.clone()))?;
             match &e.kind {
                 // An untagged enum is a `oneOf` over its payload types; it is
                 // single-line when every payload is.
@@ -193,11 +191,11 @@ fn emit_composite(
     ty: &WireType,
 ) -> Result<(), Error> {
     match ty {
-        WireType::Struct(id) => emit_submodule(out, model, indent, *id)?,
+        WireType::Struct(id) => emit_submodule(out, model, indent, id)?,
         WireType::Enum(id) => {
             let e = model
-                .enum_at(*id)
-                .ok_or(Error::UnresolvedItem("enum", *id))?;
+                .enum_at(id)
+                .ok_or(Error::UnresolvedItem("enum", id.clone()))?;
             if let WireEnumKind::Tagged { tag, variants, .. } = &e.kind {
                 emit_tagged_union(out, model, indent, e, tag, variants)?;
             }
@@ -209,7 +207,7 @@ fn emit_composite(
             out.push(format!("{p}lib.types.oneOf ["));
             out.push(format!("{p}  lib.types.bool"));
             out.push(format!("{p}  ("));
-            emit_submodule(out, model, indent + 2, *id)?;
+            emit_submodule(out, model, indent + 2, id)?;
             out.push(format!("{p}  )"));
             out.push(format!("{p}]"));
         }
@@ -235,11 +233,11 @@ fn emit_submodule(
     out: &mut Vec<String>,
     model: &WireModel,
     indent: usize,
-    id: Id,
+    id: &str,
 ) -> Result<(), Error> {
     let s = model
         .struct_at(id)
-        .ok_or(Error::UnresolvedItem("struct", id))?;
+        .ok_or(Error::UnresolvedItem("struct", id.to_string()))?;
     let p = pad(indent);
     out.push(format!("{p}lib.types.submodule (_: {{"));
     out.push(format!("{p}  options = {{"));
@@ -266,8 +264,8 @@ fn emit_flattened(
         return Ok(());
     };
     let s = model
-        .struct_at(*target)
-        .ok_or(Error::UnresolvedItem("struct", *target))?;
+        .struct_at(target)
+        .ok_or(Error::UnresolvedItem("struct", target.clone()))?;
     for sub in &s.fields {
         if sub.attrs.flatten {
             emit_flattened(out, model, indent, sub)?;
@@ -331,8 +329,8 @@ fn emit_flattened_union(
         return Ok(());
     };
     let s = model
-        .struct_at(*target)
-        .ok_or(Error::UnresolvedItem("struct", *target))?;
+        .struct_at(target)
+        .ok_or(Error::UnresolvedItem("struct", target.clone()))?;
     for sub in &s.fields {
         if sub.attrs.flatten {
             emit_flattened_union(out, model, indent, sub, seen)?;

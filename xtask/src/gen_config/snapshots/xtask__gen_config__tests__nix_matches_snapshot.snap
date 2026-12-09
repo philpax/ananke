@@ -26,11 +26,6 @@ expression: nix
             default = null;
             description = "Optional path.";
           };
-          renamed = lib.mkOption {
-            type = lib.types.nullOr lib.types.str;
-            default = null;
-            description = "A field with a TOML alias.";
-          };
           enabled = lib.mkOption {
             type = lib.types.nullOr lib.types.bool;
             default = null;
@@ -45,6 +40,11 @@ expression: nix
             default = null;
             description = "A free-form map.";
           };
+          renamed = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "A field with a TOML alias.";
+          };
           trigger = lib.mkOption {
             type = lib.types.nullOr (
               lib.types.oneOf [
@@ -52,10 +52,10 @@ expression: nix
                 (
                 lib.types.submodule (_: {
                   options = {
-                    window = lib.mkOption {
+                    timeout = lib.mkOption {
                       type = lib.types.nullOr lib.types.str;
                       default = null;
-                      description = "How long.";
+                      description = "How long the trigger may wait.";
                     };
                   };
                 })
@@ -69,7 +69,7 @@ expression: nix
       })
     );
     default = null;
-    description = "A nested block.";
+    description = "The section block.";
   };
   service = lib.mkOption {
     type = lib.types.nullOr (
@@ -78,32 +78,13 @@ expression: nix
           options = {
             kind = lib.mkOption {
               type = lib.types.enum [ "alpha" "beta" ];
-              description = "A tagged service enum with a boxed payload and a flattened common block.";
-            };
-            name = lib.mkOption {
-              type = lib.types.nullOr lib.types.str;
-              default = null;
-              description = "The name.";
-            };
-            count = lib.mkOption {
-              type = lib.types.nullOr lib.types.int;
-              default = null;
-              description = "An optional count.";
-            };
-            offload = lib.mkOption {
-              type = lib.types.nullOr (lib.types.oneOf [ lib.types.int lib.types.str ]);
-              default = null;
-              description = "An untagged offload knob.";
-            };
-            command = lib.mkOption {
-              type = lib.types.listOf lib.types.str;
-              description = "A required command.";
+              description = "";
             };
           };
         })
       )
     );
     default = null;
-    description = "The tagged service list.";
+    description = "The service list.";
   };
 }

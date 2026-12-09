@@ -4,4 +4,3 @@ expression: table
 ---
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `command` | array of string | *required* | A required command. |

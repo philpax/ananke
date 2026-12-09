@@ -7,16 +7,13 @@
 //! hand-managed `writeln!` calls. The section order and prose placement
 //! mirror the guide's established structure; only the field tables are
 //! generated, from the parse structs via the wire model. Defaults, duration
-//! type hints, and required-ness come from [`crate::gen_config::sidecar`],
-//! which is checked against the model so a renamed field cannot leave a stale
-//! entry behind.
+//! type hints, and required-ness come from the `#[config_schema(...)]`
+//! metadata on the parse types, projected into specs — there is no second
+//! table to drift.
 
 use std::{collections::BTreeMap, fmt::Write as _};
 
-use crate::gen_config::{
-    model::{WireField, WireModel, WireStruct, WireType},
-    sidecar::{self, DocDefault},
-};
+use crate::gen_config::model::{WireField, WireModel, WireStruct, WireType};
 
 /// The hand-written prose fragments, interleaved with the generated tables.
 pub struct ProseFragments {
@@ -53,14 +50,12 @@ pub struct ProseFragments {
 #[derive(Debug)]
 pub enum Error {
     MissingStruct(String),
-    Sidecar(String),
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::MissingStruct(name) => write!(f, "wire struct `{name}` is not in the model"),
-            Self::Sidecar(msg) => write!(f, "{msg}"),
         }
     }
 }
@@ -317,7 +312,7 @@ type Index<'a> = BTreeMap<&'a str, &'a WireStruct>;
 
 fn build_index(model: &WireModel) -> Index<'_> {
     model
-        .structs
+        .structs_by_name
         .values()
         .map(|s| (s.name.as_str(), s))
         .collect()
@@ -377,7 +372,7 @@ fn row_for(
 ) -> Result<Row, Error> {
     Ok(Row {
         name: format!("{}{}", prefix.unwrap_or(""), field.wire_name),
-        ty: docs_type(model, &field.ty, struct_name, &field.wire_name),
+        ty: docs_type(model, field),
         default: render_default_cell(struct_name, field)?,
         description: escape_pipes(&flatten_docs(&field.docs)),
     })
@@ -386,7 +381,7 @@ fn row_for(
 /// The serde-tag row for a tagged enum: a required discriminator over the
 /// variant labels.
 fn tag_row(tag: &str, model: &WireModel, enum_name: &str) -> Vec<Row> {
-    let some_enum = model.enums.values().find(|e| e.name == enum_name);
+    let some_enum = model.enums_by_name.values().find(|e| e.name == enum_name);
     some_enum
         .map(|e| {
             let labels = match &e.kind {
@@ -409,13 +404,13 @@ fn tag_row(tag: &str, model: &WireModel, enum_name: &str) -> Vec<Row> {
 
 // ── cell rendering ─────────────────────────────────────────────────────
 
-/// The Type-column string for a field's type, with the sidecar's duration
-/// overrides applied.
-fn docs_type(model: &WireModel, ty: &WireType, struct_name: &str, field: &str) -> String {
-    if sidecar::is_duration(struct_name, field) {
+/// The Type-column string for a field's type, with the spec's duration
+/// marker applied.
+fn docs_type(model: &WireModel, field: &WireField) -> String {
+    if field.duration {
         return "duration string".to_string();
     }
-    docs_type_inner(model, ty)
+    docs_type_inner(model, &field.ty)
 }
 
 fn docs_type_inner(model: &WireModel, ty: &WireType) -> String {
@@ -434,7 +429,7 @@ fn docs_type_inner(model: &WireModel, ty: &WireType) -> String {
             )
         }
         WireType::Struct(_) => "table".to_string(),
-        WireType::Enum(id) => match model.enum_at(*id) {
+        WireType::Enum(name) => match model.enum_at(name) {
             Some(e) => match &e.kind {
                 crate::gen_config::model::WireEnumKind::Tagged { .. } => "table".to_string(),
                 crate::gen_config::model::WireEnumKind::Untagged { variants } => variants
@@ -450,32 +445,18 @@ fn docs_type_inner(model: &WireModel, ty: &WireType) -> String {
     }
 }
 
-/// The Default-column cell for a field, resolved through the sidecar.
-fn render_default_cell(struct_name: &str, field: &WireField) -> Result<String, Error> {
-    // The validate layer mandates some optional fields.
-    if let Some(render) = sidecar::validation_required(struct_name, &field.wire_name) {
-        return Ok(render.to_string());
+/// The Default-column cell for a field: the spec cell when one applies,
+/// then the mechanical residuals the wire format decides alone.
+fn render_default_cell(_struct_name: &str, field: &WireField) -> Result<String, Error> {
+    // The spec decides: validate-required, wire-required, serde-fn, typed,
+    // and doc defaults, with the inherits-defaults suffix applied.
+    if let Some(cell) = &field.default_cell {
+        return Ok(cell.clone());
     }
-    // The wire itself requires it: not an Option, no serde default.
+    // The wire itself requires it (the spec walker records this cell too;
+    // this arm keeps hand-built test models honest).
     if field.required {
         return Ok("*required*".to_string());
-    }
-    // A serde `default = "<fn>"`.
-    if let Some(source) = field
-        .attrs
-        .default_fn
-        .as_deref()
-        .and_then(sidecar::serde_fn_default)
-    {
-        return sidecar::render_default(&DocDefault {
-            source,
-            inherits_defaults: false,
-        })
-        .map_err(Error::Sidecar);
-    }
-    // A validate-layer or engraved default recorded in the sidecar.
-    if let Some(dd) = sidecar::validate_default(struct_name, &field.wire_name) {
-        return sidecar::render_default(&dd).map_err(Error::Sidecar);
     }
     // A bare `#[serde(default)]` on a non-Option bool is mechanically false.
     if field.attrs.default && !field.ty.is_option() && is_bool(&field.ty) {
