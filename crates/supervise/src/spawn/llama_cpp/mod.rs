@@ -170,7 +170,10 @@ fn render_llama_server_flags(
         args.push("--cache-type-v".into());
         args.push(v.to_string());
     }
-    if lc.jinja.unwrap_or(false) {
+    if lc
+        .jinja
+        .unwrap_or(ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_JINJA)
+    {
         args.push("--jinja".into());
     }
     if let Some(p) = &lc.chat_template_file {
@@ -223,7 +226,9 @@ fn render_llama_server_flags(
         args.push("-cram".into());
         args.push(
             lc.cache_ram_mb
-                .unwrap_or(ananke_estimate::host_buffer::DEFAULT_CACHE_RAM_MB)
+                .unwrap_or(
+                    ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_CACHE_RAM_MB,
+                )
                 .to_string(),
         );
     }

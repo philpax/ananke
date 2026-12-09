@@ -28,7 +28,9 @@ pub fn estimator_inputs(svc: &ServiceConfig) -> Option<EstimatorInputs<'_>> {
         name: svc.name.as_str(),
         model: lc.model.as_path(),
         mmproj: lc.mmproj.as_deref(),
-        context: lc.context.unwrap_or(4096),
+        context: lc
+            .context
+            .unwrap_or(ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_CONTEXT),
         ubatch: extra_arg_value(&svc.extra_args, &["-ub", "--ubatch-size", "--ubatch_size"])
             .and_then(|v| v.parse().ok())
             .or(lc.ubatch_size),

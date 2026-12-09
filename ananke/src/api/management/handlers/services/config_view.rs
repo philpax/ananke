@@ -46,15 +46,27 @@ pub(crate) fn runtime_info(svc_cfg: &ServiceConfig) -> Option<RuntimeInfo> {
 pub(crate) fn serving_config(svc_cfg: &ServiceConfig) -> Option<ServingConfig> {
     let lc = svc_cfg.llama_cpp()?;
     let inputs = estimator_inputs(svc_cfg)?;
-    let parallel = inputs.parallel.unwrap_or(1);
-    let kv_unified = inputs.kv_unified.unwrap_or(false);
+    let parallel = inputs
+        .parallel
+        .unwrap_or(ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_PARALLEL);
+    let kv_unified = inputs
+        .kv_unified
+        .unwrap_or(ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_KV_UNIFIED);
     let effective_context_per_slot = lc
         .context
         .and_then(|c| (parallel > 1 && !kv_unified).then_some(c / parallel.max(1)));
     Some(ServingConfig {
         binary: lc.binary.to_string_lossy().into_owned(),
-        cache_type_k: lc.cache_type_k.as_deref().unwrap_or("f16").to_string(),
-        cache_type_v: lc.cache_type_v.as_deref().unwrap_or("f16").to_string(),
+        cache_type_k: lc
+            .cache_type_k
+            .as_deref()
+            .unwrap_or(ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_CACHE_TYPE_K)
+            .to_string(),
+        cache_type_v: lc
+            .cache_type_v
+            .as_deref()
+            .unwrap_or(ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_CACHE_TYPE_V)
+            .to_string(),
         flash_attn: inputs.flash_attn.unwrap_or(false),
         parallel,
         n_gpu_layers: lc.n_gpu_layers,
@@ -77,8 +89,12 @@ pub(crate) fn serving_config(svc_cfg: &ServiceConfig) -> Option<ServingConfig> {
         threads: lc.threads,
         threads_batch: lc.threads_batch,
         numa: lc.numa.map(|n| n.as_flag().to_string()),
-        mmap: lc.mmap.unwrap_or(true),
-        mlock: lc.mlock.unwrap_or(false),
+        mmap: lc
+            .mmap
+            .unwrap_or(ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_MMAP),
+        mlock: lc
+            .mlock
+            .unwrap_or(ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_MLOCK),
     })
 }
 

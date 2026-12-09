@@ -744,12 +744,12 @@
             context = lib.mkOption {
               type = lib.types.nullOr lib.types.int;
               default = null;
-              description = "Context window size in tokens.";
+              description = "Context window size in tokens. Unset, the estimator assumes 4096.";
             };
             n_gpu_layers = lib.mkOption {
               type = lib.types.nullOr lib.types.int;
               default = null;
-              description = "Number of GPU layers (negative offloads the last layers to CPU).";
+              description = "Number of GPU layers (negative offloads the last layers to CPU). Unset, spawn offloads every layer (`-ngl 999`).";
             };
             expert_offload = lib.mkOption {
               type = lib.types.nullOr (lib.types.oneOf [ lib.types.int lib.types.str ]);

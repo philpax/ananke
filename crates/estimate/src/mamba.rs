@@ -23,9 +23,9 @@ const DEFAULT_CONV_KERNEL: u64 = 4;
 /// Size in bytes of one SSM state element (f32).
 const STATE_ELEMENT_BYTES: u64 = std::mem::size_of::<f32>() as u64;
 
-/// Default context length when the service config does not set one. Mirrors
-/// llama.cpp's default.
-const DEFAULT_CONTEXT: u32 = 4096;
+/// Default context length when the service config does not set one: the
+/// `RawLlamaCppService.context` effective default (llama.cpp's own).
+const DEFAULT_CONTEXT: u32 = ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_CONTEXT;
 
 pub const MAMBA_FAMILY: &[Architecture] = &[Architecture::Mamba];
 

@@ -32,11 +32,12 @@ pub struct RawLlamaCppService {
     /// Path to the multimodal projector GGUF, for vision models.
     #[config_schema(doc_default = "none")]
     pub mmproj: Option<PathBuf>,
-    /// Context window size in tokens.
-    #[config_schema(doc_default = "`4096` (estimator default)")]
+    /// Context window size in tokens. Unset, the estimator assumes 4096.
+    #[config_schema(effective_default = 4096)]
     pub context: Option<u32>,
     /// Number of GPU layers (negative offloads the last layers to CPU).
-    #[config_schema(effective_default = -1)]
+    /// Unset, spawn offloads every layer (`-ngl 999`).
+    #[config_schema(doc_default = "all layers")]
     pub n_gpu_layers: Option<i32>,
     /// MoE expert-offload policy: `"off"` (no expert offload — whole-layer CPU
     /// spill only), `"auto"` (the packer offloads the minimum experts to fit

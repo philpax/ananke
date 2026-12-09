@@ -499,8 +499,8 @@ llama_server = "/opt/llama-cuda/llama-server"
 | `runtime` | table | mainline llama.cpp | Serving runtime, as a tagged table: `runtime = { kind = "ik-llama", mla = 1, dsa = true, ... }`. Absent means mainline llama.cpp. Runtime-specific options live inside the table, so fork-only knobs are *unrepresentable* on the mainline runtime rather than merely validated away. Fork-only behaviour (flag dialect, estimator shapes) keys off the variant. Point `llama_server` at a matching binary — the validator can't check that, but each runtime rejects the other's flags at spawn. |
 | `model` | path | *required* | Path to the model GGUF. |
 | `mmproj` | path | none | Path to the multimodal projector GGUF, for vision models. |
-| `context` | u32 | `4096` (estimator default) | Context window size in tokens. |
-| `n_gpu_layers` | i32 | `-1` | Number of GPU layers (negative offloads the last layers to CPU). |
+| `context` | u32 | `4096` | Context window size in tokens. Unset, the estimator assumes 4096. |
+| `n_gpu_layers` | i32 | all layers | Number of GPU layers (negative offloads the last layers to CPU). Unset, spawn offloads every layer (`-ngl 999`). |
 | `expert_offload` | u32 or string | `"off"` | MoE expert-offload policy: `"off"` (no expert offload — whole-layer CPU spill only), `"auto"` (the packer offloads the minimum experts to fit live VRAM), or an integer `N` (offload the experts of the N tail-most expert layers). Validated into `crate::OffloadMode`. Requires a CPU-allowing placement (`placement = "hybrid"`) when not `"off"`. |
 | `flash_attn` | bool | `false` | Whether to use flash attention. |
 | `cache_type_k` | string | `f16` | KV cache quantization format for the K tensors. |

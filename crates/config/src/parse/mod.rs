@@ -19,7 +19,7 @@ use ananke_errors::ExpectedError;
 #[cfg(feature = "config-schema")]
 pub use auto_restart::SCHEMA_TYPES as AUTO_RESTART_SCHEMA_TYPES;
 /// The always-compiled effective-default consts the validate layer consumes.
-pub(crate) use auto_restart::{
+pub use auto_restart::{
     EFFECTIVE_DEFAULT_RAW_AUTO_RESTART_FLAP_WINDOW,
     EFFECTIVE_DEFAULT_RAW_AUTO_RESTART_MAX_RESTARTS, EFFECTIVE_DEFAULT_RAW_AUTO_RESTART_MIN_UPTIME,
     EFFECTIVE_DEFAULT_RAW_ERROR_RATE_SETTINGS_ERROR_STATUSES,
@@ -52,7 +52,7 @@ pub use command::{RawCommandService, RawOpenAiProxy};
 pub use command::{SCHEMA_RAW_COMMAND_SERVICE, SCHEMA_RAW_OPEN_AI_PROXY};
 #[cfg(feature = "config-schema")]
 pub use common::SCHEMA_TYPES as COMMON_SCHEMA_TYPES;
-pub(crate) use common::{
+pub use common::{
     EFFECTIVE_DEFAULT_RAW_HEALTH_HTTP, EFFECTIVE_DEFAULT_RAW_HEALTH_PROBE_INTERVAL,
     EFFECTIVE_DEFAULT_RAW_HEALTH_TIMEOUT, EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_DRAIN_TIMEOUT,
     EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_ENV_INHERIT,
@@ -65,8 +65,8 @@ pub(crate) use common::{
     EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_STOP_GRACE,
     EFFECTIVE_DEFAULT_RAW_SERVICE_DEVICES_GPU_HEADROOM_MB,
     EFFECTIVE_DEFAULT_RAW_SERVICE_DEVICES_PLACEMENT, EFFECTIVE_DEFAULT_RAW_SERVICE_DEVICES_SPLIT,
+    RawFilters, RawHealth, RawServiceCommon, RawServiceDevices, RawTracking,
 };
-pub use common::{RawFilters, RawHealth, RawServiceCommon, RawServiceDevices, RawTracking};
 #[cfg(feature = "config-schema")]
 pub use common::{
     SCHEMA_RAW_FILTERS, SCHEMA_RAW_HEALTH, SCHEMA_RAW_SERVICE_COMMON, SCHEMA_RAW_SERVICE_DEVICES,
@@ -74,24 +74,31 @@ pub use common::{
 };
 #[cfg(feature = "config-schema")]
 pub use container::SCHEMA_TYPES as CONTAINER_SCHEMA_TYPES;
-pub(crate) use container::{
+pub use container::{
     EFFECTIVE_DEFAULT_RAW_CONTAINER_CONFIG_IPC, EFFECTIVE_DEFAULT_RAW_CONTAINER_CONFIG_NETWORK,
-    EFFECTIVE_DEFAULT_RAW_CONTAINER_CONFIG_RUNTIME,
+    EFFECTIVE_DEFAULT_RAW_CONTAINER_CONFIG_RUNTIME, RawContainerConfig, RawContainerMount,
+    RawPortPublication,
 };
-pub use container::{RawContainerConfig, RawContainerMount, RawPortPublication};
 #[cfg(feature = "config-schema")]
 pub use container::{
     SCHEMA_RAW_CONTAINER_CONFIG, SCHEMA_RAW_CONTAINER_MOUNT, SCHEMA_RAW_PORT_PUBLICATION,
 };
 #[cfg(feature = "config-schema")]
 pub use llama_cpp::SCHEMA_TYPES as LLAMA_CPP_SCHEMA_TYPES;
-pub(crate) use llama_cpp::{
+pub use llama_cpp::{
+    EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_CACHE_IDLE_SLOTS,
+    EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_CACHE_RAM_MB,
+    EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_CACHE_TYPE_K,
+    EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_CACHE_TYPE_V,
+    EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_CONTEXT,
     EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_EXPERT_OFFLOAD,
     EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_FLASH_ATTN,
-};
-pub use llama_cpp::{
-    EstimationConfig, RawExpertOffload, RawIkSettings, RawLlamaCppService, RawRuntime,
-    SamplingConfig,
+    EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_JINJA,
+    EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_KV_UNIFIED,
+    EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_MLOCK, EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_MMAP,
+    EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_PARALLEL,
+    EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_SLOTS, EstimationConfig, RawExpertOffload,
+    RawIkSettings, RawLlamaCppService, RawRuntime, SamplingConfig,
 };
 #[cfg(feature = "config-schema")]
 pub use llama_cpp::{
@@ -106,15 +113,16 @@ pub use service::SCHEMA_TYPES as SERVICE_SCHEMA_TYPES;
 #[cfg(feature = "config-schema")]
 pub use top_level::SCHEMA_TYPES as TOP_LEVEL_SCHEMA_TYPES;
 pub use top_level::{
-    CpuConfig, DaemonConfig, DefaultsConfig, DevicesConfig, OpenAiApiConfig, RawAllocation,
-    RawConfig,
-};
-pub(crate) use top_level::{
+    CpuConfig, DaemonConfig, DefaultsConfig, DevicesConfig,
     EFFECTIVE_DEFAULT_CPU_CONFIG_RESERVED_GB, EFFECTIVE_DEFAULT_DAEMON_CONFIG_PRIVATE_PORT_END,
     EFFECTIVE_DEFAULT_DAEMON_CONFIG_PRIVATE_PORT_START,
+    EFFECTIVE_DEFAULT_DEFAULTS_CONFIG_IDLE_TIMEOUT, EFFECTIVE_DEFAULT_DEFAULTS_CONFIG_PRIORITY,
+    EFFECTIVE_DEFAULT_DEFAULTS_CONFIG_START_QUEUE_DEPTH,
     EFFECTIVE_DEFAULT_DEVICES_CONFIG_DEFAULT_GPU_RESERVED_MB,
     EFFECTIVE_DEFAULT_OPEN_AI_API_CONFIG_LISTEN, EFFECTIVE_DEFAULT_OPEN_AI_API_CONFIG_MAX_BODY_MB,
-    EFFECTIVE_DEFAULT_RAW_ALLOCATION_MIN_BORROWER_RUNTIME,
+    EFFECTIVE_DEFAULT_OPEN_AI_API_CONFIG_MAX_REQUEST_DURATION,
+    EFFECTIVE_DEFAULT_RAW_ALLOCATION_MIN_BORROWER_RUNTIME, OpenAiApiConfig, RawAllocation,
+    RawConfig,
 };
 #[cfg(feature = "config-schema")]
 pub use top_level::{
