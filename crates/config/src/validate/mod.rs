@@ -29,8 +29,8 @@ pub mod test_fixtures;
 // deps. Re-exported here so they are reachable as
 // `crate::validate::DEFAULT_*`.
 pub use auto_restart_types::{
-    AutoRestartSettings, DEFAULT_AUTO_RESTART_PERIODIC_MODE, ErrorRateTrigger, ErrorStatusClass,
-    GenerationStallTrigger, PeriodicMode, PeriodicTrigger, SpecCollapseTrigger, TtftStallTrigger,
+    AutoRestartSettings, ErrorRateTrigger, ErrorStatusClass, GenerationStallTrigger, PeriodicMode,
+    PeriodicTrigger, SpecCollapseTrigger, TtftStallTrigger,
 };
 pub(crate) use auto_restart_validation::validate_auto_restart;
 pub(crate) use command_validation::{command_uses_port_placeholder, validate_command};

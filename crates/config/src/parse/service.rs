@@ -4,9 +4,7 @@
 
 use serde::Deserialize;
 
-use crate::parse::{
-    DEFAULT_START_QUEUE_DEPTH, RawCommandService, RawLlamaCppService, RawServiceCommon,
-};
+use crate::parse::{RawCommandService, RawLlamaCppService, RawServiceCommon};
 
 /// Template-tagged service: the `template = "llama-cpp" | "command"` field
 /// selects a variant. Each variant flattens `RawServiceCommon` so all shared
@@ -50,12 +48,12 @@ impl RawService {
         }
     }
 
-    /// Return the start queue depth, falling back to `DEFAULT_START_QUEUE_DEPTH`
-    /// when unset.
+    /// Return the start queue depth, falling back to the
+    /// `RawServiceCommon.start_queue_depth` effective default when unset.
     pub fn start_queue_depth(&self) -> usize {
         self.common()
             .start_queue_depth
-            .unwrap_or(DEFAULT_START_QUEUE_DEPTH)
+            .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_START_QUEUE_DEPTH)
     }
 }
 

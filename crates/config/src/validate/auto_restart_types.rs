@@ -1,20 +1,5 @@
 //! The resolved self-healing restart policy and its per-trigger settings.
 
-use crate::docs::{
-    DEFAULT_AUTO_RESTART_FLAP_WINDOW_MS, DEFAULT_AUTO_RESTART_GENERATION_STALL_MS,
-    DEFAULT_AUTO_RESTART_GENERATION_STALL_POLL_MS, DEFAULT_AUTO_RESTART_MAX_ERROR_RATE,
-    DEFAULT_AUTO_RESTART_MAX_RESTARTS, DEFAULT_AUTO_RESTART_MIN_REQUESTS,
-    DEFAULT_AUTO_RESTART_MIN_UPTIME_MS, DEFAULT_AUTO_RESTART_POLL_INTERVAL_MS,
-    DEFAULT_AUTO_RESTART_SPEC_COLLAPSE_MIN_DRAFT_TOKENS,
-    DEFAULT_AUTO_RESTART_SPEC_COLLAPSE_POLL_MS, DEFAULT_AUTO_RESTART_SPEC_COLLAPSE_WINDOW_MS,
-    DEFAULT_AUTO_RESTART_TTFT_STALL_MS, DEFAULT_AUTO_RESTART_WINDOW_MS,
-};
-
-/// Default periodic-restart interval — only consulted when a service enables
-/// periodic restarts without spelling out an interval, which is rejected;
-/// present for completeness alongside the other knobs.
-pub const DEFAULT_AUTO_RESTART_PERIODIC_MODE: PeriodicMode = PeriodicMode::OnRequest;
-
 /// Resolved self-healing restart policy for a service. Both triggers are
 /// independent `Option`s: the error-rate watchdog is `Some` by default, the
 /// periodic timer `None` by default. The guardrail fields apply to whichever
@@ -85,9 +70,9 @@ impl Default for AutoRestartSettings {
             ttft_stall: Some(TtftStallTrigger::default()),
             generation_stall: Some(GenerationStallTrigger::default()),
             spec_collapse: Some(SpecCollapseTrigger::default()),
-            min_uptime_ms: DEFAULT_AUTO_RESTART_MIN_UPTIME_MS,
-            max_restarts: DEFAULT_AUTO_RESTART_MAX_RESTARTS,
-            flap_window_ms: DEFAULT_AUTO_RESTART_FLAP_WINDOW_MS,
+            min_uptime_ms: crate::parse::EFFECTIVE_DEFAULT_RAW_AUTO_RESTART_MIN_UPTIME,
+            max_restarts: crate::parse::EFFECTIVE_DEFAULT_RAW_AUTO_RESTART_MAX_RESTARTS,
+            flap_window_ms: crate::parse::EFFECTIVE_DEFAULT_RAW_AUTO_RESTART_FLAP_WINDOW,
         }
     }
 }
@@ -101,9 +86,11 @@ pub struct TtftStallTrigger {
 }
 
 impl Default for TtftStallTrigger {
+    /// The default is the `RawTtftStallSettings.timeout` effective default:
+    /// one declaration on the parse type, read here through its const.
     fn default() -> Self {
         Self {
-            timeout_ms: DEFAULT_AUTO_RESTART_TTFT_STALL_MS,
+            timeout_ms: crate::parse::EFFECTIVE_DEFAULT_RAW_TTFT_STALL_SETTINGS_TIMEOUT,
         }
     }
 }
@@ -119,10 +106,12 @@ pub struct GenerationStallTrigger {
 }
 
 impl Default for GenerationStallTrigger {
+    /// The defaults are the `RawGenerationStallSettings` effective defaults.
     fn default() -> Self {
         Self {
-            timeout_ms: DEFAULT_AUTO_RESTART_GENERATION_STALL_MS,
-            poll_interval_ms: DEFAULT_AUTO_RESTART_GENERATION_STALL_POLL_MS,
+            timeout_ms: crate::parse::EFFECTIVE_DEFAULT_RAW_GENERATION_STALL_SETTINGS_TIMEOUT,
+            poll_interval_ms:
+                crate::parse::EFFECTIVE_DEFAULT_RAW_GENERATION_STALL_SETTINGS_POLL_INTERVAL,
         }
     }
 }
@@ -142,11 +131,14 @@ pub struct SpecCollapseTrigger {
 }
 
 impl Default for SpecCollapseTrigger {
+    /// The defaults are the `RawSpecCollapseSettings` effective defaults.
     fn default() -> Self {
         Self {
-            window_ms: DEFAULT_AUTO_RESTART_SPEC_COLLAPSE_WINDOW_MS,
-            min_draft_tokens: DEFAULT_AUTO_RESTART_SPEC_COLLAPSE_MIN_DRAFT_TOKENS,
-            poll_interval_ms: DEFAULT_AUTO_RESTART_SPEC_COLLAPSE_POLL_MS,
+            window_ms: crate::parse::EFFECTIVE_DEFAULT_RAW_SPEC_COLLAPSE_SETTINGS_WINDOW,
+            min_draft_tokens:
+                crate::parse::EFFECTIVE_DEFAULT_RAW_SPEC_COLLAPSE_SETTINGS_MIN_DRAFT_TOKENS,
+            poll_interval_ms:
+                crate::parse::EFFECTIVE_DEFAULT_RAW_SPEC_COLLAPSE_SETTINGS_POLL_INTERVAL,
         }
     }
 }
@@ -167,13 +159,19 @@ pub struct ErrorRateTrigger {
 }
 
 impl Default for ErrorRateTrigger {
+    /// The defaults are the `RawErrorRateSettings` effective defaults. The
+    /// status class follows the `error_statuses` string default: `"5xx"`
+    /// (the annotation) maps to `ServerOnly`.
     fn default() -> Self {
         Self {
-            window_ms: DEFAULT_AUTO_RESTART_WINDOW_MS,
-            max_error_rate: DEFAULT_AUTO_RESTART_MAX_ERROR_RATE,
-            min_requests: DEFAULT_AUTO_RESTART_MIN_REQUESTS,
-            poll_interval_ms: DEFAULT_AUTO_RESTART_POLL_INTERVAL_MS,
-            statuses: ErrorStatusClass::ServerOnly,
+            window_ms: crate::parse::EFFECTIVE_DEFAULT_RAW_ERROR_RATE_SETTINGS_WINDOW,
+            max_error_rate: crate::parse::EFFECTIVE_DEFAULT_RAW_ERROR_RATE_SETTINGS_MAX_ERROR_RATE,
+            min_requests: crate::parse::EFFECTIVE_DEFAULT_RAW_ERROR_RATE_SETTINGS_MIN_REQUESTS,
+            poll_interval_ms: crate::parse::EFFECTIVE_DEFAULT_RAW_ERROR_RATE_SETTINGS_POLL_INTERVAL,
+            statuses: match crate::parse::EFFECTIVE_DEFAULT_RAW_ERROR_RATE_SETTINGS_ERROR_STATUSES {
+                "4xx+5xx" => ErrorStatusClass::ClientAndServer,
+                _ => ErrorStatusClass::ServerOnly,
+            },
         }
     }
 }

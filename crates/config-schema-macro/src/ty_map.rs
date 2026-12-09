@@ -167,7 +167,7 @@ fn field_spec(
             let ann = effective_const_annotation(&field.ty, schema.duration, expr);
             tokens.always.push(quote! {
                 #[doc = concat!("The effective default for `", stringify!(#ident), "` (see `#[config_schema(effective_default = ...)]`).")]
-                pub(crate) const #const_name: #ann = #expr;
+                pub const #const_name: #ann = #expr;
             });
             (
                 quote! { ::ananke_config_schema::ConfigDefault::Value(#value) },
