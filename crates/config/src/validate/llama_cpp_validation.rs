@@ -91,7 +91,9 @@ pub(crate) fn validate_llama_cpp(
         )));
     }
 
-    let flash = lc.flash_attn.unwrap_or(false);
+    let flash = lc
+        .flash_attn
+        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_FLASH_ATTN);
     // ik_llama predates mainline's FA-required-for-quantised-KV rule and
     // handles quantised caches without the flag, so the check is
     // mainline-only.
@@ -138,7 +140,10 @@ pub(crate) fn validate_llama_cpp(
         .unwrap_or_else(|| PathBuf::from("llama-server"));
 
     let expert_offload = match &lc.expert_offload {
-        None => OffloadMode::Off,
+        None => match crate::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_EXPERT_OFFLOAD {
+            "auto" => OffloadMode::Auto,
+            _ => OffloadMode::Off,
+        },
         Some(RawExpertOffload::Layers(n)) => OffloadMode::Layers(*n),
         Some(RawExpertOffload::Mode(s)) => match s.as_str() {
             flags::expert_offload::OFF => OffloadMode::Off,

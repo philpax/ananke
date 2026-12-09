@@ -94,7 +94,7 @@ jobs:
       - name: Docs check (configuration)
         env:
           ANANKE_SKIP_FRONTEND_BUILD: "1"
-        run: cargo +nightly xtask gen-config --check
+        run: cargo xtask gen-config --check
 
       - name: Docs check (api)
         env:
@@ -160,10 +160,14 @@ jobs:
       # literals would otherwise match it.
       - name: Stale references
         run: |
-          if grep -rnE 'gen-config-docs|all_sections\(|SectionDoc|FieldDoc' \
+          if grep -rnE 'gen-config-docs|all_sections\(|SectionDoc|FieldDoc|gen_config::sidecar|rustdoc_json|rustdoc_types|serde_attrs' \
             --exclude-dir=node_modules --exclude-dir=target --exclude-dir=.git \
             --exclude=ci.yml .; then
             echo 'stale references found'
+            exit 1
+          fi
+          if [ -d xtask/src/gen_config/fixtures ]; then
+            echo 'stale fixtures directory present'
             exit 1
           fi
 

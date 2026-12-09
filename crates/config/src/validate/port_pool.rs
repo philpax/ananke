@@ -4,10 +4,10 @@
 use ananke_errors::ExpectedError;
 use smol_str::SmolStr;
 
-use crate::validate::{DEFAULT_PRIVATE_PORT_END, DEFAULT_PRIVATE_PORT_START, fail};
+use crate::validate::fail;
 
-// `DEFAULT_PRIVATE_PORT_START` / `DEFAULT_PRIVATE_PORT_END` are re-exported
-// from `ananke_config` (see the `pub use` at the top of this module).
+// The port-range defaults come from the `DaemonConfig` effective-default
+// consts, re-exported at `crate::parse` by the `ConfigSchema` derive.
 
 /// Inclusive `start..=end` range of loopback ports assigned to supervised
 /// children. Derived from `daemon.private_port_start` / `_end` or the
@@ -24,8 +24,9 @@ impl PrivatePortRange {
     }
 
     pub(crate) fn from_config(start: Option<u16>, end: Option<u16>) -> Result<Self, ExpectedError> {
-        let start = start.unwrap_or(DEFAULT_PRIVATE_PORT_START);
-        let end = end.unwrap_or(DEFAULT_PRIVATE_PORT_END);
+        let start =
+            start.unwrap_or(crate::parse::EFFECTIVE_DEFAULT_DAEMON_CONFIG_PRIVATE_PORT_START);
+        let end = end.unwrap_or(crate::parse::EFFECTIVE_DEFAULT_DAEMON_CONFIG_PRIVATE_PORT_END);
         if end <= start {
             return Err(fail(format!(
                 "daemon.private_port_end ({end}) must exceed daemon.private_port_start ({start})"

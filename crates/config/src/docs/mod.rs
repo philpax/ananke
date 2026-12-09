@@ -1,12 +1,10 @@
 //! Config-default constants and the duration formatting helper.
 //!
 //! The `DEFAULT_*` constants are the single source of truth for every default
-//! the daemon applies when a config field is omitted. The `gen-config` xtask
-//! reads them at runtime when it renders `docs/configuration.md` and the Nix
-//! option descriptions, so changing a constant changes the generated artifacts
-//! and trips `--check` in CI. The config fields themselves are sourced from the
-//! wire format (`crate::parse`) through rustdoc JSON; there is no hand-written
-//! descriptor table.
+//! the daemon applies when a config field is omitted. Parse fields that carry
+//! `#[config_schema(effective_default = ...)]` name these constants, and
+//! docgen renders `docs/configuration.md` from the emitted specs, so changing
+//! a constant changes the generated artifacts and trips `--check` in CI.
 
 // ── default constants ───────────────────────────────────────────────────
 

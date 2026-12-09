@@ -19,7 +19,6 @@ pub(crate) fn validate_spec_collapse(
     name: &SmolStr,
     s: &RawSpecCollapseSettings,
 ) -> Result<SpecCollapseTrigger, ExpectedError> {
-    let d = SpecCollapseTrigger::default();
     let field = |field: &str, x: &str| {
         parse_duration_ms(x).map_err(|e| {
             fail(format!(
@@ -32,14 +31,16 @@ pub(crate) fn validate_spec_collapse(
         .as_deref()
         .map(|x| field("window", x))
         .transpose()?
-        .unwrap_or(d.window_ms);
-    let min_draft_tokens = s.min_draft_tokens.unwrap_or(d.min_draft_tokens);
+        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SPEC_COLLAPSE_SETTINGS_WINDOW);
+    let min_draft_tokens = s
+        .min_draft_tokens
+        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SPEC_COLLAPSE_SETTINGS_MIN_DRAFT_TOKENS);
     let poll_interval_ms = s
         .poll_interval
         .as_deref()
         .map(|x| field("poll_interval", x))
         .transpose()?
-        .unwrap_or(d.poll_interval_ms);
+        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SPEC_COLLAPSE_SETTINGS_POLL_INTERVAL);
     if window_ms == 0 {
         return Err(fail(format!(
             "service {name}: auto_restart.spec_collapse.window must be greater than zero"
@@ -66,7 +67,6 @@ pub(crate) fn validate_generation_stall(
     name: &SmolStr,
     s: &RawGenerationStallSettings,
 ) -> Result<GenerationStallTrigger, ExpectedError> {
-    let d = GenerationStallTrigger::default();
     let field = |field: &str, x: &str| {
         parse_duration_ms(x).map_err(|e| {
             fail(format!(
@@ -79,13 +79,13 @@ pub(crate) fn validate_generation_stall(
         .as_deref()
         .map(|x| field("timeout", x))
         .transpose()?
-        .unwrap_or(d.timeout_ms);
+        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_GENERATION_STALL_SETTINGS_TIMEOUT);
     let poll_interval_ms = s
         .poll_interval
         .as_deref()
         .map(|x| field("poll_interval", x))
         .transpose()?
-        .unwrap_or(d.poll_interval_ms);
+        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_GENERATION_STALL_SETTINGS_POLL_INTERVAL);
     if timeout_ms == 0 {
         return Err(fail(format!(
             "service {name}: auto_restart.generation_stall.timeout must be greater than zero"
@@ -106,7 +106,6 @@ pub(crate) fn validate_ttft_stall(
     name: &SmolStr,
     s: &RawTtftStallSettings,
 ) -> Result<TtftStallTrigger, ExpectedError> {
-    let d = TtftStallTrigger::default();
     let timeout_ms = s
         .timeout
         .as_deref()
@@ -118,7 +117,7 @@ pub(crate) fn validate_ttft_stall(
             })
         })
         .transpose()?
-        .unwrap_or(d.timeout_ms);
+        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_TTFT_STALL_SETTINGS_TIMEOUT);
     if timeout_ms == 0 {
         return Err(fail(format!(
             "service {name}: auto_restart.ttft_stall.timeout must be greater than zero"
@@ -131,7 +130,6 @@ pub(crate) fn validate_error_rate(
     name: &SmolStr,
     s: &RawErrorRateSettings,
 ) -> Result<ErrorRateTrigger, ExpectedError> {
-    let d = ErrorRateTrigger::default();
     let window_ms = s
         .window
         .as_deref()
@@ -143,9 +141,9 @@ pub(crate) fn validate_error_rate(
             })
         })
         .transpose()?
-        .unwrap_or(d.window_ms);
+        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_ERROR_RATE_SETTINGS_WINDOW);
     let max_error_rate = match s.max_error_rate {
-        None => d.max_error_rate,
+        None => crate::parse::EFFECTIVE_DEFAULT_RAW_ERROR_RATE_SETTINGS_MAX_ERROR_RATE,
         Some(r) if r > 0.0 && r <= 1.0 => r,
         Some(r) => {
             return Err(fail(format!(
@@ -164,9 +162,12 @@ pub(crate) fn validate_error_rate(
             })
         })
         .transpose()?
-        .unwrap_or(d.poll_interval_ms);
+        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_ERROR_RATE_SETTINGS_POLL_INTERVAL);
     let statuses = match s.error_statuses.as_deref() {
-        None => d.statuses,
+        None => match crate::parse::EFFECTIVE_DEFAULT_RAW_ERROR_RATE_SETTINGS_ERROR_STATUSES {
+            "4xx+5xx" => ErrorStatusClass::ClientAndServer,
+            _ => ErrorStatusClass::ServerOnly,
+        },
         Some("5xx") => ErrorStatusClass::ServerOnly,
         Some("4xx+5xx") => ErrorStatusClass::ClientAndServer,
         Some(other) => {
@@ -178,7 +179,9 @@ pub(crate) fn validate_error_rate(
     Ok(ErrorRateTrigger {
         window_ms,
         max_error_rate,
-        min_requests: s.min_requests.unwrap_or(d.min_requests),
+        min_requests: s
+            .min_requests
+            .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_ERROR_RATE_SETTINGS_MIN_REQUESTS),
         poll_interval_ms,
         statuses,
     })

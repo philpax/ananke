@@ -11,7 +11,6 @@ use ananke_errors::ExpectedError;
 use smol_str::SmolStr;
 
 use crate::{
-    docs::DEFAULT_OPENAI_MAX_BODY_MB,
     parse::RawConfig,
     validate::{
         DaemonSettings, DeviceReserves, EffectiveConfig, NoopPlaceholderChecker,
@@ -74,12 +73,12 @@ pub fn validate_with_checks(
         .openai_api
         .listen
         .clone()
-        .unwrap_or_else(|| crate::defaults::OPENAI_LISTEN.into());
+        .unwrap_or_else(|| crate::parse::EFFECTIVE_DEFAULT_OPEN_AI_API_CONFIG_LISTEN.into());
 
     let openai_max_body_bytes = cfg
         .openai_api
         .max_body_mb
-        .unwrap_or(DEFAULT_OPENAI_MAX_BODY_MB)
+        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_OPEN_AI_API_CONFIG_MAX_BODY_MB)
         .saturating_mul(1024 * 1024)
         .min(usize::MAX as u64) as usize;
 
@@ -143,12 +142,14 @@ fn resolve_device_reserves(
         per_gpu_mb.insert(id, *mb);
     }
     Ok(DeviceReserves {
-        default_gpu_mb: dev.default_gpu_reserved_mb.unwrap_or(0),
+        default_gpu_mb: dev
+            .default_gpu_reserved_mb
+            .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_DEVICES_CONFIG_DEFAULT_GPU_RESERVED_MB),
         per_gpu_mb,
         cpu_bytes: dev
             .cpu
             .reserved_gb
-            .unwrap_or(0)
+            .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_CPU_CONFIG_RESERVED_GB)
             .saturating_mul(1024 * 1024 * 1024),
     })
 }

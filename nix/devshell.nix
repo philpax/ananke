@@ -1,7 +1,7 @@
 # Development shell for the ananke repo.
 #
-# Provides a nightly Rust toolchain (the workspace's formatter and the
-# `cargo xtask gen-config` generator both require nightly rustdoc), the
+# Provides a nightly Rust toolchain (the workspace's formatter requires
+# nightly; `cargo xtask gen-config` runs on stable), the
 # rest of the toolchain, plus an LD_LIBRARY_PATH that exposes
 # `libnvidia-ml.so`, which `nvml-wrapper` needs to dlopen at runtime.
 # On NixOS the driver libraries live under /run/opengl-driver/lib rather
@@ -18,8 +18,7 @@ let
   # The overlay-recommended floating-nightly selector. Deliberately not
   # `nightly.latest.default`, which hard-fails evaluation on dates where a
   # component is missing; the flake.lock overlay rev still pins which
-  # nightlies are available. The generator's rustdoc format-version guard
-  # is the safety net against a format rollover.
+  # nightlies are available.
   rustNightly = pkgs.rust-bin.selectLatestNightlyWith (toolchain:
     toolchain.default.override {
       extensions = [ "rust-analyzer" "rust-src" ];
