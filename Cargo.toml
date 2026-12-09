@@ -5,6 +5,8 @@ members = [
     "crates/allocator",
     "crates/api",
     "crates/config",
+    "crates/config-schema",
+    "crates/config-schema-macro",
     "crates/db",
     "crates/devices",
     "crates/errors",
@@ -37,6 +39,8 @@ default-members = [
     "crates/allocator",
     "crates/api",
     "crates/config",
+    "crates/config-schema",
+    "crates/config-schema-macro",
     "crates/db",
     "crates/devices",
     "crates/errors",
@@ -70,6 +74,8 @@ version = "0.2.0"
 ananke-allocator = { path = "crates/allocator" }
 ananke-api = { path = "crates/api" }
 ananke-config = { path = "crates/config" }
+ananke-config-schema = { path = "crates/config-schema" }
+ananke-config-schema-macro = { path = "crates/config-schema-macro" }
 ananke-db = { path = "crates/db" }
 ananke-devices = { path = "crates/devices" }
 ananke-errors = { path = "crates/errors" }
@@ -146,6 +152,10 @@ mime_guess = "2"
 
 # Dev
 comrak = "1"
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full", "parsing", "printing"] }
+trybuild = "1"
 pretty_assertions = "1"
 proptest = "1"
 tempfile = "3"

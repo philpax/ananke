@@ -1,0 +1,5 @@
+error: field `BadToggle.enabled` is marked #[config_schema(toggle)] but its type `Option < bool >` is not Toggle<T> (or Option<Toggle<T>>)
+ --> tests/compile_fail/toggle_on_non_toggle.rs:8:18
+  |
+8 |     pub enabled: Option<bool>,
+  |                  ^^^^^^^^^^^^

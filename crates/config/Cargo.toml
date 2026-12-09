@@ -9,6 +9,7 @@ name = "ananke_config"
 path = "src/lib.rs"
 
 [dependencies]
+ananke-config-schema.workspace = true
 ananke-api.workspace = true
 ananke-errors.workspace = true
 ananke-events.workspace = true
@@ -30,7 +31,13 @@ tracing.workspace = true
 
 [dev-dependencies]
 pretty_assertions.workspace = true
+trybuild.workspace = true
 
 [features]
 default = []
 test-fakes = []
+# Enables the `ConfigSchema` derive's doc-spec emission (per-type `SCHEMA_*`
+# consts, registries, `SerdeFn` wrappers). The `EFFECTIVE_DEFAULT_*` consts
+# are always compiled; only the doc metadata is gated. xtask enables this
+# when it depends on `ananke-config`; daemon builds do not.
+config-schema = []
