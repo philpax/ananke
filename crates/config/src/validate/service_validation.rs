@@ -405,6 +405,7 @@ pub(crate) fn validate_service(
     let max_request_duration_ms = common
         .max_request_duration
         .as_deref()
+        .or(daemon.openai_max_request_duration)
         .map(parse_duration_ms)
         .transpose()
         .map_err(|e| fail(format!("service {name} max_request_duration: {e}")))?
@@ -426,6 +427,12 @@ pub(crate) fn validate_service(
 
     let start_queue_depth = common
         .start_queue_depth
+        .or_else(|| {
+            daemon
+                .defaults
+                .start_queue_depth
+                .map(|depth| depth as usize)
+        })
         .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_START_QUEUE_DEPTH);
 
     let extra_args = common.extra_args.clone().unwrap_or_default();

@@ -94,6 +94,7 @@ pub fn validate_with_checks(
 
     let daemon_ctx = DaemonValidationCtx {
         defaults: &cfg.defaults,
+        openai_max_request_duration: cfg.openai_api.max_request_duration.as_deref(),
         management_port,
         daemon_llama_server: daemon_llama_server.as_deref(),
         reserves: &device_reserves,
@@ -119,6 +120,7 @@ pub fn validate_with_checks(
             shutdown_timeout_ms,
             allow_external_management: cfg.daemon.allow_external_management,
             allow_external_services: cfg.daemon.allow_external_services,
+            openai_enabled: cfg.openai_api.enabled.unwrap_or(true),
             openai_allow_cors: cfg.openai_api.allow_cors,
             openai_max_body_bytes,
         },
@@ -165,6 +167,9 @@ pub(crate) struct DaemonValidationCtx<'a> {
     /// Global device reserves resolved from `[devices]`, shared with every
     /// service so the packer can read them. The `Arc` is cloned per service.
     pub(crate) reserves: &'a Arc<DeviceReserves>,
+    /// The `[openai_api].max_request_duration` fallback for services that
+    /// do not set their own.
+    pub(crate) openai_max_request_duration: Option<&'a str>,
     /// Raw `[devices]` config so per-service validation can check the
     /// configured GPU count when `gpu_allow` is unset.
     pub(crate) devices: &'a crate::parse::DevicesConfig,

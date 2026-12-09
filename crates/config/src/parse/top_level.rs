@@ -138,7 +138,7 @@ pub struct DevicesConfig {
 pub struct CpuConfig {
     /// Whether the allocator may place services on host RAM.
     #[serde(default = "default_true")]
-    #[config_schema(doc_default = "`true`")]
+    #[config_schema(effective_default = true)]
     pub enabled: bool,
     /// Host RAM (GiB) kept free when a cpu-only service is running.
     #[serde(default)]
@@ -159,7 +159,7 @@ pub struct OpenAiApiConfig {
     pub listen: Option<String>,
     /// Whether the multiplexed OpenAI endpoint is enabled at all.
     #[serde(default)]
-    #[config_schema(doc_default = "`true`")]
+    #[config_schema(effective_default = true)]
     pub enabled: Option<bool>,
     /// Maximum wall-clock time for a request routed through this endpoint.
     #[config_schema(duration, effective_default = crate::docs::DEFAULT_MAX_REQUEST_DURATION_MS)]
