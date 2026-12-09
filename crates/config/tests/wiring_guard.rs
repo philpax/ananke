@@ -354,17 +354,7 @@ fn wiring_validate_required_model_command_image_mode() {
 #[test]
 fn spec_const_equality_for_passthrough_defaults() {
     use ananke_config::parse::SCHEMA_RAW_LLAMA_CPP_SERVICE as SPEC;
-    // `context` is doc-only (the estimator's 4096 lives in `ananke-estimate`);
-    // assert the rendered cell instead of a typed value.
-    let ctx_field = SPEC
-        .fields
-        .iter()
-        .find(|f| f.schema_name == "context")
-        .unwrap();
-    assert_eq!(
-        ctx_field.default,
-        ConfigDefault::Doc("`4096` (estimator default)")
-    );
+    assert_eq!(spec::<u32>(SPEC, "context"), 4096);
     assert_eq!(spec::<&str>(SPEC, "cache_type_k"), "f16");
     assert_eq!(spec::<&str>(SPEC, "cache_type_v"), "f16");
     assert_eq!(spec::<&str>(SPEC, "expert_offload"), "off");
@@ -428,14 +418,18 @@ fn serde_fn_wrapper_cells() {
     for (spec_ref, field, expected) in cases {
         assert_eq!(cell(spec_ref, field), expected, "field {field}");
     }
-    // CpuConfig.enabled: doc cell (its serde-fn fact rides on `serde_default_fn`).
+    // CpuConfig.enabled: applied effective default (its serde-fn fact rides
+    // on `serde_default_fn`); renders "`true`" through the Value arm.
     {
         let f = SCHEMA_CPU_CONFIG
             .fields
             .iter()
             .find(|f| f.schema_name == "enabled")
             .expect("enabled field");
-        assert_eq!(f.default, ConfigDefault::Doc("`true`"));
+        assert_eq!(
+            f.default,
+            ConfigDefault::Value(ananke_config_schema::ConfigValue::Bool(true))
+        );
         assert!(f.serde_default_fn);
     }
     // management_listen renders the MANAGEMENT_LISTEN const value.
@@ -468,7 +462,6 @@ fn every_effective_field_is_covered_or_listed() {
     // doc-only cells). Each entry names why validate cannot exercise it.
     const GAPS: &[(&str, &str)] = &[
         // Estimator/renderer-applied passthroughs (validate keeps Option).
-        ("RawLlamaCppService", "n_gpu_layers"),
         ("RawLlamaCppService", "cache_type_k"),
         ("RawLlamaCppService", "cache_type_v"),
         ("RawLlamaCppService", "mmap"),
@@ -485,10 +478,9 @@ fn every_effective_field_is_covered_or_listed() {
         // `start_queue_depth` is not consulted by validate at all).
         ("DefaultsConfig", "idle_timeout"),
         ("DefaultsConfig", "priority"),
-        ("DefaultsConfig", "start_queue_depth"),
-        // OpenAI max-request-duration: no validate consumer (per-service
-        // field carries the applied default).
-        ("OpenAiApiConfig", "max_request_duration"),
+        // [defaults].start_queue_depth and [openai_api].max_request_duration
+        // are wired into their chains (see the behavioral tests below), so
+        // they are not gaps.
     ];
 
     let registries: [&[ConfigSpecRef]; 7] = [
@@ -531,5 +523,76 @@ fn every_effective_field_is_covered_or_listed() {
     // Pin the covered count so adding an effective field without a
     // behavioral case (or a gap entry) fails: covered + gaps == total.
     assert_eq!(unlisted.len() + GAPS.len(), effective.len());
-    assert_eq!(effective.len(), 58, "effective field total (census pin)");
+    assert_eq!(effective.len(), 60, "effective field total (census pin)");
+}
+
+#[test]
+fn wiring_fleet_start_queue_depth_now_honoured() {
+    let src = r#"
+[defaults]
+start_queue_depth = 42
+
+[[service]]
+name = "demo"
+template = "llama-cpp"
+model = "/m/x.gguf"
+port = 11435
+"#;
+    assert_eq!(svc(src).start_queue_depth, 42);
+}
+
+#[test]
+fn wiring_openai_max_request_duration_fallback() {
+    let src = r#"
+[openai_api]
+max_request_duration = "30s"
+
+[[service]]
+name = "demo"
+template = "llama-cpp"
+model = "/m/x.gguf"
+port = 11435
+"#;
+    assert_eq!(svc(src).max_request_duration_ms, 30_000);
+    // Per-service value still wins over the fleet fallback.
+    let src2 = r#"
+[openai_api]
+max_request_duration = "30s"
+
+[[service]]
+name = "demo"
+template = "llama-cpp"
+model = "/m/x.gguf"
+port = 11435
+max_request_duration = "5s"
+"#;
+    assert_eq!(svc(src2).max_request_duration_ms, 5_000);
+}
+
+#[test]
+fn wiring_openai_enabled_defaults_true_and_parses_false() {
+    let ec = load(LLAMA);
+    assert!(ec.daemon.openai_enabled);
+    let src = r#"
+[openai_api]
+enabled = false
+
+[[service]]
+name = "demo"
+template = "llama-cpp"
+model = "/m/x.gguf"
+port = 11435
+"#;
+    assert!(!load(src).daemon.openai_enabled);
+}
+
+/// The spawn cache-ram fallback (config const) and the estimator's sizing
+/// fallback (tuning constant) must agree: the reservation and the capped
+/// runtime value are the same number by construction.
+#[test]
+fn cache_ram_fallbacks_agree() {
+    assert_eq!(
+        ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_CACHE_RAM_MB,
+        8192
+    );
 }

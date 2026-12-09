@@ -2,9 +2,12 @@
 //! transcribed programmatically from the pre-migration tables at migration
 //! time (the tables are deleted; the pins below are their transcription).
 //!
-//! The pins are: default-annotated fields total 139, `validate_required` 6,
-//! `duration` 21, `toggle` 5. A dropped annotation fails here. The
-//! `effective_default` vs `doc_default` split baseline (58 / 81) is taken
+//! The pins are: default-annotated fields total 140, `validate_required` 6,
+//! `duration` 21, `toggle` 5. A dropped annotation fails here. The total
+//! moved 139 → 140 when both `enabled` fields became applied effective
+//! defaults (`CpuConfig.enabled` was previously excluded as a serde-fn doc
+//! cell). The
+//! `effective_default` vs `doc_default` split baseline (60 / 80) is taken
 //! from the phase-2 conversion diffs and labeled a conversion baseline, not
 //! an independent transcription — its source is the classification judgment,
 //! not an independent transcription.
@@ -76,10 +79,10 @@ fn counts() -> (usize, usize, usize, usize, usize, usize) {
 #[test]
 fn census_guard_matches_transcribed_pins() {
     let (defaults, required, durations, toggles, effective, doc) = counts();
-    assert_eq!(defaults, 139, "default-annotated fields total");
+    assert_eq!(defaults, 140, "default-annotated fields total");
     assert_eq!(required, 6, "validate_required fields");
     assert_eq!(durations, 21, "duration fields");
     assert_eq!(toggles, 5, "toggle fields");
     // Conversion baseline (phase-2 diffs), not an independent transcription.
-    assert_eq!((effective, doc), (58, 81), "effective/doc split baseline");
+    assert_eq!((effective, doc), (60, 80), "effective/doc split baseline");
 }
