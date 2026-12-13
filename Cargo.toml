@@ -134,7 +134,7 @@ notify = "6"
 url = "2"
 
 # Linux-only
-nvml-wrapper = "0.10"
+nvml-wrapper = "0.13"
 nix = { version = "0.29", features = ["signal", "fs", "process"] }
 
 # Database
