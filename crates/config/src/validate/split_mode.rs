@@ -60,8 +60,6 @@ lifecycle = "persistent"
 
     #[test]
     fn rejects_unknown_split_mode() {
-        // The field is a typed enum now, so an unknown spelling fails at
-        // parse time rather than validation.
         let src = r#"
 [[service]]
 name = "demo"

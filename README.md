@@ -20,20 +20,17 @@ The easiest way to get ananke is to download a prebuilt binary from the [GitHub 
 
 ### NixOS
 
-The repo ships a flake with a `services.ananke` module, so a NixOS system can run the daemon without checking the repo out:
+The flake has a module that runs the daemon as a system service. With `ananke.url = "github:philpax/ananke"` among your flake's inputs:
 
 ```nix
-# flake.nix
-inputs.ananke.url = "github:philpax/ananke";
-
-# configuration.nix
 {
   imports = [ ananke.nixosModules.default ];
 
   services.ananke = {
     enable = true;
-    # The settings option tree mirrors the TOML wire format; unset options
-    # fall back to the daemon's own defaults. See docs/configuration.md.
+    # Programs that services run by name.
+    path = [ pkgs.llama-cpp ];
+    # The same keys as the TOML file. See docs/configuration.md.
     settings.service = [
       {
         template = "llama-cpp";
@@ -46,7 +43,7 @@ inputs.ananke.url = "github:philpax/ananke";
 }
 ```
 
-The CLI runs straight from the flake too: `nix run github:philpax/ananke#anankectl`.
+The CLI also runs straight from the flake: `nix run github:philpax/ananke#anankectl`.
 
 ### Building from source
 
