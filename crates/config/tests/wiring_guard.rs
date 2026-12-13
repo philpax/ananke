@@ -391,8 +391,7 @@ fn serde_fn_wrapper_cells() {
         }
     }
 
-    // Five serde-fn sites render through wrappers; `CpuConfig.enabled`
-    // (the second `default_true` site) renders its doc cell directly.
+    // Four serde-fn sites render through wrappers.
     let cases: Vec<(&ConfigSpecRef, &str, &str)> = vec![
         (
             &ConfigSpecRef::Struct(SCHEMA_DAEMON_CONFIG),
@@ -417,20 +416,6 @@ fn serde_fn_wrapper_cells() {
     ];
     for (spec_ref, field, expected) in cases {
         assert_eq!(cell(spec_ref, field), expected, "field {field}");
-    }
-    // CpuConfig.enabled: applied effective default (its serde-fn fact rides
-    // on `serde_default_fn`); renders "`true`" through the Value arm.
-    {
-        let f = SCHEMA_CPU_CONFIG
-            .fields
-            .iter()
-            .find(|f| f.schema_name == "enabled")
-            .expect("enabled field");
-        assert_eq!(
-            f.default,
-            ConfigDefault::Value(ananke_config_schema::ConfigValue::Bool(true))
-        );
-        assert!(f.serde_default_fn);
     }
     // management_listen renders the MANAGEMENT_LISTEN const value.
     let listen = cell(

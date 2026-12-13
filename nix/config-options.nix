@@ -81,11 +81,6 @@
             type = lib.types.nullOr (
               lib.types.submodule (_: {
                 options = {
-                  enabled = lib.mkOption {
-                    type = lib.types.nullOr lib.types.bool;
-                    default = null;
-                    description = "Whether the allocator may place services on host RAM.";
-                  };
                   reserved_gb = lib.mkOption {
                     type = lib.types.nullOr lib.types.int;
                     default = null;

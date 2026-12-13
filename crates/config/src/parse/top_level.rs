@@ -132,22 +132,19 @@ pub struct DevicesConfig {
     pub cpu: CpuConfig,
 }
 
-/// The `[devices.cpu]` block: whether CPU-only placement is allowed.
+/// The `[devices.cpu]` block: host-RAM capacity bookkeeping.
+///
+/// There is deliberately no "enable CPU placement" switch: per-service
+/// `placement = "cpu-only"` / `"hybrid"` already expresses the intent, and a
+/// global gate here would only duplicate it (and silently override every
+/// service that opted in).
 #[derive(Debug, Default, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CpuConfig {
-    /// Whether the allocator may place services on host RAM.
-    #[serde(default = "default_true")]
-    #[config_schema(effective_default = true)]
-    pub enabled: bool,
     /// Host RAM (GiB) kept free when a cpu-only service is running.
     #[serde(default)]
     #[config_schema(effective_default = 0)]
     pub reserved_gb: Option<u64>,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 /// The `[openai_api]` block: the multiplexed OpenAI-compatible endpoint.
@@ -196,6 +193,10 @@ pub struct DefaultsConfig {
     /// [`RawAutoRestart`].
     #[config_schema(doc_default = "none")]
     pub auto_restart: Option<RawAutoRestart>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// The config-schema registry for this module (see `ananke-config-schema`).

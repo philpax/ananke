@@ -100,7 +100,6 @@ reserved_gb = 8
 | `gpu_ids` | array of u32 | all visible GPUs | GPU indices the daemon is allowed to use; unset means all visible. |
 | `gpu_reserved_mb` | map string → u64 | empty | Per-GPU reserved memory (MiB) that placement must keep free. |
 | `default_gpu_reserved_mb` | u64 | `0` | Reserved memory (MiB) applied to GPUs without an explicit entry. |
-| `cpu.enabled` | bool | `true` | Whether the allocator may place services on host RAM. |
 | `cpu.reserved_gb` | u64 | `0` | Host RAM (GiB) kept free when a cpu-only service is running. |
 
 ## Service Configuration
