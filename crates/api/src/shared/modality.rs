@@ -16,7 +16,18 @@ use utoipa::ToSchema;
 ///
 /// Defaults to `Chat`, and the field is elided from the wire when it is,
 /// so a chat service carries no `modality` key in its config or payloads.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ToSchema,
+    ananke_config_schema::ConfigSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Modality {
     /// Text generation: `/v1/chat/completions` and `/v1/completions`.

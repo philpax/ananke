@@ -1,0 +1,14 @@
+[package]
+name = "ananke-config-schema"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+name = "ananke_config_schema"
+path = "src/lib.rs"
+
+[dependencies]
+ananke-config-schema-macro.workspace = true
+smol_str.workspace = true
+toml.workspace = true

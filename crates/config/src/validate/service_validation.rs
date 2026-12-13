@@ -7,9 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use ananke_api::shared::modality::Modality;
 use ananke_errors::ExpectedError;
-use smol_str::SmolStr;
 use tracing::warn;
 
 use crate::{
@@ -19,14 +17,13 @@ use crate::{
         DEFAULT_MAX_REQUEST_DURATION_MS, DEFAULT_MIN_BORROWER_RUNTIME_MS, DEFAULT_SERVICE_PRIORITY,
         DEFAULT_STOP_GRACE_MS,
     },
-    parse::RawService,
+    parse::{RawHealth, RawService, RawServiceCommon, RawServiceDevices},
     validate::{
-        AllocationMode, DaemonValidationCtx, DeviceSlot, Filters, HealthSettings, Lifecycle,
-        PlacementPolicy, ServiceConfig, ServiceValidationState, SplitMode, Template,
-        TemplateConfig, build_ananke_metadata, command_uses_port_placeholder, fail,
-        parse_duration_ms, toml_value_to_json, validate_auto_restart,
-        validate_bridge_command_endpoint, validate_command, validate_container, validate_llama_cpp,
-        validate_tracking,
+        AllocationMode, DaemonValidationCtx, DeviceSlot, Filters, HealthSettings, PlacementPolicy,
+        ServiceConfig, ServiceValidationState, Template, TemplateConfig, build_ananke_metadata,
+        command_uses_port_placeholder, fail, parse_duration_ms, toml_value_to_json,
+        validate_auto_restart, validate_bridge_command_endpoint, validate_command,
+        validate_container, validate_llama_cpp, validate_tracking,
     },
 };
 
@@ -117,27 +114,11 @@ pub(crate) fn validate_service(
         }
     };
 
-    let lifecycle_str = common
-        .lifecycle
-        .clone()
-        .unwrap_or_else(|| SmolStr::new("on_demand"));
-    let lifecycle = match lifecycle_str.as_str() {
-        "persistent" => Lifecycle::Persistent,
-        "on_demand" => Lifecycle::OnDemand,
-        other => return Err(fail(format!("service {name}: unknown lifecycle `{other}`"))),
-    };
+    let lifecycle = common.lifecycle.unwrap_or_default();
 
     let metadata = build_ananke_metadata(common.metadata.as_ref())
         .map_err(|e| fail(format!("service {name} metadata: {e}")))?;
-    let modality = match common.modality.as_deref() {
-        None | Some("chat") => Modality::Chat,
-        Some("embedding") => Modality::Embedding,
-        Some(other) => {
-            return Err(fail(format!(
-                "service {name}: unknown modality `{other}` (valid: `chat`, `embedding`)"
-            )));
-        }
-    };
+    let modality = common.modality.unwrap_or_default();
     // llama-cpp always speaks OpenAI. Command services opt in by
     // setting `[service.openai_proxy] upstream_model = ...`; that's
     // also where the model-name rewrite to the upstream lives.
@@ -151,24 +132,15 @@ pub(crate) fn validate_service(
         TemplateConfig::LlamaCpp(lc) => lc.n_gpu_layers,
         TemplateConfig::Command(_) => None,
     };
-    let placement_policy = match dev.placement.as_deref().unwrap_or("gpu-only") {
-        "gpu-only" => PlacementPolicy::GpuOnly,
-        "cpu-only" => {
-            // Invariant: the guard below only enters when `n_gpu_layers` is
-            // non-zero, which implies it is `Some`.
-            if let Some(n) = n_gpu_layers
-                && n != 0
-            {
-                return Err(fail(format!(
-                    "service {name}: devices.placement=cpu-only with n_gpu_layers={} is invalid",
-                    n
-                )));
-            }
-            PlacementPolicy::CpuOnly
-        }
-        "hybrid" => PlacementPolicy::Hybrid,
-        other => return Err(fail(format!("service {name}: unknown placement `{other}`"))),
-    };
+    let placement_policy = dev.placement.unwrap_or_default();
+    if placement_policy == PlacementPolicy::CpuOnly
+        && let Some(n) = n_gpu_layers
+        && n != 0
+    {
+        return Err(fail(format!(
+            "service {name}: devices.placement=cpu-only with n_gpu_layers={n} is invalid"
+        )));
+    }
 
     if let TemplateConfig::LlamaCpp(lc) = &template_config
         && lc.context.is_none()
@@ -220,17 +192,11 @@ pub(crate) fn validate_service(
     }
 
     let gpu_allow = dev.gpu_allow.clone().unwrap_or_default();
-    let gpu_headroom_mb = dev.gpu_headroom_mb.unwrap_or(0);
+    let gpu_headroom_mb = dev
+        .gpu_headroom_mb
+        .unwrap_or(RawServiceDevices::DEFAULT_GPU_HEADROOM_MB);
 
-    let split_mode = match dev.split.as_deref() {
-        None => SplitMode::Layer,
-        Some(s) => SplitMode::from_flag(s).ok_or_else(|| {
-            fail(format!(
-                "service {name}: unknown devices.split `{s}` (expected {})",
-                SplitMode::valid_values()
-            ))
-        })?,
-    };
+    let split_mode = dev.split.unwrap_or_default();
 
     // Expert offload moves expert tensors to the CPU. That makes it
     // incompatible with a sharded (tensor/row) split — which divides every
@@ -346,7 +312,7 @@ pub(crate) fn validate_service(
         http_path: match &health_raw.http {
             Some(s) if s.is_empty() => None,
             Some(s) => Some(s.clone()),
-            None => Some("/v1/models".into()),
+            None => Some(RawHealth::DEFAULT_HTTP.into()),
         },
         timeout_ms: health_raw
             .timeout
@@ -405,6 +371,7 @@ pub(crate) fn validate_service(
         .map(parse_duration_ms)
         .transpose()
         .map_err(|e| fail(format!("service {name} max_request_duration: {e}")))?
+        .or(daemon.openai_max_request_duration_ms)
         .unwrap_or(DEFAULT_MAX_REQUEST_DURATION_MS);
 
     let mut filters = Filters::default();
@@ -423,6 +390,12 @@ pub(crate) fn validate_service(
 
     let start_queue_depth = common
         .start_queue_depth
+        .or_else(|| {
+            daemon
+                .defaults
+                .start_queue_depth
+                .map(|depth| depth as usize)
+        })
         .unwrap_or(crate::parse::DEFAULT_START_QUEUE_DEPTH);
 
     let extra_args = common.extra_args.clone().unwrap_or_default();
@@ -435,7 +408,9 @@ pub(crate) fn validate_service(
     }
     let env = common.env.clone().unwrap_or_default();
     daemon.placeholder_checker.check_env(&name, "env", &env)?;
-    let env_inherit = common.env_inherit.unwrap_or(true);
+    let env_inherit = common
+        .env_inherit
+        .unwrap_or(RawServiceCommon::DEFAULT_ENV_INHERIT);
 
     // Allocate a private loopback port. Default is auto-assignment from
     // the daemon's pool; a command service may override with a fixed

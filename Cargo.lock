@@ -122,6 +122,7 @@ dependencies = [
 name = "ananke-api"
 version = "0.2.0"
 dependencies = [
+ "ananke-config-schema",
  "pretty_assertions",
  "serde",
  "serde_json",
@@ -157,11 +158,13 @@ name = "ananke-config"
 version = "0.2.0"
 dependencies = [
  "ananke-api",
+ "ananke-config-schema",
  "ananke-errors",
  "ananke-events",
  "ananke-fs",
  "ananke-gguf",
  "ananke-time",
+ "ananke-tuning",
  "arc-swap",
  "base64 0.22.1",
  "notify",
@@ -175,6 +178,24 @@ dependencies = [
  "toml",
  "toml_edit",
  "tracing",
+]
+
+[[package]]
+name = "ananke-config-schema"
+version = "0.2.0"
+dependencies = [
+ "ananke-config-schema-macro",
+ "smol_str",
+ "toml",
+]
+
+[[package]]
+name = "ananke-config-schema-macro"
+version = "0.2.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -873,17 +894,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "console"
-version = "0.16.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e96a4956774c13c126a8b5af4daa79384f4d826534c95a02d76afb39e2ab64e3"
-dependencies = [
- "encode_unicode",
- "libc",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "const-oid"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1219,12 +1229,6 @@ name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
-
-[[package]]
-name = "encode_unicode"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34aa73646ffb006b8f5147f3dc182bd4bcb190227ce861fc4a4844bf8e3cb2c0"
 
 [[package]]
 name = "equivalent"
@@ -1785,18 +1789,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c033f80b2c113cdf91ab7a33faa9cbc014726dcad99880c8609af2a370edf37d"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "insta"
-version = "1.49.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b67d3d2e287e4b86c10b3f3b641033d1f89b74bdb39d05f34952e2b9a6fe21cd"
-dependencies = [
- "console",
- "once_cell",
- "similar",
- "tempfile",
 ]
 
 [[package]]
@@ -3038,12 +3030,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
-name = "similar"
-version = "2.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbbb5d9659141646ae647b42fe094daf6c6192d1620870b449d9557f748b2daa"
-
-[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4071,9 +4057,9 @@ name = "xtask"
 version = "0.2.0"
 dependencies = [
  "ananke-config",
+ "ananke-config-schema",
  "cargo_metadata",
  "clap",
- "insta",
  "mkwebfont_hb-subset",
  "serde",
  "serde_json",
