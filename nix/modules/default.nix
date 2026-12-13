@@ -71,6 +71,8 @@ in
     users.users = lib.mkIf (cfg.user == "ananke") {
       ananke = {
         isSystemUser = true;
+        # A `configFile` that sets no `data_dir` puts the data under here.
+        home = "/var/lib/ananke";
         inherit (cfg) group;
       };
     };
@@ -104,6 +106,10 @@ in
           StateDirectory = "ananke";
           Restart = "always";
           RestartSec = "10s";
+          # The daemon stops its services itself, for up to
+          # `daemon.shutdown_timeout`.
+          KillMode = "mixed";
+          TimeoutStopSec = lib.mkDefault "3min";
         };
       };
   };
