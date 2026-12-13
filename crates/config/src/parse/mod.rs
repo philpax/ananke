@@ -16,6 +16,7 @@ mod service;
 mod top_level;
 
 use ananke_errors::ExpectedError;
+use serde::Deserialize as _;
 #[cfg(feature = "config-schema")]
 pub use auto_restart::SCHEMA_TYPES as AUTO_RESTART_SCHEMA_TYPES;
 /// The always-compiled effective-default consts the validate layer consumes.
@@ -140,8 +141,26 @@ pub use crate::docs::DEFAULT_START_QUEUE_DEPTH;
 /// report-and-continue model would both duplicate these errors and let bad
 /// config through with only a warning.
 pub fn parse_toml(source: &str, origin_path: &std::path::Path) -> Result<RawConfig, ExpectedError> {
-    toml_edit::de::from_str::<RawConfig>(source)
-        .map_err(|e| ExpectedError::config_unparseable(origin_path.to_path_buf(), e.to_string()))
+    toml_edit::de::from_str::<RawConfig>(source).map_err(|e| {
+        let message = service_error(source).unwrap_or_else(|| e.to_string());
+        ExpectedError::config_unparseable(origin_path.to_path_buf(), message)
+    })
+}
+
+/// The first `[[service]]` that fails to deserialize, as `service <name>: <cause>`.
+///
+/// The template tag and the flattened common fields make serde buffer each
+/// service, which discards its position: every service error would otherwise
+/// be reported against the first `[[service]]` in the file.
+fn service_error(source: &str) -> Option<String> {
+    let config: toml::Table = toml::from_str(source).ok()?;
+    let services = config.get("service")?.as_array()?;
+    services.iter().enumerate().find_map(|(index, service)| {
+        let cause = RawService::deserialize(service.clone()).err()?;
+        let name = service.get("name").and_then(|name| name.as_str());
+        let name = name.map_or_else(|| format!("#{}", index + 1), str::to_string);
+        Some(format!("service {name}: {}", cause.message()))
+    })
 }
 
 #[cfg(test)]
@@ -205,7 +224,7 @@ devices.placement_override = { "gpu:0" = 18944 }
         };
         assert_eq!(
             lc.common.devices.as_ref().unwrap().placement,
-            crate::PlacementPolicy::GpuOnly
+            Some(crate::PlacementPolicy::GpuOnly)
         );
         assert_eq!(
             lc.common

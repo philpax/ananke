@@ -32,8 +32,7 @@ pub struct RawServiceCommon {
     #[config_schema(validate_required)]
     pub port: Option<u16>,
     /// When the service starts and stops: `"persistent"` or `"on_demand"`.
-    #[serde(default)]
-    pub lifecycle: Lifecycle,
+    pub lifecycle: Option<Lifecycle>,
     /// Start priority; lower numbers start first.
     #[config_schema(effective_default = crate::docs::DEFAULT_SERVICE_PRIORITY, inherits_defaults)]
     pub priority: Option<u8>,
@@ -50,8 +49,7 @@ pub struct RawServiceCommon {
     /// an `embedding` badge alongside the service name. Unknown strings
     /// are a hard config error at parse time rather than a silent fall
     /// back to chat.
-    #[serde(default)]
-    pub modality: Modality,
+    pub modality: Option<Modality>,
     /// Request-scrubbing rules applied before forwarding.
     #[config_schema(doc_default = "none")]
     pub filters: Option<RawFilters>,
@@ -138,8 +136,7 @@ pub struct RawFilters {
 #[serde(deny_unknown_fields, default)]
 pub struct RawServiceDevices {
     /// Placement policy name from the global `[devices.placement]` table.
-    #[serde(default)]
-    pub placement: PlacementPolicy,
+    pub placement: Option<PlacementPolicy>,
     /// GPU indices this service may be placed on.
     #[config_schema(doc_default = "all `[devices]` GPUs")]
     pub gpu_allow: Option<Vec<u32>>,
@@ -154,8 +151,7 @@ pub struct RawServiceDevices {
     pub gpu_headroom_mb: Option<u64>,
     /// `--split-mode` for multi-GPU llama.cpp services: `"layer"` (default),
     /// `"row"`, or `"tensor"`.
-    #[serde(default)]
-    pub split: SplitMode,
+    pub split: Option<SplitMode>,
     /// Optional per-GPU weights for the `--tensor-split` ratio in sharded
     /// (`row`/`tensor`) modes. One positive float per allowed GPU, in ascending
     /// GPU-id order. Unset keeps the historical equal `1,1,...` split.

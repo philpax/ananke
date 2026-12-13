@@ -3,9 +3,9 @@
 002|failed to parse config at <config>: service a: template llama-cpp requires `model`
 003|failed to parse config at <config>: service a: numa `x` is invalid (expected "distribute", "isolate", "numactl")
 004|failed to parse config at <config>: service a: expert_offload `x` is invalid (expected "off", "auto", or an integer layer count)
-005|failed to parse config at /config.toml: TOML parse error at line 1, column 1\n  |\n1 | [[service]]\n  | ^^^^^^^^^^^\nunknown variant `x`, expected one of `layer`, `row`, `tensor`\n
-006|failed to parse config at /config.toml: TOML parse error at line 1, column 1\n  |\n1 | [[service]]\n  | ^^^^^^^^^^^\nunknown variant `x`, expected `persistent` or `on_demand`\n
-007|failed to parse config at /config.toml: TOML parse error at line 1, column 1\n  |\n1 | [[service]]\n  | ^^^^^^^^^^^\nunknown variant `x`, expected `chat` or `embedding`\n
+005|failed to parse config at /config.toml: service a: unknown variant `x`, expected one of `layer`, `row`, `tensor`
+006|failed to parse config at /config.toml: service a: unknown variant `x`, expected `persistent` or `on_demand`
+007|failed to parse config at /config.toml: service a: unknown variant `x`, expected `chat` or `embedding`
 008|failed to parse config at <config>: service a: draft_model requires spec_type to be set (e.g. spec_type = "draft-mtp")
 009|failed to parse config at <config>: service a: launcher is present but empty
 010|failed to parse config at <config>: service a: auto_restart.spec_collapse requires spec_type to be set (without speculative decoding, responses carry no draft counts and the watchdog can never fire)
@@ -27,6 +27,6 @@
 026|failed to parse config at <config>: daemon.management_listen: invalid socket address syntax
 027|failed to parse config at /config.toml: TOML parse error at line 1, column 6\n  |\n1 | this is not toml [[[\n  |      ^\nexpected `.`, `=`\n
 028|failed to parse config at <config>: service a: devices.placement=cpu-only with n_gpu_layers=40 is invalid
-029|failed to parse config at /config.toml: TOML parse error at line 1, column 1\n  |\n1 | [[service]]\n  | ^^^^^^^^^^^\nunknown variant `zzz`, expected one of `gpu-only`, `cpu-only`, `hybrid`\n
+029|failed to parse config at /config.toml: service a: unknown variant `zzz`, expected one of `gpu-only`, `cpu-only`, `hybrid`
 030|failed to parse config at <config>: service a: devices.placement_override is empty
 031|failed to parse config at <config>: service a: devices.split=`tensor` requires placement=gpu-only (tensor/row split cannot spill to CPU)

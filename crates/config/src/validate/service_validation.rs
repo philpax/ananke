@@ -108,11 +108,11 @@ pub(crate) fn validate_service(
         }
     };
 
-    let lifecycle = common.lifecycle;
+    let lifecycle = common.lifecycle.unwrap_or_default();
 
     let metadata = build_ananke_metadata(common.metadata.as_ref())
         .map_err(|e| fail(format!("service {name} metadata: {e}")))?;
-    let modality = common.modality;
+    let modality = common.modality.unwrap_or_default();
     // llama-cpp always speaks OpenAI. Command services opt in by
     // setting `[service.openai_proxy] upstream_model = ...`; that's
     // also where the model-name rewrite to the upstream lives.
@@ -126,7 +126,7 @@ pub(crate) fn validate_service(
         TemplateConfig::LlamaCpp(lc) => lc.n_gpu_layers,
         TemplateConfig::Command(_) => None,
     };
-    let placement_policy = dev.placement;
+    let placement_policy = dev.placement.unwrap_or_default();
     if placement_policy == PlacementPolicy::CpuOnly
         && let Some(n) = n_gpu_layers
         && n != 0
@@ -190,7 +190,7 @@ pub(crate) fn validate_service(
         .gpu_headroom_mb
         .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_DEVICES_GPU_HEADROOM_MB);
 
-    let split_mode = dev.split;
+    let split_mode = dev.split.unwrap_or_default();
 
     // Expert offload moves expert tensors to the CPU. That makes it
     // incompatible with a sharded (tensor/row) split — which divides every

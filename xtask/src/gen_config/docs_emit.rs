@@ -463,11 +463,13 @@ fn render_default_cell(model: &WireModel, field: &WireField) -> Result<String, E
     if field.attrs.default && !field.ty.is_option() && is_bool(&field.ty) {
         return Ok("`false`".to_string());
     }
-    // A bare `#[serde(default)]` on a plain enum is mechanically its
-    // `#[default]` variant, quoted like any enum-string default.
-    if field.attrs.default
-        && !field.ty.is_option()
-        && let WireType::Enum(name) = &field.ty
+    // An unset plain enum falls back to its `#[default]` variant, quoted like
+    // any enum-string default.
+    let inner = match &field.ty {
+        WireType::Option(inner) => inner.as_ref(),
+        other => other,
+    };
+    if let WireType::Enum(name) = inner
         && let Some(enum_model) = model.enum_at(name)
         && let crate::gen_config::model::WireEnumKind::Plain { default_label, .. } =
             &enum_model.kind
