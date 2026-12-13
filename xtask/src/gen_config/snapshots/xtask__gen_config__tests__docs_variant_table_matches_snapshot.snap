@@ -1,6 +1,0 @@
----
-source: xtask/src/gen_config/tests.rs
-expression: table
----
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
