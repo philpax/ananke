@@ -53,7 +53,7 @@ let
     max_body_mb = optional types.ints.unsigned "Max request body size in MiB. Raise for large or many images (vision payloads are base64-encoded).";
   };
   RawAllocation = table {
-    mode = optional string "`\"static\"` or `\"dynamic\"`. Required on every `command` service. Optional on a `llama-cpp` one, where it replaces the estimator entirely — the only way to place a model whose architecture ananke does not recognise.";
+    mode = optional string "`\"static\"` or `\"dynamic\"`. A `llama-cpp` service has no `allocation` block, because the estimator sizes it.";
     reserve_gb = optional types.number "`static` only. Memory to reserve, in GiB — host RAM for a cpu-only service, VRAM otherwise. Required for `static`. Accepted as `vram_gb` for pre-rename configs.";
     vram_gb = optional types.number "Alias of `reserve_gb`.";
     min_reserve_gb = optional types.number "`dynamic` only. Minimum reservation in GiB. Required for `dynamic`. Accepted as `min_vram_gb` for pre-rename configs.";
@@ -156,7 +156,7 @@ let
     drain_timeout = optional string "Tail grace after in-flight requests end, before SIGTERM; skipped when drain starts idle.";
     stop_grace = optional string "Time from SIGTERM to SIGKILL for running-service stops, evictions, idle expiry and daemon shutdown. Startup and watchdog fast-kill grace periods are unchanged. `daemon.shutdown_timeout` remains the overall daemon shutdown bound.";
     extended_stream_drain = optional string "Extra grace granted to in-flight streaming requests during drain.";
-    max_request_duration = optional string "Cap on wall-clock duration of a single proxied request.";
+    max_request_duration = optional string "Cap on wall-clock duration of a single proxied request. Falls back to `[openai_api] max_request_duration`.";
     start_queue_depth = optional types.ints.unsigned "Concurrency cap on pending start requests before `QueueFull` rejection.";
     tracking = optional RawTracking "How memory use is attributed to the service (see Tracking).";
     auto_restart = optional RawAutoRestart "Self-healing restart policy (see Auto-restart). A service that sets any `auto_restart` field replaces `[defaults.auto_restart]` entirely.";

@@ -146,7 +146,9 @@ fn expand_field(field: &Field, container: &SerdeAttrs) -> Result<(TokenStream, T
             #[doc = #const_docs]
             pub const #const_name: #const_type = #value;
         };
-        if duration {
+        if let Some(cell) = &schema.doc_default {
+            quote! { Doc(#cell) }
+        } else if duration {
             quote! { DurationMs(Self::#const_name) }
         } else {
             quote! { Value(|| ::std::string::ToString::to_string(&Self::#const_name)) }

@@ -368,10 +368,10 @@ pub(crate) fn validate_service(
     let max_request_duration_ms = common
         .max_request_duration
         .as_deref()
-        .or(daemon.openai_max_request_duration)
         .map(parse_duration_ms)
         .transpose()
         .map_err(|e| fail(format!("service {name} max_request_duration: {e}")))?
+        .or(daemon.openai_max_request_duration_ms)
         .unwrap_or(DEFAULT_MAX_REQUEST_DURATION_MS);
 
     let mut filters = Filters::default();

@@ -152,7 +152,7 @@ These fields appear at the top level of every `[[service]]` block, regardless of
 | `drain_timeout` | duration string | `30s` | Tail grace after in-flight requests end, before SIGTERM; skipped when drain starts idle. |
 | `stop_grace` | duration string | `10s` | Time from SIGTERM to SIGKILL for running-service stops, evictions, idle expiry and daemon shutdown. Startup and watchdog fast-kill grace periods are unchanged. `daemon.shutdown_timeout` remains the overall daemon shutdown bound. |
 | `extended_stream_drain` | duration string | `30s` | Extra grace granted to in-flight streaming requests during drain. |
-| `max_request_duration` | duration string | `10m` | Cap on wall-clock duration of a single proxied request. |
+| `max_request_duration` | duration string | `10m` | Cap on wall-clock duration of a single proxied request. Falls back to `[openai_api] max_request_duration`. |
 | `start_queue_depth` | usize | `10` (or `[defaults]` value) | Concurrency cap on pending start requests before `QueueFull` rejection. |
 | `tracking` | table | none | How memory use is attributed to the service (see [Tracking](#tracking)). |
 | `auto_restart` | table | none | Self-healing restart policy (see [Auto-restart](#auto-restart)). A service that sets any `auto_restart` field replaces `[defaults.auto_restart]` entirely. |
@@ -281,7 +281,7 @@ min_borrower_runtime = "60s" # dynamic: balloon resolver grace period
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `mode` | string | *required* (command only) | `"static"` or `"dynamic"`. Required on every `command` service. Optional on a `llama-cpp` one, where it replaces the estimator entirely — the only way to place a model whose architecture ananke does not recognise. |
+| `mode` | string | *required* | `"static"` or `"dynamic"`. A `llama-cpp` service has no `allocation` block, because the estimator sizes it. |
 | `reserve_gb` | f32 | none | `static` only. Memory to reserve, in GiB — host RAM for a cpu-only service, VRAM otherwise. Required for `static`. Accepted as `vram_gb` for pre-rename configs. |
 | `min_reserve_gb` | f32 | none | `dynamic` only. Minimum reservation in GiB. Required for `dynamic`. Accepted as `min_vram_gb` for pre-rename configs. |
 | `max_reserve_gb` | f32 | none | `dynamic` only. Maximum reservation in GiB. Required for `dynamic`; must be > `min_reserve_gb`. Accepted as `max_vram_gb` for pre-rename configs. |
@@ -541,7 +541,7 @@ llama_server = "/opt/llama-cuda/llama-server"
 | `runtime` | table | mainline llama.cpp | Serving runtime, tagged by `kind`: `{ kind = "ik-llama", mla = 1, dsa = true, attn_max_batch = 512, runtime_repack = false }` selects the ik_llama.cpp fork and its options (`-mla`, `-dsa -fidx`, `-amb`, `-rtr`). Absent means mainline. `dsa` requires f16 KV. Point `llama_server` at a matching binary. ik services use ik's `--spec-type` dialect (`"mtp:n_max=4,p_min=0.5"`). |
 | `model` | path | *required* | Path to the GGUF model file. |
 | `mmproj` | path | none | Path to an optional vision projector GGUF. Services with an `mmproj` render a purple `vision` badge. |
-| `context` | u32 | `4096` | Context window size. If unset, a warning is logged and the estimator defaults to 4096 tokens. |
+| `context` | u32 | `4096` (estimator default) | Context window size. If unset, a warning is logged and the estimator defaults to 4096 tokens. |
 | `n_gpu_layers` | i32 | all layers | Number of layers to offload to GPU. Negative or unset offloads all layers. Must be `0` under `placement = "cpu-only"`. |
 | `expert_offload` | u32 or string | `off` | MoE expert-offload policy (see [MoE Expert Offload](#moe-expert-offload)). |
 | `flash_attn` | bool | `false` | Enable flash attention. Required for quantised KV cache types (`cache_type_k`/`cache_type_v` other than `f16`) on mainline llama.cpp; ik_llama handles quantised caches without this flag. |

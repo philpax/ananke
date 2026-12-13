@@ -14,10 +14,9 @@ use crate::parse::{RawAutoRestart, RawService};
 #[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawAllocation {
-    /// `"static"` or `"dynamic"`. Required on every `command` service. Optional on
-    /// a `llama-cpp` one, where it replaces the estimator entirely — the only way
-    /// to place a model whose architecture ananke does not recognise.
-    #[config_schema(doc_default = "*required* (command only)")]
+    /// `"static"` or `"dynamic"`. A `llama-cpp` service has no `allocation`
+    /// block, because the estimator sizes it.
+    #[config_schema(doc_default = "*required*")]
     pub mode: Option<SmolStr>,
     /// `static` only. Memory to reserve, in GiB — host RAM for a cpu-only service,
     /// VRAM otherwise. Required for `static`. Accepted as `vram_gb` for pre-rename

@@ -13,8 +13,8 @@
 //!   also emits it as a `DEFAULT_<FIELD>` associated const, which is what the
 //!   code applying the default reads. The documented and applied values are
 //!   therefore one declaration.
-//! - `doc_default = "<cell>"`: the Default cell, verbatim, where no single
-//!   value describes it.
+//! - `doc_default = "<cell>"`: the Default cell, verbatim, where the value alone
+//!   does not describe it.
 //! - `inherits_defaults`: an unset field falls back to `[defaults]` first.
 //! - `duration`: the field is a duration string, and its `default` is in
 //!   milliseconds.

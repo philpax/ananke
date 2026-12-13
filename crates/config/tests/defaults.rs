@@ -33,7 +33,6 @@ container = { image = "command", container_port = 8080 }
 /// Fields that validation leaves unset, for the code that reads them to
 /// default from `RawLlamaCppService::DEFAULT_*`.
 const DEFAULTED_LATER: &[&str] = &[
-    "context",
     "flash_attn",
     "cache_type_k",
     "cache_type_v",

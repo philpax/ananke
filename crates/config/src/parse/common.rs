@@ -83,7 +83,8 @@ pub struct RawServiceCommon {
     /// Extra grace granted to in-flight streaming requests during drain.
     #[config_schema(duration, default = crate::docs::DEFAULT_EXTENDED_STREAM_DRAIN_MS)]
     pub extended_stream_drain: Option<String>,
-    /// Cap on wall-clock duration of a single proxied request.
+    /// Cap on wall-clock duration of a single proxied request. Falls back to
+    /// `[openai_api] max_request_duration`.
     #[config_schema(duration, default = crate::docs::DEFAULT_MAX_REQUEST_DURATION_MS)]
     pub max_request_duration: Option<String>,
     /// Concurrency cap on pending start requests before `QueueFull` rejection.

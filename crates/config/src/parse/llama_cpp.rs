@@ -32,7 +32,7 @@ pub struct RawLlamaCppService {
     pub mmproj: Option<PathBuf>,
     /// Context window size. If unset, a warning is logged and the estimator
     /// defaults to 4096 tokens.
-    #[config_schema(default = 4096)]
+    #[config_schema(default = 4096, doc_default = "`4096` (estimator default)")]
     pub context: Option<u32>,
     /// Number of layers to offload to GPU. Negative or unset offloads all layers.
     /// Must be `0` under `placement = "cpu-only"`.
