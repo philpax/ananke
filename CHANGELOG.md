@@ -18,6 +18,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - The `/api/events` WebSocket is removed, along with its `overflow` event and `?service=` filter. Read events through the `/api/live` WebSocket instead: subscribe to `{"kind": "events"}` for the newest 1000 events, pushed again as each one arrives, or fetch the same body from `GET /api/events/history`. Every other live resource updates on the same events.
 - A service's `lifecycle` is reported as `on_demand` on the management API (`GET /api/services`, `GET /api/services/{name}`, and the live `services` and `service` resources), the way a config file spells it, instead of `ondemand`. A client that compares against `"ondemand"` needs updating; `persistent` is unchanged.
 - `GET /api/services/{name}` no longer includes `recent_logs`. Building it read the service's whole retained log on every request and on every live update to the service, and the lines it carried went stale between log writes. Fetch `GET /api/services/{name}/logs?limit=N` for the newest lines instead.
+- `[devices.cpu] enabled` is removed, and a config that sets it is rejected. It never had an effect: a service opts in to host RAM with `devices.placement = "cpu-only"` or `"hybrid"`. Delete the key.
 
 ### Added
 
@@ -89,6 +90,9 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - The chat waits for a model that is slow to start instead of reporting an error. A start request cut by a proxy or the browser while the model is still loading is reissued, a start the daemon declines (start queue full, not enough memory) is reported rather than ignored, and there is no client-side time limit.
 - A chat reply that ends without the stream's `[DONE]` marker, or with an error frame, is reported as incomplete rather than shown as finished.
 - `pid 0` is no longer registered for memory attribution. It parents init, so attributing its descendants summed the whole machine into one service.
+- `[defaults] start_queue_depth`, `[openai_api] enabled`, and `[openai_api] max_request_duration` take effect. They were documented and parsed, but nothing read them.
+- A service using `extends` can override its parent's `modality` and `tracking`. The child's value was dropped.
+- A type error or unknown key in a `[[service]]` names the service, rather than pointing at the first service in the file.
 
 ### Notes
 
