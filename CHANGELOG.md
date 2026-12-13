@@ -91,6 +91,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - A chat reply that ends without the stream's `[DONE]` marker, or with an error frame, is reported as incomplete rather than shown as finished.
 - `pid 0` is no longer registered for memory attribution. It parents init, so attributing its descendants summed the whole machine into one service.
 - `[defaults] start_queue_depth`, `[openai_api] enabled`, and `[openai_api] max_request_duration` take effect. They were documented and parsed, but nothing read them.
+- `[openai_api] allow_cors` defaults to `true`, as documented. It was off in a config without an `[openai_api]` section. Set `allow_cors = false` to keep blocking cross-origin browser access.
 - A service using `extends` can override its parent's `modality` and `tracking`. The child's value was dropped.
 - A type error or unknown key in a `[[service]]` names the service, rather than pointing at the first service in the file.
 

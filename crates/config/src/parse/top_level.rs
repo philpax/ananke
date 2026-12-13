@@ -156,8 +156,8 @@ pub struct OpenAiApiConfig {
     pub max_request_duration: Option<String>,
     /// Allow cross-origin requests from browsers. Set to `false` to block
     /// browser-based access.
-    #[serde(default = "default_true")]
-    pub allow_cors: bool,
+    #[config_schema(default = true)]
+    pub allow_cors: Option<bool>,
     /// Max request body size in MiB. Raise for large or many images (vision
     /// payloads are base64-encoded).
     #[config_schema(default = crate::docs::DEFAULT_OPENAI_MAX_BODY_MB)]
@@ -181,8 +181,4 @@ pub struct DefaultsConfig {
     /// Default [auto-restart](#auto-restart) policy, for services without an
     /// `auto_restart` block of their own.
     pub auto_restart: Option<RawAutoRestart>,
-}
-
-fn default_true() -> bool {
-    true
 }

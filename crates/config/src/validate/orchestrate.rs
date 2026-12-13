@@ -125,7 +125,10 @@ pub fn validate_with_checks(
                 .openai_api
                 .enabled
                 .unwrap_or(OpenAiApiConfig::DEFAULT_ENABLED),
-            openai_allow_cors: cfg.openai_api.allow_cors,
+            openai_allow_cors: cfg
+                .openai_api
+                .allow_cors
+                .unwrap_or(OpenAiApiConfig::DEFAULT_ALLOW_CORS),
             openai_max_body_bytes,
         },
         services: out,
