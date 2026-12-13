@@ -161,77 +161,97 @@ fn merge_common(
         ));
     }
 
-    macro_rules! inherit {
+    let mut merged = parent.clone();
+
+    macro_rules! take {
         ($field:ident) => {
-            child.$field.clone().or_else(|| parent.$field.clone())
+            if child.$field.is_some() {
+                merged.$field = child.$field.clone();
+            }
         };
     }
 
-    // The *_append chain folds into extra_args here, so downstream code sees
-    // the final list and does not re-apply it.
-    let mut extra_args = inherit!(extra_args).unwrap_or_default();
-    for append in [&parent.extra_args_append, &child.extra_args_append] {
-        extra_args.extend(append.iter().flatten().cloned());
-    }
+    merged.name = child.name.clone();
+    merged.port = child.port;
+    // `extends` and `migrate_from` are not propagated to children of children.
+    merged.extends = None;
+    merged.migrate_from = None;
 
-    // Every field is listed, so a new one cannot be added without deciding
-    // how it inherits.
-    Ok(RawServiceCommon {
-        name: child.name.clone(),
-        port: child.port,
-        // `extends` and `migrate_from` are not propagated to children of children.
-        extends: None,
-        migrate_from: None,
-        lifecycle: inherit!(lifecycle),
-        priority: inherit!(priority),
-        idle_timeout: inherit!(idle_timeout),
-        description: inherit!(description),
-        modality: inherit!(modality),
-        drain_timeout: inherit!(drain_timeout),
-        stop_grace: inherit!(stop_grace),
-        extended_stream_drain: inherit!(extended_stream_drain),
-        max_request_duration: inherit!(max_request_duration),
-        start_queue_depth: inherit!(start_queue_depth),
-        env_inherit: inherit!(env_inherit),
-        tracking: inherit!(tracking),
-        // auto_restart is a cohesive policy block: a child that sets any
-        // auto_restart field replaces the parent's whole block rather than
-        // merging field-by-field, mirroring how it overrides `[defaults]`.
-        auto_restart: inherit!(auto_restart),
-        metadata: deep_merge_map(parent.metadata.clone(), child.metadata.clone()),
-        env: deep_merge_map(parent.env.clone(), child.env.clone()),
-        filters: match (parent.filters.clone(), child.filters.clone()) {
-            (None, x) => x,
-            (x, None) => x,
-            (Some(p), Some(c)) => Some(crate::parse::RawFilters {
-                strip_params: c.strip_params.or(p.strip_params),
-                set_params: deep_merge_map(p.set_params, c.set_params),
-            }),
-        },
-        devices: match (parent.devices.clone(), child.devices.clone()) {
-            (None, x) => x,
-            (x, None) => x,
-            (Some(p), Some(c)) => Some(crate::parse::RawServiceDevices {
-                placement: c.placement.or(p.placement),
-                gpu_allow: c.gpu_allow.or(p.gpu_allow),
-                placement_override: c.placement_override.or(p.placement_override),
-                gpu_headroom_mb: c.gpu_headroom_mb.or(p.gpu_headroom_mb),
-                split: c.split.or(p.split),
-                tensor_split_weights: c.tensor_split_weights.or(p.tensor_split_weights),
-            }),
-        },
-        health: match (parent.health.clone(), child.health.clone()) {
-            (None, x) => x,
-            (x, None) => x,
-            (Some(p), Some(c)) => Some(crate::parse::RawHealth {
-                http: c.http.or(p.http),
-                timeout: c.timeout.or(p.timeout),
-                probe_interval: c.probe_interval.or(p.probe_interval),
-            }),
-        },
-        extra_args: (!extra_args.is_empty()).then_some(extra_args),
-        extra_args_append: None,
-    })
+    take!(lifecycle);
+    take!(priority);
+    take!(idle_timeout);
+    take!(description);
+    take!(modality);
+    take!(drain_timeout);
+    take!(stop_grace);
+    take!(extended_stream_drain);
+    take!(max_request_duration);
+    take!(start_queue_depth);
+    take!(env_inherit);
+    take!(tracking);
+    // auto_restart is a cohesive policy block: a child that sets any
+    // auto_restart field replaces the parent's whole block rather than
+    // merging field-by-field, mirroring how it overrides `[defaults]`.
+    take!(auto_restart);
+
+    merged.metadata = deep_merge_map(parent.metadata.clone(), child.metadata.clone());
+    merged.env = deep_merge_strs(parent.env.clone(), child.env.clone());
+
+    merged.filters = match (parent.filters.clone(), child.filters.clone()) {
+        (None, x) => x,
+        (x, None) => x,
+        (Some(p), Some(c)) => Some(crate::parse::RawFilters {
+            strip_params: c.strip_params.or(p.strip_params),
+            set_params: deep_merge_map(p.set_params, c.set_params),
+        }),
+    };
+
+    merged.devices = match (parent.devices.clone(), child.devices.clone()) {
+        (None, x) => x,
+        (x, None) => x,
+        (Some(p), Some(c)) => Some(crate::parse::RawServiceDevices {
+            placement: c.placement.or(p.placement),
+            gpu_allow: c.gpu_allow.or(p.gpu_allow),
+            placement_override: c.placement_override.or(p.placement_override),
+            gpu_headroom_mb: c.gpu_headroom_mb.or(p.gpu_headroom_mb),
+            split: c.split.or(p.split),
+            tensor_split_weights: c.tensor_split_weights.or(p.tensor_split_weights),
+        }),
+    };
+
+    merged.health = match (parent.health.clone(), child.health.clone()) {
+        (None, x) => x,
+        (x, None) => x,
+        (Some(p), Some(c)) => Some(crate::parse::RawHealth {
+            http: c.http.or(p.http),
+            timeout: c.timeout.or(p.timeout),
+            probe_interval: c.probe_interval.or(p.probe_interval),
+        }),
+    };
+
+    // extra_args: child replaces parent if present; otherwise inherit parent's value.
+    // Then fold in the accumulated *_append chain so that downstream code sees the final
+    // concatenated list in extra_args and does not need to re-apply *_append separately.
+    let base_args = child
+        .extra_args
+        .clone()
+        .or_else(|| parent.extra_args.clone())
+        .unwrap_or_default();
+    let mut accumulated: Vec<String> = base_args;
+    if let Some(parent_append) = &parent.extra_args_append {
+        accumulated.extend(parent_append.iter().cloned());
+    }
+    if let Some(child_append) = &child.extra_args_append {
+        accumulated.extend(child_append.iter().cloned());
+    }
+    merged.extra_args = if accumulated.is_empty() {
+        None
+    } else {
+        Some(accumulated)
+    };
+    merged.extra_args_append = None;
+
+    Ok(merged)
 }
 
 fn deep_merge_map<V: Clone>(
@@ -248,6 +268,13 @@ fn deep_merge_map<V: Clone>(
             Some(p)
         }
     }
+}
+
+fn deep_merge_strs(
+    parent: Option<BTreeMap<String, String>>,
+    child: Option<BTreeMap<String, String>>,
+) -> Option<BTreeMap<String, String>> {
+    deep_merge_map(parent, child)
 }
 
 #[cfg(test)]

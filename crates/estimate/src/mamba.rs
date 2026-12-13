@@ -24,10 +24,6 @@ const DEFAULT_CONV_KERNEL: u64 = 4;
 /// Size in bytes of one SSM state element (f32).
 const STATE_ELEMENT_BYTES: u64 = std::mem::size_of::<f32>() as u64;
 
-/// Default context length when the service config does not set one. Mirrors
-/// llama.cpp's default.
-const DEFAULT_CONTEXT: u32 = RawLlamaCppService::DEFAULT_CONTEXT;
-
 pub const MAMBA_FAMILY: &[Architecture] = &[Architecture::Mamba];
 
 pub fn is_mamba(arch: &Architecture) -> bool {
@@ -37,7 +33,7 @@ pub fn is_mamba(arch: &Architecture) -> bool {
 pub fn estimate(summary: &GgufSummary, inputs: &EstimatorInputs<'_>) -> Estimate {
     let arch = &summary.architecture;
     let context = if inputs.context == 0 {
-        DEFAULT_CONTEXT
+        RawLlamaCppService::DEFAULT_CONTEXT
     } else {
         inputs.context
     };

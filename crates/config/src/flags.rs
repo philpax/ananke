@@ -1,12 +1,8 @@
 //! Canonical vocabularies for enum-valued config fields.
 //!
-//! Each accepted string literal for a validated enum field (`devices.split`,
-//! `numa`, `expert_offload`, …) lives here exactly once. Both the schema
-//! documentation (this crate's [`crate::docs`]) and the daemon's config
-//! validation (the `ananke` crate's `NumaStrategy`, `SplitMode`,
-//! `OffloadMode`) reference these constants, so adding or renaming an
-//! accepted value is a one-line change that cannot leave the parser, the
-//! error messages, and the docs disagreeing.
+//! Each accepted string literal lives here exactly once, so the validators
+//! and their error messages (`NumaStrategy`, `OffloadMode`), the launch flags,
+//! and the estimator cannot disagree about a spelling.
 
 /// `devices.split` / `--split-mode` values.
 pub mod split_mode {
@@ -81,8 +77,7 @@ pub mod expert_offload {
 }
 
 /// Render a value vocabulary as a quoted, comma-separated list for
-/// operator-facing docs and validation errors, e.g. `"layer", "row",
-/// "tensor"`.
+/// operator-facing validation errors, e.g. `"off", "auto"`.
 pub fn quoted_list(values: &[&str]) -> String {
     values
         .iter()

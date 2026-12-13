@@ -35,7 +35,7 @@ pub(crate) fn validate_container(
 
     // Runtime defaults to docker.
     let runtime = match raw.runtime.as_deref() {
-        None | Some(RawContainerConfig::DEFAULT_RUNTIME) => ContainerRuntime::Docker,
+        None | Some("docker") => ContainerRuntime::Docker,
         Some("podman") => ContainerRuntime::Podman,
         Some(other) => {
             return Err(fail(format!(
@@ -46,7 +46,7 @@ pub(crate) fn validate_container(
 
     // Network mode defaults to bridge.
     let network = match raw.network.as_deref() {
-        None | Some(RawContainerConfig::DEFAULT_NETWORK) => ContainerNetwork::Bridge,
+        None | Some("bridge") => ContainerNetwork::Bridge,
         Some("host") => ContainerNetwork::Host,
         Some(other) => {
             return Err(fail(format!(
@@ -57,7 +57,7 @@ pub(crate) fn validate_container(
 
     // IPC defaults to private.
     let ipc = match raw.ipc.as_deref() {
-        None | Some(RawContainerConfig::DEFAULT_IPC) => ContainerIpc::Private,
+        None | Some("private") => ContainerIpc::Private,
         Some("host") => ContainerIpc::Host,
         Some(other) => {
             return Err(fail(format!(

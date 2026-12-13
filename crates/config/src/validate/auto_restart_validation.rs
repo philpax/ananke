@@ -156,9 +156,10 @@ pub(crate) fn validate_periodic(
         }
     };
     let mode = match s.mode.as_deref() {
-        None | Some(RawPeriodicSettings::DEFAULT_MODE) => DEFAULT_AUTO_RESTART_PERIODIC_MODE,
+        None => DEFAULT_AUTO_RESTART_PERIODIC_MODE,
         Some("immediate") => PeriodicMode::Immediate,
         Some("on-idle") => PeriodicMode::OnIdle,
+        Some("on-request") => PeriodicMode::OnRequest,
         Some(other) => {
             return Err(fail(format!(
                 "service {name}: auto_restart.periodic.mode must be `immediate`, `on-idle`, or `on-request`, got `{other}`"

@@ -67,7 +67,9 @@ pub(crate) fn serving_config(svc_cfg: &ServiceConfig) -> Option<ServingConfig> {
             .as_deref()
             .unwrap_or(RawLlamaCppService::DEFAULT_CACHE_TYPE_V)
             .to_string(),
-        flash_attn: inputs.flash_attn.unwrap_or(false),
+        flash_attn: inputs
+            .flash_attn
+            .unwrap_or(RawLlamaCppService::DEFAULT_FLASH_ATTN),
         parallel,
         n_gpu_layers: lc.n_gpu_layers,
         context: lc.context,

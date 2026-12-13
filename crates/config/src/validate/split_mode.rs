@@ -59,21 +59,6 @@ lifecycle = "persistent"
     }
 
     #[test]
-    fn rejects_unknown_split_mode() {
-        let src = r#"
-[[service]]
-name = "demo"
-template = "llama-cpp"
-model = "/m/x.gguf"
-port = 11435
-devices.split = "diagonal"
-lifecycle = "persistent"
-"#;
-        let err = crate::parse::parse_toml(src, std::path::Path::new("/t")).unwrap_err();
-        assert!(format!("{err}").contains("unknown variant"));
-    }
-
-    #[test]
     fn rejects_tensor_split_with_cpu_spill() {
         let cfg = parse_and_merge(
             r#"

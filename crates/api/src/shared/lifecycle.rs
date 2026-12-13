@@ -4,9 +4,6 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// When a service starts and stops relative to the daemon's own lifecycle.
-///
-/// The serde spellings are the config-file wire format, so the parse layer
-/// can deserialize `lifecycle = "on_demand"` directly into this type.
 #[derive(
     Debug,
     Clone,

@@ -5,9 +5,7 @@
 use ananke_config_schema::ConfigSchema;
 use serde::Deserialize;
 
-use crate::parse::{
-    DEFAULT_START_QUEUE_DEPTH, RawCommandService, RawLlamaCppService, RawServiceCommon,
-};
+use crate::parse::{RawCommandService, RawLlamaCppService, RawServiceCommon};
 
 /// Template-tagged service: the `template = "llama-cpp" | "command"` field
 /// selects a variant. Each variant flattens `RawServiceCommon` so all shared
@@ -49,13 +47,5 @@ impl RawService {
             RawService::LlamaCpp(_) => "llama-cpp",
             RawService::Command(_) => "command",
         }
-    }
-
-    /// Return the start queue depth, falling back to `DEFAULT_START_QUEUE_DEPTH`
-    /// when unset.
-    pub fn start_queue_depth(&self) -> usize {
-        self.common()
-            .start_queue_depth
-            .unwrap_or(DEFAULT_START_QUEUE_DEPTH)
     }
 }

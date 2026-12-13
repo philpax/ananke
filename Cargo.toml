@@ -150,10 +150,12 @@ rusqlite = { version = "0.39", features = ["bundled"] }
 rust-embed = { version = "8", features = ["interpolate-folder-path"] }
 mime_guess = "2"
 
-# Dev
+# Proc macros
 proc-macro2 = "1"
 quote = "1"
-syn = { version = "2", features = ["full", "parsing", "printing"] }
+syn = { version = "2", features = ["full"] }
+
+# Dev
 pretty_assertions = "1"
 proptest = "1"
 tempfile = "3"

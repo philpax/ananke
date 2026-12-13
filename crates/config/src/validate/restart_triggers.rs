@@ -166,7 +166,8 @@ pub(crate) fn validate_error_rate(
         .transpose()?
         .unwrap_or(d.poll_interval_ms);
     let statuses = match s.error_statuses.as_deref() {
-        None | Some(RawErrorRateSettings::DEFAULT_ERROR_STATUSES) => d.statuses,
+        None => d.statuses,
+        Some("5xx") => ErrorStatusClass::ServerOnly,
         Some("4xx+5xx") => ErrorStatusClass::ClientAndServer,
         Some(other) => {
             return Err(fail(format!(
