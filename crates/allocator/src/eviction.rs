@@ -325,6 +325,7 @@ mod tests {
                 id: 0,
                 name: "gpu".into(),
                 total_bytes: 24 << 30,
+                driver_reserved_bytes: 0,
                 free_bytes: 1 << 30,
             }],
             ..DeviceSnapshot::default()
@@ -385,6 +386,7 @@ mod tests {
                     id,
                     name: "gpu".into(),
                     total_bytes: 24 << 30,
+                    driver_reserved_bytes: 0,
                     free_bytes: 1 << 30,
                 })
                 .collect(),

@@ -17,7 +17,7 @@ pub struct DeviceSampleResponse {
     pub device: String,
     /// Sample timestamp (ms since epoch).
     pub timestamp_ms: i64,
-    /// Total capacity in bytes.
+    /// Usable capacity in bytes, excluding any driver-reserved memory.
     pub total_bytes: i64,
     /// Free bytes at sample time.
     pub free_bytes: i64,

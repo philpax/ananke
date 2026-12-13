@@ -46,6 +46,7 @@ fn snapshot(gpus: &[(u32, u64, u64)]) -> DeviceSnapshot {
                 id: *id,
                 name: format!("GPU {id}"),
                 total_bytes: total * gb,
+                driver_reserved_bytes: 0,
                 free_bytes: free * gb,
             })
             .collect(),

@@ -95,7 +95,7 @@ reserved_gb = 8
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `gpu_ids` | array of u32 | all visible GPUs | Only probe these GPUs. |
-| `default_gpu_reserved_mb` | u64 | `0` | VRAM (MiB) kept free on every GPU that lacks a `gpu_reserved_mb` entry. |
+| `default_gpu_reserved_mb` | u64 | `0` | VRAM (MiB) kept free on every GPU that lacks a `gpu_reserved_mb` entry. The memory the driver reserves for itself is already excluded from a GPU's capacity, so this does not need to allow for it. |
 | `gpu_reserved_mb` | map string → u64 | empty | Per-GPU VRAM reserve (MiB), keyed by GPU id string. |
 | `cpu.enabled` | bool | `true` | Allow CPU placement for services. |
 | `cpu.reserved_gb` | u64 | `0` | Host RAM (GiB) the daemon keeps free. Bounds how much expert weight a hybrid MoE service may offload to the CPU; a placement that would exceed it is rejected. |

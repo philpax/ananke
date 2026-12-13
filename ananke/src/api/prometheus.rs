@@ -177,7 +177,7 @@ async fn collect_metrics(state: &AppState) -> Vec<MetricFamily> {
     let snap = state.snapshot.read().clone();
     let mut mem_total = MetricFamily::new(
         "ananke_memory_bytes",
-        "Total memory capacity in bytes.",
+        "Usable memory capacity in bytes, excluding driver-reserved memory.",
         "gauge",
     );
     let mut mem_free =

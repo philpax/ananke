@@ -603,7 +603,8 @@ export interface components {
       max_bytes: number;
       /**
        * Format: int64
-       * @description Total memory capacity of the device, in bytes. Zero if unknown.
+       * @description Usable memory capacity of the device, in bytes, excluding any
+       *     driver-reserved memory. Zero if unknown.
        */
       total_bytes: number;
       /**
@@ -642,7 +643,7 @@ export interface components {
       timestamp_ms: number;
       /**
        * Format: int64
-       * @description Total capacity in bytes.
+       * @description Usable capacity in bytes, excluding any driver-reserved memory.
        */
       total_bytes: number;
       /**
@@ -696,7 +697,8 @@ export interface components {
       reservations: components["schemas"]["DeviceReservation"][];
       /**
        * Format: int64
-       * @description Total byte capacity.
+       * @description Usable capacity in bytes. On a GPU this excludes the memory the driver
+       *     reserves for itself, so it is slightly below the installed size.
        */
       total_bytes: number;
     };

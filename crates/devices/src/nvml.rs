@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use nvml_wrapper::Nvml;
+use nvml_wrapper::{Nvml, struct_wrappers::device::MemoryInfo};
 use parking_lot::Mutex;
 use tracing::warn;
 
@@ -31,11 +31,22 @@ impl NvmlProbe {
                 .device_by_index(i)
                 .map_err(|e| format!("NVML device_by_index({i}) failed: {e}"))?;
             let name = dev.name().unwrap_or_else(|_| format!("GPU {i}"));
-            let total = dev.memory_info().map(|m| m.total).unwrap_or(0);
+            let memory = match dev.memory_info() {
+                Ok(m) => gpu_memory(&m),
+                Err(e) => {
+                    warn!(gpu = i, error = %e, "NVML memory_info failed");
+                    GpuMemory {
+                        total_bytes: 0,
+                        driver_reserved_bytes: 0,
+                        free_bytes: 0,
+                    }
+                }
+            };
             infos.push(GpuInfo {
                 id: i,
                 name,
-                total_bytes: total,
+                total_bytes: memory.total_bytes,
+                driver_reserved_bytes: memory.driver_reserved_bytes,
             });
         }
         Ok(Self {
@@ -75,10 +86,7 @@ impl GpuProbe for NvmlProbe {
     fn query(&self, id: u32) -> Option<GpuMemory> {
         match self.nvml.device_by_index(id) {
             Ok(dev) => match dev.memory_info() {
-                Ok(m) => Some(GpuMemory {
-                    total_bytes: m.total,
-                    free_bytes: m.free,
-                }),
+                Ok(m) => Some(gpu_memory(&m)),
                 Err(e) => {
                     warn!(gpu = id, error = %e, "NVML memory_info failed");
                     None
@@ -117,5 +125,44 @@ impl GpuProbe for NvmlProbe {
                     .collect()
             })
             .unwrap_or_default()
+    }
+}
+
+/// NVML's `total` is the installed memory, part of which the driver keeps for
+/// itself; its `free` already excludes that part.
+fn gpu_memory(info: &MemoryInfo) -> GpuMemory {
+    GpuMemory {
+        total_bytes: info.total.saturating_sub(info.reserved),
+        driver_reserved_bytes: info.reserved,
+        free_bytes: info.free,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIB: u64 = 1024 * 1024;
+
+    /// The figures an idle RTX 3090 reports. An idle card has to read as
+    /// entirely available, or `total - free` charges the driver's share to
+    /// whatever is running.
+    #[test]
+    fn capacity_excludes_the_driver_reservation() {
+        let memory = gpu_memory(&MemoryInfo {
+            total: 24_576 * MIB,
+            reserved: 433 * MIB,
+            free: 24_143 * MIB,
+            used: 0,
+            version: 2,
+        });
+        assert_eq!(
+            memory,
+            GpuMemory {
+                total_bytes: 24_143 * MIB,
+                driver_reserved_bytes: 433 * MIB,
+                free_bytes: 24_143 * MIB,
+            }
+        );
     }
 }

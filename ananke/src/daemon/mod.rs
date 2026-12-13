@@ -43,7 +43,13 @@ pub async fn run() -> Result<(), ExpectedError> {
     let probe: Option<Arc<dyn GpuProbe>> = match NvmlProbe::init() {
         Ok(p) => {
             for g in p.list() {
-                info!(gpu = g.id, name = %g.name, total_bytes = g.total_bytes, "detected GPU");
+                info!(
+                    gpu = g.id,
+                    name = %g.name,
+                    total_bytes = g.total_bytes,
+                    driver_reserved_bytes = g.driver_reserved_bytes,
+                    "detected GPU"
+                );
             }
             Some(Arc::new(p) as Arc<dyn GpuProbe>)
         }
