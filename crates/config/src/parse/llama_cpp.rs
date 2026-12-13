@@ -3,13 +3,14 @@
 
 use std::path::PathBuf;
 
+use ananke_config_schema::ConfigSchema;
 use serde::Deserialize;
 use smol_str::SmolStr;
 
 use crate::parse::{RawContainerConfig, RawServiceCommon};
 
 /// A raw `llama-cpp`-template service: model, runtime, and serving knobs.
-#[derive(Debug, Default, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawLlamaCppService {
     /// Fields shared with every template variant, flattened at top level.
@@ -27,13 +28,12 @@ pub struct RawLlamaCppService {
     #[config_schema(doc_default = "mainline llama.cpp")]
     pub runtime: Option<RawRuntime>,
     /// Path to the model GGUF.
-    #[config_schema(validate_required)]
+    #[config_schema(doc_default = "*required*")]
     pub model: Option<PathBuf>,
     /// Path to the multimodal projector GGUF, for vision models.
-    #[config_schema(doc_default = "none")]
     pub mmproj: Option<PathBuf>,
     /// Context window size in tokens. Unset, the estimator assumes 4096.
-    #[config_schema(effective_default = 4096)]
+    #[config_schema(default = 4096)]
     pub context: Option<u32>,
     /// Number of GPU layers (negative offloads the last layers to CPU).
     /// Unset, spawn offloads every layer (`-ngl 999`).
@@ -44,25 +44,25 @@ pub struct RawLlamaCppService {
     /// live VRAM), or an integer `N` (offload the experts of the N tail-most
     /// expert layers). Validated into [`crate::OffloadMode`]. Requires
     /// a CPU-allowing placement (`placement = "hybrid"`) when not `"off"`.
-    #[config_schema(effective_default = "off")]
+    #[config_schema(default = crate::flags::expert_offload::OFF)]
     pub expert_offload: Option<RawExpertOffload>,
     /// Whether to use flash attention.
-    #[config_schema(effective_default = false)]
+    #[config_schema(default = false)]
     pub flash_attn: Option<bool>,
     /// KV cache quantization format for the K tensors.
-    #[config_schema(effective_default = "f16")]
+    #[config_schema(default = "f16")]
     pub cache_type_k: Option<SmolStr>,
     /// KV cache quantization format for the V tensors.
-    #[config_schema(effective_default = "f16")]
+    #[config_schema(default = "f16")]
     pub cache_type_v: Option<SmolStr>,
     /// Whether to memory-map the model file.
-    #[config_schema(effective_default = true)]
+    #[config_schema(default = true)]
     pub mmap: Option<bool>,
     /// Whether to lock the model in RAM.
-    #[config_schema(effective_default = false)]
+    #[config_schema(default = false)]
     pub mlock: Option<bool>,
     /// Number of parallel decoding slots.
-    #[config_schema(effective_default = 1)]
+    #[config_schema(default = 1)]
     pub parallel: Option<u32>,
     /// Speculative-decoding type passed to llama-server's `--spec-type`
     /// (e.g. `"draft-mtp"` for multi-token prediction). When set to
@@ -70,11 +70,9 @@ pub struct RawLlamaCppService {
     /// (`nextn_predict_layers > 0`), the estimator adds the MTP draft
     /// context's KV + compute overhead. MTP composes with `parallel > 1`
     /// and `mmproj` — both are supported by current llama.cpp.
-    #[config_schema(doc_default = "none")]
     pub spec_type: Option<SmolStr>,
     /// Maximum number of draft tokens per step, passed to
     /// `--spec-draft-n-max`. Only meaningful when `spec_type` is set.
-    #[config_schema(doc_default = "none")]
     pub spec_draft_n_max: Option<u32>,
     /// Separate draft-model GGUF for speculative decoding, passed to
     /// llama-server's `-md` / `--model-draft`. Used with
@@ -85,19 +83,18 @@ pub struct RawLlamaCppService {
     /// plus compute-buffer overhead; its attention layers reuse the
     /// target's KV cache, so it adds no context-scaling KV. See
     /// `ananke_estimate::mtp`.
-    #[config_schema(doc_default = "none")]
     pub draft_model: Option<PathBuf>,
     /// Use a single unified KV cache pool shared across all parallel
     /// slots (`-kvu` / `--kv-unified`) instead of statically partitioning
     /// the context window per slot. With `parallel > 1` this lets idle
     /// slots lend their share to active ones; the total KV footprint is
     /// unchanged, so the estimate does not depend on it.
-    #[config_schema(effective_default = false)]
+    #[config_schema(default = false)]
     pub kv_unified: Option<bool>,
     /// When `false`, pass `--no-cache-idle-slots` so llama-server does not
     /// retain idle slots' prompt-cache state. Unset leaves llama-server's
     /// default (idle-slot caching on).
-    #[config_schema(effective_default = true)]
+    #[config_schema(default = true)]
     pub cache_idle_slots: Option<bool>,
     /// Host RAM cap for the server's prompt cache (`-cram`, MiB), which
     /// holds serialized evicted prompts so a returning conversation skips
@@ -107,7 +104,7 @@ pub struct RawLlamaCppService {
     /// is the tuning JSON's `DEFAULT_CACHE_RAM_MB` policy constant, read
     /// through the annotation so the config default and the estimator's
     /// reservation fallback cannot drift apart.
-    #[config_schema(effective_default = ananke_tuning::DEFAULT_CACHE_RAM_MB)]
+    #[config_schema(default = ananke_tuning::DEFAULT_CACHE_RAM_MB)]
     pub cache_ram_mb: Option<u32>,
     /// Expose the Prometheus `/metrics` endpoint (`--metrics`).
     #[config_schema(
@@ -115,19 +112,15 @@ pub struct RawLlamaCppService {
     )]
     pub metrics: Option<bool>,
     /// Expose the `/slots` introspection endpoint (`--slots`).
-    #[config_schema(effective_default = false)]
+    #[config_schema(default = false)]
     pub slots: Option<bool>,
     /// Context batch size (`-b`).
-    #[config_schema(doc_default = "none")]
     pub batch_size: Option<u32>,
     /// Physical batch size (`-ub`).
-    #[config_schema(doc_default = "none")]
     pub ubatch_size: Option<u32>,
     /// CPU threads for prompt processing.
-    #[config_schema(doc_default = "none")]
     pub threads: Option<u32>,
     /// CPU threads for generation.
-    #[config_schema(doc_default = "none")]
     pub threads_batch: Option<u32>,
     /// NUMA thread-and-memory placement strategy passed to llama-server's
     /// `--numa`: `"distribute"` (spread threads and interleave memory across
@@ -135,22 +128,17 @@ pub struct RawLlamaCppService {
     /// an external `numactl` mask). Validated into
     /// [`crate::NumaStrategy`]. Unset leaves llama-server's default
     /// (no `--numa` flag).
-    #[config_schema(doc_default = "none")]
     pub numa: Option<SmolStr>,
     /// Whether to use Jinja chat templating.
-    #[config_schema(effective_default = false)]
+    #[config_schema(default = false)]
     pub jinja: Option<bool>,
     /// Custom chat-template file override (`--chat-template-file`).
-    #[config_schema(doc_default = "none")]
     pub chat_template_file: Option<PathBuf>,
     /// Per-tensor overrides of the model's tensor layout.
-    #[config_schema(doc_default = "none")]
     pub override_tensor: Option<Vec<String>>,
     /// Sampling knobs forwarded as llama-server CLI flags.
-    #[config_schema(doc_default = "none")]
     pub sampling: Option<SamplingConfig>,
     /// Estimator overrides (compute-buffer headroom, safety factor).
-    #[config_schema(doc_default = "none")]
     pub estimation: Option<EstimationConfig>,
     /// Per-service override of the llama-server executable. Overrides
     /// the daemon-level `daemon.llama_server` default. Has no effect
@@ -169,18 +157,16 @@ pub struct RawLlamaCppService {
     /// front llama-server with a docker/podman wrapper that has its own
     /// argv shape. Rejected when `[service.container]` is present because
     /// both replace the host execution boundary.
-    #[config_schema(doc_default = "none")]
     pub launcher: Option<Vec<String>>,
     /// Container configuration for Docker/Podman workloads. When present,
     /// the service runs inside a container rather than as a native process.
-    #[config_schema(doc_default = "none")]
     pub container: Option<RawContainerConfig>,
 }
 
 /// The `runtime` table of a llama-cpp-template service, tagged by
 /// `kind`. Each variant carries only the options that runtime actually
 /// has; see [`RawLlamaCppService::runtime`].
-#[derive(Debug, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
+#[derive(Debug, Deserialize, Clone, ConfigSchema)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum RawRuntime {
     /// Mainline llama.cpp — the implicit default; carries no options
@@ -192,32 +178,28 @@ pub enum RawRuntime {
 
 /// ik_llama.cpp-specific knobs (the `runtime` table's fields when
 /// `kind = "ik-llama"`).
-#[derive(Debug, Default, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawIkSettings {
     /// MLA kernel mode (`-mla`, 0-3). Mode 1 is the calibrated
     /// recommendation alongside `dsa = true` — mode 3 gains ~8% shallow
     /// prefill but collapses DSA's deep-prefill advantage (measured
     /// 143 → 61 t/s at 58k depth on GLM-5.2).
-    #[config_schema(doc_default = "none")]
     pub mla: Option<u32>,
     /// Enable DSA sparse attention (`-dsa -fidx`). Requires f16 KV —
     /// the fork rejects quantised cache types alongside it.
-    #[config_schema(doc_default = "none")]
     pub dsa: Option<bool>,
     /// Attention scratch cap in MiB (`-amb`).
-    #[config_schema(doc_default = "none")]
     pub attn_max_batch: Option<u32>,
     /// Repack quants for CPU at load (`-rtr`). Adds load time;
     /// unnecessary for the already-CPU-fast KS quants.
-    #[config_schema(doc_default = "none")]
     pub runtime_repack: Option<bool>,
 }
 
 /// Raw `expert_offload` value before validation: a mode string (`"off"` /
 /// `"auto"`) or an integer layer count. Validated into
 /// [`crate::OffloadMode`].
-#[derive(Debug, Clone, Deserialize, ananke_config_schema::ConfigSchema)]
+#[derive(Debug, Clone, Deserialize, ConfigSchema)]
 #[serde(untagged)]
 pub enum RawExpertOffload {
     /// `expert_offload = N` — offload exactly N tail-most expert layers.
@@ -228,14 +210,12 @@ pub enum RawExpertOffload {
 
 /// Estimator overrides. No transformation between parse and validate layers —
 /// this type serves both.
-#[derive(Debug, Default, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct EstimationConfig {
     /// Extra compute-buffer headroom (MiB) added to the estimator's own.
-    #[config_schema(doc_default = "none")]
     pub compute_buffer_mb: Option<u32>,
     /// Multiplier applied to the estimator's VRAM prediction.
-    #[config_schema(doc_default = "none")]
     pub safety_factor: Option<f32>,
 }
 
@@ -243,36 +223,20 @@ pub struct EstimationConfig {
 /// we actually forward are accepted; unknown keys surface as parse errors
 /// rather than silently being dropped. Shared between parse and validate
 /// layers — validation is a no-op for this type.
-#[derive(Debug, Default, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct SamplingConfig {
     /// Sampling temperature.
-    #[config_schema(doc_default = "none")]
     pub temperature: Option<f32>,
     /// Nucleus-sampling probability mass (`--top-p`).
-    #[config_schema(doc_default = "none")]
     pub top_p: Option<f32>,
     /// Top-k candidate cutoff (`--top-k`).
-    #[config_schema(doc_default = "none")]
     pub top_k: Option<u32>,
     /// Minimum token probability (`--min-p`).
-    #[config_schema(doc_default = "none")]
     pub min_p: Option<f32>,
     /// Repetition penalty.
-    #[config_schema(doc_default = "none")]
     pub repeat_penalty: Option<f32>,
 }
-
-/// The config-schema registry for this module (see `ananke-config-schema`).
-#[cfg(feature = "config-schema")]
-pub const SCHEMA_TYPES: &[ananke_config_schema::ConfigSpecRef] = &[
-    ananke_config_schema::ConfigSpecRef::Struct(SCHEMA_RAW_LLAMA_CPP_SERVICE),
-    ananke_config_schema::ConfigSpecRef::Enum(SCHEMA_RAW_RUNTIME),
-    ananke_config_schema::ConfigSpecRef::Struct(SCHEMA_RAW_IK_SETTINGS),
-    ananke_config_schema::ConfigSpecRef::Enum(SCHEMA_RAW_EXPERT_OFFLOAD),
-    ananke_config_schema::ConfigSpecRef::Struct(SCHEMA_ESTIMATION_CONFIG),
-    ananke_config_schema::ConfigSpecRef::Struct(SCHEMA_SAMPLING_CONFIG),
-];
 
 #[cfg(test)]
 mod tests {

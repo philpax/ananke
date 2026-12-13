@@ -54,12 +54,6 @@ jobs:
       - name: Test (no default features, lib only)
         run: cargo test --workspace --no-default-features --lib
 
-      # Single-package selection keeps `config-schema` off (xtask's edge would
-      # unify it on in a workspace-scoped pass), so the AC.7 gating
-      # compile-fail case actually executes.
-      - name: Config gating (default features)
-        run: cargo test -p ananke-config --test gating
-
       # The flake's sample-config check renders a production-shaped settings
       # attrset to TOML through the module's own pipeline (null-stripping,
       # TOML nesting, settings shape); the offline validator must accept the
@@ -153,23 +147,6 @@ jobs:
 
       - name: devShell generator
         run: nix develop --command cargo xtask gen-config --check
-
-      # These identifiers belong to no current API: the config docs and Nix
-      # options generate from the wire format. A reference to any of them is
-      # stale. This workflow is excluded because the check's own pattern
-      # literals would otherwise match it.
-      - name: Stale references
-        run: |
-          if grep -rnE 'gen-config-docs|all_sections\(|SectionDoc|FieldDoc|gen_config::sidecar|rustdoc_json|rustdoc_types|serde_attrs' \
-            --exclude-dir=node_modules --exclude-dir=target --exclude-dir=.git \
-            --exclude=ci.yml .; then
-            echo 'stale references found'
-            exit 1
-          fi
-          if [ -d xtask/src/gen_config/fixtures ]; then
-            echo 'stale fixtures directory present'
-            exit 1
-          fi
 
   frontend:
     runs-on: ubuntu-22.04

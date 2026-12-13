@@ -5,12 +5,16 @@ use ananke_errors::ExpectedError;
 use smol_str::SmolStr;
 
 use crate::{
+    docs::{
+        DEFAULT_AUTO_RESTART_FLAP_WINDOW_MS, DEFAULT_AUTO_RESTART_MAX_RESTARTS,
+        DEFAULT_AUTO_RESTART_MIN_UPTIME_MS,
+    },
     parse::{RawAutoRestart, RawPeriodicSettings, Toggle},
     validate::{
-        AutoRestartSettings, ErrorRateTrigger, GenerationStallTrigger, PeriodicMode,
-        PeriodicTrigger, SpecCollapseTrigger, Template, TtftStallTrigger, fail, parse_duration_ms,
-        validate_error_rate, validate_generation_stall, validate_spec_collapse,
-        validate_ttft_stall,
+        AutoRestartSettings, DEFAULT_AUTO_RESTART_PERIODIC_MODE, ErrorRateTrigger,
+        GenerationStallTrigger, PeriodicMode, PeriodicTrigger, SpecCollapseTrigger, Template,
+        TtftStallTrigger, fail, parse_duration_ms, validate_error_rate, validate_generation_stall,
+        validate_spec_collapse, validate_ttft_stall,
     },
 };
 
@@ -112,16 +116,16 @@ pub(crate) fn validate_auto_restart(
         .as_deref()
         .map(|s| dur("min_uptime", s))
         .transpose()?
-        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_AUTO_RESTART_MIN_UPTIME);
+        .unwrap_or(DEFAULT_AUTO_RESTART_MIN_UPTIME_MS);
     let max_restarts = raw
         .max_restarts
-        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_AUTO_RESTART_MAX_RESTARTS);
+        .unwrap_or(DEFAULT_AUTO_RESTART_MAX_RESTARTS);
     let flap_window_ms = raw
         .flap_window
         .as_deref()
         .map(|s| dur("flap_window", s))
         .transpose()?
-        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_AUTO_RESTART_FLAP_WINDOW);
+        .unwrap_or(DEFAULT_AUTO_RESTART_FLAP_WINDOW_MS);
 
     Ok(AutoRestartSettings {
         error_rate,
@@ -152,14 +156,9 @@ pub(crate) fn validate_periodic(
         }
     };
     let mode = match s.mode.as_deref() {
-        None => match crate::parse::EFFECTIVE_DEFAULT_RAW_PERIODIC_SETTINGS_MODE {
-            "immediate" => PeriodicMode::Immediate,
-            "on-idle" => PeriodicMode::OnIdle,
-            _ => PeriodicMode::OnRequest,
-        },
+        None | Some(RawPeriodicSettings::DEFAULT_MODE) => DEFAULT_AUTO_RESTART_PERIODIC_MODE,
         Some("immediate") => PeriodicMode::Immediate,
         Some("on-idle") => PeriodicMode::OnIdle,
-        Some("on-request") => PeriodicMode::OnRequest,
         Some(other) => {
             return Err(fail(format!(
                 "service {name}: auto_restart.periodic.mode must be `immediate`, `on-idle`, or `on-request`, got `{other}`"
@@ -174,8 +173,7 @@ mod tests {
     use super::*;
     use crate::{
         docs::{
-            DEFAULT_AUTO_RESTART_MAX_RESTARTS, DEFAULT_AUTO_RESTART_MIN_REQUESTS,
-            DEFAULT_AUTO_RESTART_MIN_UPTIME_MS, DEFAULT_AUTO_RESTART_TTFT_STALL_MS,
+            DEFAULT_AUTO_RESTART_MIN_REQUESTS, DEFAULT_AUTO_RESTART_TTFT_STALL_MS,
             DEFAULT_AUTO_RESTART_WINDOW_MS,
         },
         validate::{

@@ -1,10 +1,9 @@
 //! Config-default constants and the duration formatting helper.
 //!
-//! The `DEFAULT_*` constants are the single source of truth for every default
-//! the daemon applies when a config field is omitted. Parse fields that carry
-//! `#[config_schema(effective_default = ...)]` name these constants, and
-//! docgen renders `docs/configuration.md` from the emitted specs, so changing
-//! a constant changes the generated artifacts and trips `--check` in CI.
+//! The `DEFAULT_*` constants are the single source of truth for the defaults
+//! that carry a rationale. The parse fields name them in
+//! `#[config_schema(default = ...)]`, so changing one changes the generated
+//! docs and trips `cargo xtask gen-config --check` in CI.
 
 // ── default constants ───────────────────────────────────────────────────
 

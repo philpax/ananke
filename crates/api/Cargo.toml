@@ -14,11 +14,5 @@ serde_json.workspace = true
 smol_str.workspace = true
 utoipa.workspace = true
 
-[features]
-# Enables the `ConfigSchema` derive's doc-spec emission for the wire enums
-# (`Lifecycle`, `Modality`) the config parse layer names. The daemon build
-# does not enable it; xtask enables it transitively through `ananke-config`.
-config-schema = []
-
 [dev-dependencies]
 pretty_assertions.workspace = true

@@ -77,7 +77,6 @@ mime_guess.workspace = true
 # campaign's measurements against the estimator. A test dependency only: nothing
 # in the daemon reads the dataset.
 ananke-dataset.workspace = true
-comrak.workspace = true
 proptest.workspace = true
 pretty_assertions.workspace = true
 tokio = { workspace = true, features = ["full", "test-util"] }

@@ -10,3 +10,5 @@ path = "src/lib.rs"
 
 [dependencies]
 ananke-config-schema-macro.workspace = true
+smol_str.workspace = true
+toml.workspace = true

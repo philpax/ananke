@@ -10,7 +10,10 @@ use std::collections::BTreeMap;
 
 use ananke_allocator::placement::CommandArgs;
 use ananke_api::shared::modality::Modality;
-use ananke_config::validate::{LlamaCppConfig, PlacementPolicy, ServiceConfig};
+use ananke_config::{
+    parse::RawLlamaCppService,
+    validate::{LlamaCppConfig, PlacementPolicy, ServiceConfig},
+};
 use ananke_devices::{Allocation, cuda_env};
 use ananke_estimate::service_inputs::cache_ram_from_extra_args;
 use ananke_templates::{PlaceholderContext, substitute_launcher_argv};
@@ -170,10 +173,7 @@ fn render_llama_server_flags(
         args.push("--cache-type-v".into());
         args.push(v.to_string());
     }
-    if lc
-        .jinja
-        .unwrap_or(ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_JINJA)
-    {
+    if lc.jinja.unwrap_or(RawLlamaCppService::DEFAULT_JINJA) {
         args.push("--jinja".into());
     }
     if let Some(p) = &lc.chat_template_file {
@@ -226,9 +226,7 @@ fn render_llama_server_flags(
         args.push("-cram".into());
         args.push(
             lc.cache_ram_mb
-                .unwrap_or(
-                    ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_CACHE_RAM_MB,
-                )
+                .unwrap_or(ananke_estimate::host_buffer::DEFAULT_CACHE_RAM_MB)
                 .to_string(),
         );
     }

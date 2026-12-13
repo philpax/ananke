@@ -5,7 +5,9 @@
 //! wins, and `extra_args` is appended after everything the daemon generates —
 //! which is a property of the configuration, not of the estimate.
 
-use ananke_config::{PlacementPolicy, ServiceConfig, validate::OffloadMode};
+use ananke_config::{
+    PlacementPolicy, ServiceConfig, parse::RawLlamaCppService, validate::OffloadMode,
+};
 use ananke_gguf::GgufType;
 use tracing::warn;
 
@@ -28,9 +30,7 @@ pub fn estimator_inputs(svc: &ServiceConfig) -> Option<EstimatorInputs<'_>> {
         name: svc.name.as_str(),
         model: lc.model.as_path(),
         mmproj: lc.mmproj.as_deref(),
-        context: lc
-            .context
-            .unwrap_or(ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_CONTEXT),
+        context: lc.context.unwrap_or(RawLlamaCppService::DEFAULT_CONTEXT),
         ubatch: extra_arg_value(&svc.extra_args, &["-ub", "--ubatch-size", "--ubatch_size"])
             .and_then(|v| v.parse().ok())
             .or(lc.ubatch_size),

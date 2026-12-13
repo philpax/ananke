@@ -4,7 +4,7 @@ use ananke_api::services::detail::{
     AllocationConfig, CommandDetail, IkParams, PlacementConfig, PlacementPolicy as WirePolicy,
     RuntimeInfo, ServingConfig, SplitConfig, SplitMode as WireSplitMode,
 };
-use ananke_config::{placement::SplitMode, units::MIB};
+use ananke_config::{parse::RawLlamaCppService, placement::SplitMode, units::MIB};
 use ananke_estimate::{host_buffer::prompt_cache_bytes, service_inputs::estimator_inputs};
 
 use crate::config::{AllocationMode, OffloadMode, PlacementPolicy, ServiceConfig};
@@ -48,10 +48,10 @@ pub(crate) fn serving_config(svc_cfg: &ServiceConfig) -> Option<ServingConfig> {
     let inputs = estimator_inputs(svc_cfg)?;
     let parallel = inputs
         .parallel
-        .unwrap_or(ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_PARALLEL);
+        .unwrap_or(RawLlamaCppService::DEFAULT_PARALLEL);
     let kv_unified = inputs
         .kv_unified
-        .unwrap_or(ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_KV_UNIFIED);
+        .unwrap_or(RawLlamaCppService::DEFAULT_KV_UNIFIED);
     let effective_context_per_slot = lc
         .context
         .and_then(|c| (parallel > 1 && !kv_unified).then_some(c / parallel.max(1)));
@@ -60,12 +60,12 @@ pub(crate) fn serving_config(svc_cfg: &ServiceConfig) -> Option<ServingConfig> {
         cache_type_k: lc
             .cache_type_k
             .as_deref()
-            .unwrap_or(ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_CACHE_TYPE_K)
+            .unwrap_or(RawLlamaCppService::DEFAULT_CACHE_TYPE_K)
             .to_string(),
         cache_type_v: lc
             .cache_type_v
             .as_deref()
-            .unwrap_or(ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_CACHE_TYPE_V)
+            .unwrap_or(RawLlamaCppService::DEFAULT_CACHE_TYPE_V)
             .to_string(),
         flash_attn: inputs.flash_attn.unwrap_or(false),
         parallel,
@@ -89,12 +89,8 @@ pub(crate) fn serving_config(svc_cfg: &ServiceConfig) -> Option<ServingConfig> {
         threads: lc.threads,
         threads_batch: lc.threads_batch,
         numa: lc.numa.map(|n| n.as_flag().to_string()),
-        mmap: lc
-            .mmap
-            .unwrap_or(ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_MMAP),
-        mlock: lc
-            .mlock
-            .unwrap_or(ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_MLOCK),
+        mmap: lc.mmap.unwrap_or(RawLlamaCppService::DEFAULT_MMAP),
+        mlock: lc.mlock.unwrap_or(RawLlamaCppService::DEFAULT_MLOCK),
     })
 }
 

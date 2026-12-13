@@ -16,8 +16,6 @@ pub mod split_mode {
     pub const ROW: &str = "row";
     /// Tensor parallelism, llama.cpp's newer implementation.
     pub const TENSOR: &str = "tensor";
-    /// Every accepted value, in declaration order.
-    pub const ALL: &[&str] = &[LAYER, ROW, TENSOR];
 }
 
 /// `numa` / `--numa` values.

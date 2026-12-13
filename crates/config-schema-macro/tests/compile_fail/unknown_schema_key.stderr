@@ -1,5 +1,0 @@
-error: unknown config_schema key `bogus_key`: the vocabulary is effective_default, doc_default, inherits_defaults, validate_required, duration, and toggle
- --> tests/compile_fail/unknown_schema_key.rs:7:21
-  |
-7 |     #[config_schema(bogus_key)]
-  |                     ^^^^^^^^^

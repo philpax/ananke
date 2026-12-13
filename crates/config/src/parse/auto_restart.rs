@@ -2,6 +2,7 @@
 //! boolean-or-settings `Toggle` it is built from, and each trigger's
 //! settings table.
 
+use ananke_config_schema::{ConfigSchema, ConfigType};
 use serde::Deserialize;
 use smol_str::SmolStr;
 
@@ -9,30 +10,27 @@ use smol_str::SmolStr;
 /// service that is alive but degraded. Two independent triggers, both
 /// feeding the existing drain → respawn cycle; guardrails below bound
 /// the churn.
-#[derive(Debug, Default, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawAutoRestart {
     /// Error-rate watchdog. Enabled by default (write `error_rate = false`
     /// to opt a service out). A table tunes the thresholds.
-    #[config_schema(toggle, doc_default = "on, with the defaults below")]
+    #[config_schema(doc_default = "on, with the defaults below")]
     pub error_rate: Option<Toggle<RawErrorRateSettings>>,
     /// Periodic restart. Disabled by default; a table with an `interval`
     /// enables it (write `periodic = false` to be explicit).
-    #[config_schema(toggle, doc_default = "off")]
+    #[config_schema(doc_default = "off")]
     pub periodic: Option<Toggle<RawPeriodicSettings>>,
     /// Time-to-first-token stall watchdog. Enabled by default (write
     /// `ttft_stall = false` to opt a service out). A table tunes the timeout.
-    #[config_schema(toggle, doc_default = "on, with the defaults below")]
+    #[config_schema(doc_default = "on, with the defaults below")]
     pub ttft_stall: Option<Toggle<RawTtftStallSettings>>,
     /// Generation-stall watchdog: polls the child's Prometheus `/metrics`
     /// progress counters and restarts when they stay flat with requests
     /// in flight. Enabled by default on the `llama-cpp` template (write
     /// `generation_stall = false` to opt out); disabled by default on the
     /// `command` template. A table tunes the timeout and poll interval.
-    #[config_schema(
-        toggle,
-        doc_default = "on for `llama-cpp` services, off for `command` services"
-    )]
+    #[config_schema(doc_default = "on for `llama-cpp` services, off for `command` services")]
     pub generation_stall: Option<Toggle<RawGenerationStallSettings>>,
     /// Speculative-decoding collapse watchdog: restarts when a run that
     /// previously accepted draft tokens stops accepting any (e.g. all-NaN
@@ -41,22 +39,19 @@ pub struct RawAutoRestart {
     /// speculative decoding (`spec_type`); an explicit per-service enable
     /// without `spec_type` is a validation error. A table tunes the window
     /// and thresholds.
-    #[config_schema(
-        toggle,
-        doc_default = "on for `llama-cpp` services, off for `command` services"
-    )]
+    #[config_schema(doc_default = "on when `spec_type` is set, otherwise off")]
     pub spec_collapse: Option<Toggle<RawSpecCollapseSettings>>,
     /// Minimum uptime a fresh run must reach before another auto-restart
     /// may fire — the anti-flap cooldown.
-    #[config_schema(duration, effective_default = crate::docs::DEFAULT_AUTO_RESTART_MIN_UPTIME_MS)]
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_MIN_UPTIME_MS)]
     pub min_uptime: Option<String>,
     /// How many auto-restarts within [`Self::flap_window`] are tolerated
     /// before the service is disabled with `AutoRestartLoop` instead of
     /// restarted again.
-    #[config_schema(effective_default = crate::docs::DEFAULT_AUTO_RESTART_MAX_RESTARTS)]
+    #[config_schema(default = crate::docs::DEFAULT_AUTO_RESTART_MAX_RESTARTS)]
     pub max_restarts: Option<u32>,
     /// Sliding window over which [`Self::max_restarts`] is counted.
-    #[config_schema(duration, effective_default = crate::docs::DEFAULT_AUTO_RESTART_FLAP_WINDOW_MS)]
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_FLAP_WINDOW_MS)]
     pub flap_window: Option<String>,
 }
 
@@ -107,96 +102,91 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Toggle<T> {
     }
 }
 
+impl<T: ConfigSchema> ConfigSchema for Toggle<T> {
+    type Default = T::Default;
+    const TYPE: ConfigType = ConfigType::Toggle(&T::TYPE);
+}
+
 /// `[service.auto_restart.error_rate]` thresholds. Every field is optional
 /// and falls back to a built-in default during validation.
-#[derive(Debug, Default, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawErrorRateSettings {
     /// Rolling window over which the error rate is measured.
-    #[config_schema(duration, effective_default = crate::docs::DEFAULT_AUTO_RESTART_WINDOW_MS)]
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_WINDOW_MS)]
     pub window: Option<String>,
     /// Fraction of requests in the window that must be errors to trigger
     /// (0.0–1.0).
-    #[config_schema(effective_default = crate::docs::DEFAULT_AUTO_RESTART_MAX_ERROR_RATE)]
+    #[config_schema(default = crate::docs::DEFAULT_AUTO_RESTART_MAX_ERROR_RATE)]
     pub max_error_rate: Option<f64>,
     /// Minimum request count in the window before the ratio is trusted —
     /// stops a 2-of-2-failed service from restarting.
-    #[config_schema(effective_default = crate::docs::DEFAULT_AUTO_RESTART_MIN_REQUESTS)]
+    #[config_schema(default = crate::docs::DEFAULT_AUTO_RESTART_MIN_REQUESTS)]
     pub min_requests: Option<u32>,
     /// How often the watchdog queries the metrics store.
-    #[config_schema(duration, effective_default = crate::docs::DEFAULT_AUTO_RESTART_POLL_INTERVAL_MS)]
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_POLL_INTERVAL_MS)]
     pub poll_interval: Option<String>,
     /// Which HTTP statuses count as errors: `"5xx"` (server errors only,
     /// the default) or `"4xx+5xx"` (any status ≥ 400).
-    #[config_schema(effective_default = "5xx")]
+    #[config_schema(default = "5xx")]
     pub error_statuses: Option<SmolStr>,
 }
 
 /// `[service.auto_restart.ttft_stall]` settings. Only the timeout is tunable.
-#[derive(Debug, Default, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawTtftStallSettings {
     /// How long a request may stay in-flight with no response token before
     /// the service is restarted.
-    #[config_schema(duration, effective_default = crate::docs::DEFAULT_AUTO_RESTART_TTFT_STALL_MS)]
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_TTFT_STALL_MS)]
     pub timeout: Option<String>,
 }
 
 /// `[service.auto_restart.generation_stall]` settings.
-#[derive(Debug, Default, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawGenerationStallSettings {
     /// How long the child's progress counters may stay flat, with at least
     /// one request in flight, before the service is restarted.
-    #[config_schema(duration, effective_default = crate::docs::DEFAULT_AUTO_RESTART_GENERATION_STALL_MS)]
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_GENERATION_STALL_MS)]
     pub timeout: Option<String>,
     /// How often the child's `/metrics` endpoint is polled.
-    #[config_schema(duration, effective_default = crate::docs::DEFAULT_AUTO_RESTART_GENERATION_STALL_POLL_MS)]
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_GENERATION_STALL_POLL_MS)]
     pub poll_interval: Option<String>,
 }
 
 /// `[service.auto_restart.spec_collapse]` thresholds. Every field is
 /// optional and falls back to a built-in default during validation.
-#[derive(Debug, Default, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawSpecCollapseSettings {
     /// Rolling window over which draft acceptance is measured.
-    #[config_schema(duration, effective_default = crate::docs::DEFAULT_AUTO_RESTART_SPEC_COLLAPSE_WINDOW_MS)]
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_SPEC_COLLAPSE_WINDOW_MS)]
     pub window: Option<String>,
     /// Minimum count of drafted tokens in the window before an all-zero
     /// acceptance is trusted — stops a couple of unlucky short generations
     /// from restarting a healthy service. Tokens rather than requests: long
     /// generations arrive slowly but draft thousands of tokens each.
-    #[config_schema(effective_default = crate::docs::DEFAULT_AUTO_RESTART_SPEC_COLLAPSE_MIN_DRAFT_TOKENS)]
+    #[config_schema(default = crate::docs::DEFAULT_AUTO_RESTART_SPEC_COLLAPSE_MIN_DRAFT_TOKENS)]
     pub min_draft_tokens: Option<u64>,
     /// How often the watchdog queries the metrics store.
-    #[config_schema(duration, effective_default = crate::docs::DEFAULT_AUTO_RESTART_POLL_INTERVAL_MS)]
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_SPEC_COLLAPSE_POLL_MS)]
     pub poll_interval: Option<String>,
 }
 
 /// `[service.auto_restart.periodic]` settings.
-#[derive(Debug, Default, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawPeriodicSettings {
     /// How long a run may live before a periodic restart is due. Required
     /// when periodic is enabled.
-    #[config_schema(duration, doc_default = "required")]
+    #[config_schema(duration, doc_default = "*required*")]
     pub interval: Option<String>,
     /// When the interval elapses, how the restart is timed: `"immediate"`,
     /// `"on-idle"`, or `"on-request"` (the default).
-    #[config_schema(effective_default = "on-request")]
+    #[config_schema(default = "on-request")]
     pub mode: Option<SmolStr>,
 }
-/// The config-schema registry for this module (see `ananke-config-schema`).
-#[cfg(feature = "config-schema")]
-pub const SCHEMA_TYPES: &[ananke_config_schema::ConfigSpecRef] = &[
-    ananke_config_schema::ConfigSpecRef::Struct(SCHEMA_RAW_AUTO_RESTART),
-    ananke_config_schema::ConfigSpecRef::Struct(SCHEMA_RAW_ERROR_RATE_SETTINGS),
-    ananke_config_schema::ConfigSpecRef::Struct(SCHEMA_RAW_TTFT_STALL_SETTINGS),
-    ananke_config_schema::ConfigSpecRef::Struct(SCHEMA_RAW_GENERATION_STALL_SETTINGS),
-    ananke_config_schema::ConfigSpecRef::Struct(SCHEMA_RAW_SPEC_COLLAPSE_SETTINGS),
-    ananke_config_schema::ConfigSpecRef::Struct(SCHEMA_RAW_PERIODIC_SETTINGS),
-];
 
 #[cfg(test)]
 mod tests {

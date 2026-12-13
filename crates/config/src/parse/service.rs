@@ -2,14 +2,17 @@
 //! llama-cpp and command service variants, plus the shared accessors both
 //! variants expose through it.
 
+use ananke_config_schema::ConfigSchema;
 use serde::Deserialize;
 
-use crate::parse::{RawCommandService, RawLlamaCppService, RawServiceCommon};
+use crate::parse::{
+    DEFAULT_START_QUEUE_DEPTH, RawCommandService, RawLlamaCppService, RawServiceCommon,
+};
 
 /// Template-tagged service: the `template = "llama-cpp" | "command"` field
 /// selects a variant. Each variant flattens `RawServiceCommon` so all shared
 /// fields appear at the top level of the service table in TOML.
-#[derive(Debug, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
+#[derive(Debug, Deserialize, Clone, ConfigSchema)]
 #[serde(tag = "template", rename_all = "kebab-case")]
 pub enum RawService {
     /// Both variants are boxed: each inner struct flattens
@@ -48,18 +51,11 @@ impl RawService {
         }
     }
 
-    /// Return the start queue depth, falling back to the
-    /// `RawServiceCommon.start_queue_depth` effective default when unset.
+    /// Return the start queue depth, falling back to `DEFAULT_START_QUEUE_DEPTH`
+    /// when unset.
     pub fn start_queue_depth(&self) -> usize {
         self.common()
             .start_queue_depth
-            .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_START_QUEUE_DEPTH)
+            .unwrap_or(DEFAULT_START_QUEUE_DEPTH)
     }
 }
-
-/// The config-schema registry for this module (see `ananke-config-schema`).
-#[cfg(feature = "config-schema")]
-pub const SCHEMA_TYPES: &[ananke_config_schema::ConfigSpecRef] =
-    &[ananke_config_schema::ConfigSpecRef::Enum(
-        SCHEMA_RAW_SERVICE,
-    )];

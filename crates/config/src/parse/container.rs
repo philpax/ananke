@@ -3,17 +3,18 @@
 
 use std::collections::BTreeMap;
 
+use ananke_config_schema::ConfigSchema;
 use serde::Deserialize;
 use smol_str::SmolStr;
 
 /// `[service.container]` block. When present, the service runs inside a
 /// container rather than as a native host process. Legal on both
 /// `template = "llama-cpp"` and `template = "command"` services.
-#[derive(Debug, Default, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawContainerConfig {
     /// Container runtime: `"docker"` or `"podman"`. Defaults to `"docker"`.
-    #[config_schema(effective_default = "docker")]
+    #[config_schema(default = "docker")]
     pub runtime: Option<SmolStr>,
     /// Optional override for the runtime executable path. When absent,
     /// ananke uses the runtime name (`docker` or `podman`) and relies on
@@ -22,7 +23,7 @@ pub struct RawContainerConfig {
     #[config_schema(doc_default = "the runtime name")]
     pub runtime_executable: Option<String>,
     /// Required container image reference (e.g., `vllm/vllm-openai:v0.26.0`).
-    #[config_schema(validate_required)]
+    #[config_schema(doc_default = "*required*")]
     pub image: Option<String>,
     /// Replaces the image's ENTRYPOINT. ananke never derives one: without
     /// this the image's own entrypoint runs, and the rendered argv is
@@ -35,7 +36,7 @@ pub struct RawContainerConfig {
     /// Network mode: `"bridge"` (default) or `"host"`. Bridge mode publishes
     /// the service endpoint through a loopback-only port mapping; host mode
     /// binds directly on the host network with no port translation.
-    #[config_schema(effective_default = "bridge")]
+    #[config_schema(default = "bridge")]
     pub network: Option<SmolStr>,
     /// Container-side port for bridge networking. In bridge mode, ananke
     /// publishes `127.0.0.1:<ananke_private_port>:<container_port>`. Required
@@ -44,41 +45,35 @@ pub struct RawContainerConfig {
     pub container_port: Option<u16>,
     /// IPC namespace: `"private"` (default) or `"host"`. Host IPC shares
     /// the host's `/dev/shm`, which some GPU workloads require.
-    #[config_schema(effective_default = "private")]
+    #[config_schema(default = "private")]
     pub ipc: Option<SmolStr>,
     /// Optional CDI GPU device template. A value like `nvidia.com/gpu=${id}`
     /// expands once per GPU selected by ananke placement. Unset means no
     /// GPU injection.
-    #[config_schema(doc_default = "none")]
     pub gpu_device: Option<String>,
     /// Structured bind mounts. Each entry maps a host path to a container
     /// path. Llama-cpp typed path fields (`model`, `mmproj`, `draft_model`,
     /// `chat_template_file`) are automatically translated through matching
     /// mounts; opaque paths in `extra_args` are not.
-    #[config_schema(doc_default = "none")]
     pub mounts: Option<Vec<RawContainerMount>>,
     /// Additional port publications beyond the service endpoint. Only valid
     /// in bridge mode.
-    #[config_schema(doc_default = "none")]
     pub extra_publications: Option<Vec<RawPortPublication>>,
     /// Container-specific environment variables merged with the service's
     /// `env` map. The container does not inherit the daemon's environment
     /// implicitly.
-    #[config_schema(doc_default = "none")]
     pub env: Option<BTreeMap<String, String>>,
     /// Environment variables passed through from the host environment into
     /// the container. Unlike `env_inherit` (which copies the full daemon
     /// environment for native processes), this is an explicit allowlist.
-    #[config_schema(doc_default = "none")]
     pub env_passthrough: Option<Vec<String>>,
     /// User-defined labels merged with mandatory reserved labels. The entire
     /// `io.ananke.*` namespace is reserved and cannot be overridden.
-    #[config_schema(doc_default = "none")]
     pub labels: Option<BTreeMap<String, String>>,
 }
 
 /// A structured bind mount for container configuration.
-#[derive(Debug, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
+#[derive(Debug, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RawContainerMount {
     /// Absolute host path. Must exist at container creation time.
@@ -90,12 +85,11 @@ pub struct RawContainerMount {
     pub read_only: bool,
     /// Optional SELinux relabel policy: `"z"` (shared unconfined) or
     /// `"Z"` (private unconfined). Omitted means no relabeling.
-    #[config_schema(doc_default = "none")]
     pub selinux: Option<SmolStr>,
 }
 
 /// An additional port publication beyond the service endpoint.
-#[derive(Debug, Deserialize, Clone, ananke_config_schema::ConfigSchema)]
+#[derive(Debug, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RawPortPublication {
     /// Host IP to bind. Defaults to `"127.0.0.1"`.
@@ -117,14 +111,6 @@ fn default_host_ip() -> String {
 fn default_protocol() -> SmolStr {
     SmolStr::new("tcp")
 }
-
-/// The config-schema registry for this module (see `ananke-config-schema`).
-#[cfg(feature = "config-schema")]
-pub const SCHEMA_TYPES: &[ananke_config_schema::ConfigSpecRef] = &[
-    ananke_config_schema::ConfigSpecRef::Struct(SCHEMA_RAW_CONTAINER_CONFIG),
-    ananke_config_schema::ConfigSpecRef::Struct(SCHEMA_RAW_CONTAINER_MOUNT),
-    ananke_config_schema::ConfigSpecRef::Struct(SCHEMA_RAW_PORT_PUBLICATION),
-];
 
 #[cfg(test)]
 mod tests {

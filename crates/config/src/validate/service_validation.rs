@@ -11,7 +11,13 @@ use ananke_errors::ExpectedError;
 use tracing::warn;
 
 use crate::{
-    parse::RawService,
+    docs::{
+        DEFAULT_DRAIN_TIMEOUT_MS, DEFAULT_EXTENDED_STREAM_DRAIN_MS,
+        DEFAULT_HEALTH_PROBE_INTERVAL_MS, DEFAULT_HEALTH_TIMEOUT_MS, DEFAULT_IDLE_TIMEOUT_MS,
+        DEFAULT_MAX_REQUEST_DURATION_MS, DEFAULT_MIN_BORROWER_RUNTIME_MS, DEFAULT_SERVICE_PRIORITY,
+        DEFAULT_STOP_GRACE_MS,
+    },
+    parse::{RawHealth, RawService, RawServiceCommon, RawServiceDevices},
     validate::{
         AllocationMode, DaemonValidationCtx, DeviceSlot, Filters, HealthSettings, PlacementPolicy,
         ServiceConfig, ServiceValidationState, Template, TemplateConfig, build_ananke_metadata,
@@ -70,7 +76,7 @@ pub(crate) fn validate_service(
                 None,
                 None,
                 None,
-                crate::parse::EFFECTIVE_DEFAULT_RAW_ALLOCATION_MIN_BORROWER_RUNTIME,
+                DEFAULT_MIN_BORROWER_RUNTIME_MS,
             )
             .map_err(|e| fail(format!("service {name}: {e}")))?;
             (
@@ -93,7 +99,7 @@ pub(crate) fn validate_service(
                 .map(parse_duration_ms)
                 .transpose()
                 .map_err(|e| fail(format!("service {name} min_borrower_runtime: {e}")))?
-                .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_ALLOCATION_MIN_BORROWER_RUNTIME);
+                .unwrap_or(DEFAULT_MIN_BORROWER_RUNTIME_MS);
             let alloc = AllocationMode::from_parts(
                 Template::Command,
                 raw_alloc.mode.as_deref(),
@@ -188,7 +194,7 @@ pub(crate) fn validate_service(
     let gpu_allow = dev.gpu_allow.clone().unwrap_or_default();
     let gpu_headroom_mb = dev
         .gpu_headroom_mb
-        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_DEVICES_GPU_HEADROOM_MB);
+        .unwrap_or(RawServiceDevices::DEFAULT_GPU_HEADROOM_MB);
 
     let split_mode = dev.split.unwrap_or_default();
 
@@ -306,7 +312,7 @@ pub(crate) fn validate_service(
         http_path: match &health_raw.http {
             Some(s) if s.is_empty() => None,
             Some(s) => Some(s.clone()),
-            None => Some(crate::parse::EFFECTIVE_DEFAULT_RAW_HEALTH_HTTP.into()),
+            None => Some(RawHealth::DEFAULT_HTTP.into()),
         },
         timeout_ms: health_raw
             .timeout
@@ -315,7 +321,7 @@ pub(crate) fn validate_service(
                     .map_err(|e| fail(format!("service {name} health.timeout: {e}")))
             })
             .transpose()?
-            .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_HEALTH_TIMEOUT),
+            .unwrap_or(DEFAULT_HEALTH_TIMEOUT_MS),
         probe_interval_ms: health_raw
             .probe_interval
             .map(|s| {
@@ -323,13 +329,13 @@ pub(crate) fn validate_service(
                     .map_err(|e| fail(format!("service {name} health.probe_interval: {e}")))
             })
             .transpose()?
-            .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_HEALTH_PROBE_INTERVAL),
+            .unwrap_or(DEFAULT_HEALTH_PROBE_INTERVAL_MS),
     };
 
     let priority = common
         .priority
         .or(daemon.defaults.priority)
-        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_PRIORITY);
+        .unwrap_or(DEFAULT_SERVICE_PRIORITY);
     let idle_timeout_ms = common
         .idle_timeout
         .as_deref()
@@ -337,28 +343,28 @@ pub(crate) fn validate_service(
         .map(parse_duration_ms)
         .transpose()
         .map_err(|e| fail(format!("service {name} idle_timeout: {e}")))?
-        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_IDLE_TIMEOUT);
+        .unwrap_or(DEFAULT_IDLE_TIMEOUT_MS);
     let drain_timeout_ms = common
         .drain_timeout
         .as_deref()
         .map(parse_duration_ms)
         .transpose()
         .map_err(|e| fail(format!("service {name} drain_timeout: {e}")))?
-        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_DRAIN_TIMEOUT);
+        .unwrap_or(DEFAULT_DRAIN_TIMEOUT_MS);
     let stop_grace_ms = common
         .stop_grace
         .as_deref()
         .map(parse_duration_ms)
         .transpose()
         .map_err(|e| fail(format!("service {name} stop_grace: {e}")))?
-        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_STOP_GRACE);
+        .unwrap_or(DEFAULT_STOP_GRACE_MS);
     let extended_stream_drain_ms = common
         .extended_stream_drain
         .as_deref()
         .map(parse_duration_ms)
         .transpose()
         .map_err(|e| fail(format!("service {name} extended_stream_drain: {e}")))?
-        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_EXTENDED_STREAM_DRAIN);
+        .unwrap_or(DEFAULT_EXTENDED_STREAM_DRAIN_MS);
     let max_request_duration_ms = common
         .max_request_duration
         .as_deref()
@@ -366,7 +372,7 @@ pub(crate) fn validate_service(
         .map(parse_duration_ms)
         .transpose()
         .map_err(|e| fail(format!("service {name} max_request_duration: {e}")))?
-        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_MAX_REQUEST_DURATION);
+        .unwrap_or(DEFAULT_MAX_REQUEST_DURATION_MS);
 
     let mut filters = Filters::default();
     if let Some(raw_filters) = &common.filters {
@@ -390,7 +396,7 @@ pub(crate) fn validate_service(
                 .start_queue_depth
                 .map(|depth| depth as usize)
         })
-        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_START_QUEUE_DEPTH);
+        .unwrap_or(crate::parse::DEFAULT_START_QUEUE_DEPTH);
 
     let extra_args = common.extra_args.clone().unwrap_or_default();
     // extra_args_append is consumed into extra_args during merge for extending
@@ -404,7 +410,7 @@ pub(crate) fn validate_service(
     daemon.placeholder_checker.check_env(&name, "env", &env)?;
     let env_inherit = common
         .env_inherit
-        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_ENV_INHERIT);
+        .unwrap_or(RawServiceCommon::DEFAULT_ENV_INHERIT);
 
     // Allocate a private loopback port. Default is auto-assignment from
     // the daemon's pool; a command service may override with a fixed

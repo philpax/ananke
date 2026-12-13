@@ -11,7 +11,8 @@ use ananke_errors::ExpectedError;
 use smol_str::SmolStr;
 
 use crate::{
-    parse::RawConfig,
+    docs::DEFAULT_OPENAI_MAX_BODY_MB,
+    parse::{CpuConfig, DevicesConfig, OpenAiApiConfig, RawConfig},
     validate::{
         DaemonSettings, DeviceReserves, EffectiveConfig, NoopPlaceholderChecker,
         PlaceholderChecker, PrivatePortAllocator, PrivatePortRange, fail, parse_duration_ms,
@@ -73,12 +74,12 @@ pub fn validate_with_checks(
         .openai_api
         .listen
         .clone()
-        .unwrap_or_else(|| crate::parse::EFFECTIVE_DEFAULT_OPEN_AI_API_CONFIG_LISTEN.into());
+        .unwrap_or_else(|| crate::defaults::OPENAI_LISTEN.into());
 
     let openai_max_body_bytes = cfg
         .openai_api
         .max_body_mb
-        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_OPEN_AI_API_CONFIG_MAX_BODY_MB)
+        .unwrap_or(DEFAULT_OPENAI_MAX_BODY_MB)
         .saturating_mul(1024 * 1024)
         .min(usize::MAX as u64) as usize;
 
@@ -120,7 +121,10 @@ pub fn validate_with_checks(
             shutdown_timeout_ms,
             allow_external_management: cfg.daemon.allow_external_management,
             allow_external_services: cfg.daemon.allow_external_services,
-            openai_enabled: cfg.openai_api.enabled.unwrap_or(true),
+            openai_enabled: cfg
+                .openai_api
+                .enabled
+                .unwrap_or(OpenAiApiConfig::DEFAULT_ENABLED),
             openai_allow_cors: cfg.openai_api.allow_cors,
             openai_max_body_bytes,
         },
@@ -146,12 +150,12 @@ fn resolve_device_reserves(
     Ok(DeviceReserves {
         default_gpu_mb: dev
             .default_gpu_reserved_mb
-            .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_DEVICES_CONFIG_DEFAULT_GPU_RESERVED_MB),
+            .unwrap_or(DevicesConfig::DEFAULT_DEFAULT_GPU_RESERVED_MB),
         per_gpu_mb,
         cpu_bytes: dev
             .cpu
             .reserved_gb
-            .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_CPU_CONFIG_RESERVED_GB)
+            .unwrap_or(CpuConfig::DEFAULT_RESERVED_GB)
             .saturating_mul(1024 * 1024 * 1024),
     })
 }
