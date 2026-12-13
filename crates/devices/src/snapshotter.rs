@@ -196,6 +196,10 @@ fn sample(probe: &Option<Arc<dyn GpuProbe>>, proc: &dyn ProcFs) -> DeviceSnapsho
                         id: info.id,
                         name: info.name,
                         total_bytes: mem.as_ref().map(|m| m.total_bytes).unwrap_or(0),
+                        driver_reserved_bytes: mem
+                            .as_ref()
+                            .map(|m| m.driver_reserved_bytes)
+                            .unwrap_or(0),
                         free_bytes: mem.as_ref().map(|m| m.free_bytes).unwrap_or(0),
                     }
                 })
@@ -244,6 +248,7 @@ mod tests {
                 id: 0,
                 name: "Test".into(),
                 total_bytes: 24 * 1024 * 1024 * 1024,
+                driver_reserved_bytes: 0,
             },
             free_bytes: 20 * 1024 * 1024 * 1024,
             processes: Vec::new(),

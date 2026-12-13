@@ -108,7 +108,7 @@ reserved_gb = 8
 | --- | --- | --- | --- |
 | `gpu_ids` | array of u32 | all visible GPUs | Only probe these GPUs. |
 | `gpu_reserved_mb` | map string → u64 | empty | Per-GPU VRAM reserve (MiB), keyed by GPU id string. |
-| `default_gpu_reserved_mb` | u64 | `0` | VRAM (MiB) kept free on every GPU that lacks a `gpu_reserved_mb` entry. |
+| `default_gpu_reserved_mb` | u64 | `0` | VRAM (MiB) kept free on every GPU that lacks a `gpu_reserved_mb` entry. The memory the driver reserves for itself is already excluded from a GPU's capacity, so this does not need to allow for it. |
 | `cpu` | table | none | Host RAM settings. |
 
 `[devices.cpu]` fields:

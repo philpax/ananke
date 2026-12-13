@@ -17,6 +17,7 @@ async fn api_devices_reflects_snapshot() {
             id: 0,
             name: "RTX 3090".into(),
             total_bytes: 24 * 1024 * 1024 * 1024,
+            driver_reserved_bytes: 0,
             free_bytes: 20 * 1024 * 1024 * 1024,
         }],
         cpu: Some(CpuSnapshot {

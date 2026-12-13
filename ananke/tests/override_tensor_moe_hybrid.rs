@@ -57,6 +57,7 @@ fn override_tensor_rules_propagate_to_command_args() {
             id: 0,
             name: "GPU 0".into(),
             total_bytes: 24 * 1024 * 1024 * 1024,
+            driver_reserved_bytes: 0,
             free_bytes: 24 * 1024 * 1024 * 1024,
         }],
         cpu: None,
@@ -128,6 +129,7 @@ fn auto_expert_offload_emits_n_cpu_moe_under_hybrid() {
             id: 0,
             name: "GPU 0".into(),
             total_bytes: 24 * 1024 * 1024 * 1024,
+            driver_reserved_bytes: 0,
             free_bytes: 1024 * 1024 * 1024,
         }],
         cpu: Some(CpuSnapshot {

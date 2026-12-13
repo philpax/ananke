@@ -111,16 +111,17 @@ impl<'a> Packer<'a> {
         // currently holds a pledge.
         let optimistic_remaining = matches!(mode, PackMode::Optimistic | PackMode::Demand);
         let mut allowed_gpus = allowed_gpu_list(placement, snapshot);
-        // Sort by descending pledge-book headroom (total - already committed)
-        // so the GPU with the fewest active reservations is tried first. Using
-        // the pledge book rather than nvml_free avoids letting driver-level
-        // VRAM fluctuations (which vary by CUDA init order even on a fresh
-        // boot) influence which GPU becomes the primary for a new model.
+        // Sort by descending pledge-book headroom (installed - already
+        // committed) so the GPU with the fewest active reservations is tried
+        // first. Using the pledge book and the installed size, rather than
+        // nvml_free or the usable capacity, avoids letting driver-level VRAM
+        // fluctuations (which vary by CUDA init order even on a fresh boot)
+        // influence which GPU becomes the primary for a new model.
         allowed_gpus.sort_by_key(|gpu| {
             let slot = DeviceSlot::Gpu(*gpu);
-            let total = snapshot.total_bytes(&slot).unwrap_or(0);
+            let installed = snapshot.installed_gpu_bytes(*gpu).unwrap_or(0);
             let pledged = sum_reserved(reserved, &slot, &placement.name);
-            Reverse(total.saturating_sub(pledged))
+            Reverse(installed.saturating_sub(pledged))
         });
         // Demand forces CPU spill on regardless of policy: the surplus of a
         // model too large for the GPUs has to land *somewhere* for the total to

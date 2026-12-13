@@ -117,7 +117,9 @@ pub struct DevicesConfig {
     #[serde(default)]
     #[config_schema(doc_default = "empty")]
     pub gpu_reserved_mb: BTreeMap<String, u64>,
-    /// VRAM (MiB) kept free on every GPU that lacks a `gpu_reserved_mb` entry.
+    /// VRAM (MiB) kept free on every GPU that lacks a `gpu_reserved_mb` entry. The
+    /// memory the driver reserves for itself is already excluded from a GPU's
+    /// capacity, so this does not need to allow for it.
     #[serde(default)]
     #[config_schema(default = 0)]
     pub default_gpu_reserved_mb: Option<u64>,

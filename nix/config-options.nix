@@ -38,7 +38,7 @@ let
   DevicesConfig = table {
     gpu_ids = optional (types.listOf types.ints.u32) "Only probe these GPUs.";
     gpu_reserved_mb = optional (types.attrsOf types.ints.unsigned) "Per-GPU VRAM reserve (MiB), keyed by GPU id string.";
-    default_gpu_reserved_mb = optional types.ints.unsigned "VRAM (MiB) kept free on every GPU that lacks a `gpu_reserved_mb` entry.";
+    default_gpu_reserved_mb = optional types.ints.unsigned "VRAM (MiB) kept free on every GPU that lacks a `gpu_reserved_mb` entry. The memory the driver reserves for itself is already excluded from a GPU's capacity, so this does not need to allow for it.";
     cpu = optional CpuConfig "Host RAM settings.";
   };
   EstimationConfig = table {

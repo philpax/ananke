@@ -50,6 +50,7 @@ fn one_24g_gpu(free_bytes: u64) -> SharedSnapshot {
             id: 1,
             name: "GPU 1".into(),
             total_bytes: 24 * 1024 * 1024 * 1024,
+            driver_reserved_bytes: 0,
             free_bytes,
         }],
         cpu: None,
