@@ -1,92 +1,59 @@
-# The ananke package: daemon + CLI in one derivation.
-#
-# The frontend is built out-of-band and dropped into `frontend/dist` before
-# the Rust build: `ananke/build.rs` normally shells out to npm, which the
-# sandbox forbids, so we set `ANANKE_SKIP_FRONTEND_BUILD=1` and copy the
-# frontend derivation's `dist/` where `rust-embed` expects it.
-#
-# Only `-p ananke -p anankectl` are built — the calibration crates are
-# excluded on purpose (they are not shipped, and keeping them out keeps the
-# closure smaller).
-
-{ pkgs, lib, version, src }:
+{ pkgs }:
 
 let
-  # The service ships the stable toolchain; the devShell's nightly is separate.
+  inherit (pkgs) lib;
+  inherit (lib.importTOML ../Cargo.toml) workspace;
+  inherit (workspace.package) version;
+
+  toolchain = pkgs.rust-bin.stable.latest.minimal;
   rustPlatform = pkgs.makeRustPlatform {
-    cargo = pkgs.rust-bin.stable.latest.cargo;
-    rustc = pkgs.rust-bin.stable.latest.rust;
+    cargo = toolchain;
+    rustc = toolchain;
   };
 
-  # Frontend-only source: `buildNpmPackage` unpacks a directory source as the
-  # package root, so a `sourceRoot` into the repo tree does not work here.
-  frontendSrc = lib.cleanSourceWith {
-    src = ../frontend;
-    filter = path: _type:
-      let base = baseNameOf path;
-      in base != "node_modules" && base != "dist";
-  };
-
+  # The lockfiles carry every hash the two builds need, so a dependency or
+  # version bump has nothing to update here.
   frontend = pkgs.buildNpmPackage {
     pname = "ananke-frontend";
     inherit version;
-    src = frontendSrc;
-
+    src = ../frontend;
+    nodejs = pkgs.nodejs_24;
+    npmDeps = pkgs.importNpmLock { npmRoot = ../frontend; };
+    npmConfigHook = pkgs.importNpmLock.npmConfigHook;
     # Matches ananke/build.rs and the release workflow.
     npmFlags = [ "--legacy-peer-deps" ];
-    npmDepsHash = "sha256-93Au1zwoy8Pl6YjyM1Tm7y6orPbc8OvGG4e0ydIXqSQ=";
-
-    installPhase = ''
-      runHook preInstall
-      mkdir -p $out
-      cp -r dist $out/dist
-      runHook postInstall
-    '';
+    installPhase = "cp -r dist $out";
   };
 
-  pkg = rustPlatform.buildRustPackage (finalAttrs: {
+  ananke = rustPlatform.buildRustPackage {
     pname = "ananke";
-    inherit version src;
-
+    inherit version;
+    src = ../.;
+    cargoLock.lockFile = ../Cargo.lock;
     cargoBuildFlags = [ "-p" "ananke" "-p" "anankectl" ];
-    cargoHash = "sha256-SZABU7nx1c8G9/vFeew16dzUX7KJixTkNEUbboCNSTE=";
 
-    # build.rs would otherwise shell out to npm; the frontend is already
-    # built above and copied into place by preBuild.
+    # ananke/build.rs runs npm, which the sandbox has no network for.
     env.ANANKE_SKIP_FRONTEND_BUILD = "1";
-
-    # The cargo setup hook adds `cargoUseSystemLibs` to preConfigure by
-    # default, which exports LIBSQLITE3_SYS_USE_PKG_CONFIG=1 — that flips
-    # libsqlite3-sys off its `bundled` amalgamation build and onto the
-    # system-sqlite path, which the sandbox does not have. The workspace
-    # deliberately ships the bundled SQLite; honour that.
+    preBuild = "cp -r ${frontend} frontend/dist";
+    # The workspace builds SQLite from source, and the sandbox has no other.
     dontCargoUseSystemLibs = true;
-
-    nativeBuildInputs = [ pkgs.pkg-config ];
-    buildInputs = [ pkgs.openssl ];
-
-    preBuild = ''
-      cp -r ${frontend}/dist frontend/dist
-    '';
-
-    # CI owns testing; the sandbox has no network for doCheck's fixtures.
+    # CI runs the tests.
     doCheck = false;
 
     meta = {
       description = "A GPU/CPU-aware model proxy daemon for LLMs and other AI tools";
-      mainProgram = "ananke";
       homepage = "https://github.com/philpax/ananke";
       license = lib.licenses.mit;
-      platforms = [ "x86_64-linux" "aarch64-linux" ];
+      mainProgram = "ananke";
+      platforms = lib.platforms.linux;
     };
-  });
+  };
 in
 {
-  default = pkg;
-
-  # `nix run .#anankectl` must resolve to the CLI; `meta.mainProgram` is
-  # per-derivation and pinned to the daemon, so the alias is a wrapper.
+  default = ananke;
+  # For `nix run .#anankectl`: a package has one main program, and the daemon
+  # is this one's.
   anankectl = pkgs.writeShellScriptBin "anankectl" ''
-    exec ${pkg}/bin/anankectl "$@"
+    exec ${ananke}/bin/anankectl "$@"
   '';
 }
