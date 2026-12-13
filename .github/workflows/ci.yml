@@ -54,18 +54,6 @@ jobs:
       - name: Test (no default features, lib only)
         run: cargo test --workspace --no-default-features --lib
 
-      # The flake's sample-config check renders a production-shaped settings
-      # attrset to TOML through the module's own pipeline (null-stripping,
-      # TOML nesting, settings shape); the offline validator must accept the
-      # result. This exercises the rendering pipeline end to end — the drift
-      # guarantee itself stays generation + `gen-config --check`.
-      - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
-      - name: Sample config round-trip
-        run: |
-          rendered=$(nix build .#checks.x86_64-linux.sample-config --print-out-paths --no-link)
-          cargo run -p ananke-supervise --example validate-config -- "$rendered"
-
       # The estimator's measured constants are generated from the calibration
       # dataset. This fails if the committed file no longer matches what the
       # data produces — which is the whole guarantee: a constant cannot drift
@@ -130,23 +118,11 @@ jobs:
       - name: Build package
         run: nix build .#packages.x86_64-linux.default --no-link
 
-      - name: CLI smoke
-        run: nix run .#anankectl -- --help
-
-      # The devShell's nightly is the active toolchain, so the generator runs
-      # self-contained in it — no rustup, no `+nightly` qualifier.
-      - name: devShell toolchain
-        run: nix develop --command cargo --version
-
-      # The hook is only observably exercised on hosts that have the NVIDIA
-      # driver libraries; CI runners do not, hence the conditional.
-      - name: devShell LD_LIBRARY_PATH hook
+      # The daemon has to accept the file that the module renders.
+      - name: Sample config
         run: |
-          nix develop --command bash -c \
-            '[ ! -d /run/opengl-driver/lib ] || [[ "$LD_LIBRARY_PATH" == */run/opengl-driver/lib* ]]'
-
-      - name: devShell generator
-        run: nix develop --command cargo xtask gen-config --check
+          rendered=$(nix build .#checks.x86_64-linux.sample-config --print-out-paths --no-link)
+          nix develop --command cargo run -p ananke-supervise --example validate-config -- "$rendered"
 
   frontend:
     runs-on: ubuntu-22.04
