@@ -1,51 +1,34 @@
 # Development shell for the ananke repo.
 #
-# Provides a nightly Rust toolchain (the workspace's formatter requires
-# nightly; `cargo xtask gen-config` runs on stable), the
-# rest of the toolchain, plus an LD_LIBRARY_PATH that exposes
+# Provides the toolchain plus a LD_LIBRARY_PATH that exposes
 # `libnvidia-ml.so`, which `nvml-wrapper` needs to dlopen at runtime.
 # On NixOS the driver libraries live under /run/opengl-driver/lib rather
 # than a distro-standard /usr/lib path, so a plain `cargo run` against
 # `target/release/ananke` fails NVML init without this shell. Enter with
 # `nix develop` from the repo root.
 #
-# Deployment (systemd unit, package, etc.) lives in nix/modules/default.nix
-# — this shell is strictly for local dev + calibration runs.
+# Deployment (systemd unit, package, etc.) lives in `nix/modules` and
+# `nix/packages.nix`. This shell is strictly for local dev + calibration runs.
 
 { pkgs }:
 
-let
-  # The overlay-recommended floating-nightly selector. Deliberately not
-  # `nightly.latest.default`, which hard-fails evaluation on dates where a
-  # component is missing; the flake.lock overlay rev still pins which
-  # nightlies are available.
-  rustNightly = pkgs.rust-bin.selectLatestNightlyWith (toolchain:
-    toolchain.default.override {
-      extensions = [ "rust-analyzer" "rust-src" ];
-    });
-in
 pkgs.mkShell {
-  nativeBuildInputs = [
-    rustNightly
-    pkgs.pkg-config
-  ];
-
-  buildInputs = [
-    pkgs.openssl
-  ];
-
-  # Stress + calibration scripts run through uv. Node matches CI (Node 24)
-  # so `npm run gen-types` and friends work inside the shell.
+  # Stress + calibration scripts run through uv.
   #
   # We deliberately don't pull in llama.cpp here — on NixOS it's installed
   # system-wide (e.g. via the graphics module), and the daemon + calibration
   # harness spawn whichever `llama-server` is first on PATH. Adding a pinned
   # copy from nixpkgs would often diverge from the system GPU driver's CUDA
   # version, which is worse than "use what the host has".
-  packages = [
-    pkgs.uv
-    pkgs.python312
-    pkgs.nodejs_24
+  packages = with pkgs; [
+    # Nightly because rustfmt.toml uses options that stable ignores. This picks
+    # the newest one that has every component.
+    (rust-bin.selectLatestNightlyWith (toolchain: toolchain.default.override {
+      extensions = [ "rust-analyzer" "rust-src" ];
+    }))
+    nodejs_24
+    uv
+    python312
   ];
 
   shellHook = ''
