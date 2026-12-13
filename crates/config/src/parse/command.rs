@@ -17,36 +17,33 @@ pub struct RawCommandService {
     /// Fields shared with every template variant, flattened at top level.
     #[serde(flatten)]
     pub common: RawServiceCommon,
-    /// argv to execute. Required; emptiness is caught by the validator.
+    /// argv to execute. Accepts placeholders (see below).
     #[config_schema(doc_default = "*required*")]
     pub command: Option<Vec<String>>,
-    /// Working directory the child is started in.
+    /// Working directory for the spawned process.
     pub workdir: Option<PathBuf>,
-    /// How much memory the allocator reserves for this service.
+    /// Memory reservation (see [Resource Allocation](#resource-allocation)).
+    /// Required for command services.
     pub allocation: Option<RawAllocation>,
-    /// Upstream port ananke's reverse proxy should forward to. When
-    /// absent, ananke picks one from the daemon's private-port pool and
-    /// substitutes it into `command` / `env` via the `${port}`
-    /// placeholder. Set it explicitly when the external service binds a
-    /// fixed port (e.g. a docker container exposing 18188 on the host).
+    /// Upstream port ananke's reverse proxy should forward to. When absent, ananke
+    /// picks one from the daemon's private-port pool and substitutes it into
+    /// `command`/`env` via the `${port}` placeholder. Set explicitly when the
+    /// external service binds a fixed port (e.g. a docker container exposing 18188
+    /// on the host).
     #[config_schema(doc_default = "auto-assigned")]
     pub private_port: Option<u16>,
-    /// Optional argv run at drain time after SIGTERM-then-SIGKILL
-    /// completes. Useful for external services that don't stop via
-    /// signal — e.g. a docker-run wrapper where SIGTERM reaches the
-    /// host shell but the container needs an explicit `docker stop`.
-    /// Accepts the same placeholder substitutions as `command`.
-    /// Rejected when `[service.container]` is present because native
-    /// runtime cleanup replaces it.
+    /// Optional argv run at drain time after SIGTERM-then-SIGKILL completes. Useful
+    /// for external services that don't stop via signal - e.g. a docker-run wrapper
+    /// where SIGTERM reaches the host shell but the container needs an explicit
+    /// `docker stop`. Accepts the same placeholder substitutions as `command`.
+    /// Rejected alongside `[service.container]`, whose runtime does its own
+    /// cleanup.
     pub shutdown_command: Option<Vec<String>>,
-    /// Opt the command service into the OpenAI-compatible multiplexer.
-    /// When present, the service shows up in `/v1/models` and accepts
-    /// `/v1/chat/completions` and friends; the multiplexer rewrites the
-    /// JSON `model` field to `upstream_model` before forwarding to the
-    /// service's private port.
+    /// Opt the service into the OpenAI-compatible multiplexer (see [OpenAI
+    /// Proxy](#openai-proxy)).
     pub openai_proxy: Option<RawOpenAiProxy>,
-    /// Container configuration for Docker/Podman workloads. When present,
-    /// the service runs inside a container rather than as a native process.
+    /// Run the service in a container (see [Container
+    /// Workloads](#container-workloads)).
     pub container: Option<RawContainerConfig>,
 }
 
@@ -56,9 +53,8 @@ pub struct RawCommandService {
 #[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawOpenAiProxy {
-    /// Model name passed to the upstream's OpenAI API. The service's
-    /// `name` is what clients see; this is what ananke writes into the
-    /// JSON `model` field before forwarding. Required; the validator
-    /// rejects an empty/missing value.
+    /// Model name the upstream server was started with (e.g. via
+    /// `--served-model-name`). ananke rewrites the JSON `model` field to this value
+    /// before forwarding.
     pub upstream_model: Option<SmolStr>,
 }

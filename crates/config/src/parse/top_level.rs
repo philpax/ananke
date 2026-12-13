@@ -14,22 +14,26 @@ use crate::parse::{RawAutoRestart, RawService};
 #[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawAllocation {
-    /// Allocation mode: `"static"` (default) or `"dynamic"`.
+    /// `"static"` or `"dynamic"`. Required on every `command` service. Optional on
+    /// a `llama-cpp` one, where it replaces the estimator entirely — the only way
+    /// to place a model whose architecture ananke does not recognise.
     #[config_schema(doc_default = "*required* (command only)")]
     pub mode: Option<SmolStr>,
-    /// Static allocation only: the reservation in GiB. Lands on whichever
-    /// device the service is placed on — host RAM for a cpu-only command
-    /// service, VRAM otherwise — hence the device-neutral name. `vram_gb` is
-    /// accepted as a device-specific alias.
+    /// `static` only. Memory to reserve, in GiB — host RAM for a cpu-only service,
+    /// VRAM otherwise. Required for `static`. Accepted as `vram_gb` for pre-rename
+    /// configs.
     #[serde(alias = "vram_gb")]
     pub reserve_gb: Option<f32>,
-    /// Dynamic allocation only: the minimum reservation in GiB.
+    /// `dynamic` only. Minimum reservation in GiB. Required for `dynamic`. Accepted
+    /// as `min_vram_gb` for pre-rename configs.
     #[serde(alias = "min_vram_gb")]
     pub min_reserve_gb: Option<f32>,
-    /// Dynamic allocation only: the maximum reservation in GiB.
+    /// `dynamic` only. Maximum reservation in GiB. Required for `dynamic`; must be
+    /// > `min_reserve_gb`. Accepted as `max_vram_gb` for pre-rename configs.
     #[serde(alias = "max_vram_gb")]
     pub max_reserve_gb: Option<f32>,
-    /// Balloon resolver grace period (default 60s); dynamic only.
+    /// `dynamic` only. Balloon resolver grace period: minimum runtime a borrower
+    /// must accumulate before it may be fast-killed.
     #[config_schema(duration, default = crate::docs::DEFAULT_MIN_BORROWER_RUNTIME_MS)]
     pub min_borrower_runtime: Option<String>,
 }
@@ -60,43 +64,36 @@ pub struct RawConfig {
 #[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DaemonConfig {
-    /// Address the management API listens on.
+    /// Bind address for the management API. Non-loopback requires
+    /// `allow_external_management = true`.
     #[serde(default = "default_management_listen")]
     pub management_listen: String,
-    /// Directory for the SQLite store and other persistent state.
+    /// Directory for the SQLite database and runtime state.
     #[config_schema(doc_default = "`$XDG_DATA_HOME/ananke` (or `~/.local/share/ananke`)")]
     pub data_dir: Option<PathBuf>,
-    /// How long a service gets to drain before a forced shutdown.
+    /// Max time to wait for services to drain on daemon shutdown.
     #[serde(default = "default_shutdown_timeout")]
     #[config_schema(duration)]
     pub shutdown_timeout: String,
-    /// Bind the management API on 0.0.0.0 instead of 127.0.0.1. The API
-    /// is unauthenticated, so this is only safe on a trusted network.
+    /// Must be `true` when `management_listen` is non-loopback. The management API
+    /// is unauthenticated, so only set this on a trusted network.
     #[serde(default)]
     pub allow_external_management: bool,
-    /// Bind per-service reverse proxies on 0.0.0.0 instead of 127.0.0.1
-    /// so direct hits to `<host>:<svc.port>` reach them over the network.
-    /// The OpenAI multiplexed endpoint on `openai_api.listen` always
-    /// honours its own bind address; this controls only the per-service
-    /// proxies (one port per `[[service]]`). Same security posture as
-    /// `allow_external_management`: unauthenticated, trust the perimeter.
+    /// Bind per-service reverse proxies on `0.0.0.0` instead of `127.0.0.1`.
+    /// Controls only the per-service proxies, not the OpenAI multiplexer (which
+    /// honours `openai_api.listen`).
     #[serde(default)]
     pub allow_external_services: bool,
-    /// Inclusive lower bound of the loopback port range handed out to
-    /// llama-server children for their private listener. Default: 40000.
+    /// Inclusive lower bound of the loopback port range handed to llama-server
+    /// children for their private listener.
     #[config_schema(default = crate::docs::DEFAULT_PRIVATE_PORT_START)]
     pub private_port_start: Option<u16>,
-    /// Inclusive upper bound of the private-listener port range. Default:
-    /// 59999. Override (together with `private_port_start`) when another
-    /// process on the host occupies the default window.
+    /// Inclusive upper bound of the private-listener port range. Override when
+    /// another process occupies the default window.
     #[config_schema(default = crate::docs::DEFAULT_PRIVATE_PORT_END)]
     pub private_port_end: Option<u16>,
-    /// Path (or `$PATH` lookup name) of the llama-server executable used
-    /// when spawning llama-cpp services. Defaults to `"llama-server"`
-    /// (looked up on `$PATH`). A per-service `llama_server` field
-    /// overrides this. Useful when the llama-server binary lives outside
-    /// `$PATH`, or when operators wrap it in a container/script that
-    /// still accepts llama-server's CLI.
+    /// Default llama-server executable for every llama-cpp service. Overridable
+    /// per-service.
     #[config_schema(doc_default = "`llama-server` (from `$PATH`)")]
     pub llama_server: Option<PathBuf>,
 }
@@ -113,19 +110,19 @@ fn default_shutdown_timeout() -> String {
 #[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DevicesConfig {
-    /// GPU indices the daemon is allowed to use; unset means all visible.
+    /// Only probe these GPUs.
     #[serde(default)]
     #[config_schema(doc_default = "all visible GPUs")]
     pub gpu_ids: Option<Vec<u32>>,
-    /// Per-GPU reserved memory (MiB) that placement must keep free.
+    /// Per-GPU VRAM reserve (MiB), keyed by GPU id string.
     #[serde(default)]
     #[config_schema(doc_default = "empty")]
     pub gpu_reserved_mb: BTreeMap<String, u64>,
-    /// Reserved memory (MiB) applied to GPUs without an explicit entry.
+    /// VRAM (MiB) kept free on every GPU that lacks a `gpu_reserved_mb` entry.
     #[serde(default)]
     #[config_schema(default = 0)]
     pub default_gpu_reserved_mb: Option<u64>,
-    /// Host-side placement settings.
+    /// Host RAM settings.
     #[serde(default)]
     pub cpu: CpuConfig,
 }
@@ -134,7 +131,9 @@ pub struct DevicesConfig {
 #[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CpuConfig {
-    /// Host RAM (GiB) kept free when a cpu-only service is running.
+    /// Host RAM (GiB) the daemon keeps free. Bounds how much expert weight a hybrid
+    /// MoE service may offload to the CPU; a placement that would exceed it is
+    /// rejected.
     #[serde(default)]
     #[config_schema(default = 0)]
     pub reserved_gb: Option<u64>,
@@ -144,26 +143,23 @@ pub struct CpuConfig {
 #[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OpenAiApiConfig {
-    /// Bind address for the multiplexed OpenAI endpoint.
+    /// Bind address for the OpenAI-compatible API.
     #[config_schema(default = crate::defaults::OPENAI_LISTEN)]
     pub listen: Option<String>,
-    /// Whether the multiplexed OpenAI endpoint is enabled at all.
+    /// Set to `false` to disable the OpenAI API entirely.
     #[serde(default)]
     #[config_schema(default = true)]
     pub enabled: Option<bool>,
-    /// Maximum wall-clock time for a request routed through this endpoint.
+    /// Max wall-clock duration per proxied request, for services that do not set
+    /// their own.
     #[config_schema(duration, default = crate::docs::DEFAULT_MAX_REQUEST_DURATION_MS)]
     pub max_request_duration: Option<String>,
-    /// Allow cross-origin requests from browsers. Defaults to `true`
-    /// since ananke is unauthenticated and designed for trusted-network
-    /// deployment; operators who want to block browser-based access to
-    /// the OpenAI API can set `allow_cors = false`.
+    /// Allow cross-origin requests from browsers. Set to `false` to block
+    /// browser-based access.
     #[serde(default = "default_true")]
     pub allow_cors: bool,
-    /// Maximum request body size for the OpenAI endpoints, in mebibytes.
-    /// Vision requests carry base64-encoded images that routinely exceed
-    /// axum's 2 MiB default body limit, so ananke's default is generous.
-    /// Raise it if a single request carries very large or many images.
+    /// Max request body size in MiB. Raise for large or many images (vision
+    /// payloads are base64-encoded).
     #[config_schema(default = crate::docs::DEFAULT_OPENAI_MAX_BODY_MB)]
     pub max_body_mb: Option<u64>,
 }
@@ -172,18 +168,18 @@ pub struct OpenAiApiConfig {
 #[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DefaultsConfig {
-    /// Default idle timeout for services that do not set one.
+    /// Default idle timeout for on-demand services.
     #[config_schema(duration, default = crate::docs::DEFAULT_IDLE_TIMEOUT_MS)]
     pub idle_timeout: Option<String>,
-    /// Default start priority for services that do not set one.
+    /// Default eviction priority (higher wins eviction contests).
     #[config_schema(default = crate::docs::DEFAULT_SERVICE_PRIORITY)]
     pub priority: Option<u8>,
-    /// Default start-queue capacity for services that do not set one.
+    /// Default concurrency cap on pending start requests waiting for the same
+    /// supervisor before they are rejected with `QueueFull`.
     #[config_schema(default = crate::docs::DEFAULT_START_QUEUE_DEPTH as u32)]
     pub start_queue_depth: Option<u32>,
-    /// Fleet-wide default auto-restart policy, applied to any service that
-    /// does not set its own `[service.auto_restart]` block. See
-    /// [`RawAutoRestart`].
+    /// Default [auto-restart](#auto-restart) policy, for services without an
+    /// `auto_restart` block of their own.
     pub auto_restart: Option<RawAutoRestart>,
 }
 
