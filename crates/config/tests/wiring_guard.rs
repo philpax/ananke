@@ -593,6 +593,6 @@ port = 11435
 fn cache_ram_fallbacks_agree() {
     assert_eq!(
         ananke_config::parse::EFFECTIVE_DEFAULT_RAW_LLAMA_CPP_SERVICE_CACHE_RAM_MB,
-        8192
+        ananke_tuning::DEFAULT_CACHE_RAM_MB
     );
 }

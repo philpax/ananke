@@ -103,8 +103,11 @@ pub struct RawLlamaCppService {
     /// holds serialized evicted prompts so a returning conversation skips
     /// reprocessing. Unset means llama.cpp's 8192 MiB default. The cap is
     /// always passed through explicitly so the reservation and the runtime
-    /// agree on the same number; `0` disables the cache.
-    #[config_schema(effective_default = 8192)]
+    /// agree on the same number; `0` disables the cache. The number itself
+    /// is the tuning JSON's `DEFAULT_CACHE_RAM_MB` policy constant, read
+    /// through the annotation so the config default and the estimator's
+    /// reservation fallback cannot drift apart.
+    #[config_schema(effective_default = ananke_tuning::DEFAULT_CACHE_RAM_MB)]
     pub cache_ram_mb: Option<u32>,
     /// Expose the Prometheus `/metrics` endpoint (`--metrics`).
     #[config_schema(

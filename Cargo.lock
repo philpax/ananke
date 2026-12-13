@@ -165,6 +165,7 @@ dependencies = [
  "ananke-gguf",
  "ananke-time",
  "arc-swap",
+ "ananke-tuning",
  "base64 0.22.1",
  "notify",
  "parking_lot",

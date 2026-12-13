@@ -814,7 +814,7 @@
             cache_ram_mb = lib.mkOption {
               type = lib.types.nullOr lib.types.int;
               default = null;
-              description = "Host RAM cap for the server's prompt cache (`-cram`, MiB), which holds serialized evicted prompts so a returning conversation skips reprocessing. Unset means llama.cpp's 8192 MiB default. The cap is always passed through explicitly so the reservation and the runtime agree on the same number; `0` disables the cache.";
+              description = "Host RAM cap for the server's prompt cache (`-cram`, MiB), which holds serialized evicted prompts so a returning conversation skips reprocessing. Unset means llama.cpp's 8192 MiB default. The cap is always passed through explicitly so the reservation and the runtime agree on the same number; `0` disables the cache. The number itself is the tuning JSON's `DEFAULT_CACHE_RAM_MB` policy constant, read through the annotation so the config default and the estimator's reservation fallback cannot drift apart.";
             };
             metrics = lib.mkOption {
               type = lib.types.nullOr lib.types.bool;
