@@ -106,10 +106,6 @@ pub struct ConfigFieldSpec {
     pub flatten: bool,
     /// `#[config_schema(duration)]`: a duration-string field.
     pub duration: bool,
-    /// `#[config_schema(quoted_string)]`: a string default that renders
-    /// with embedded double quotes (enum-vocabulary strings), rather than
-    /// bare inside the backticks.
-    pub quoted_string: bool,
     /// `None`, or `Some(note)` where `note` is the rendered fragment after
     /// `*required*` (the empty string for a plain `*required*`).
     pub validate_required: Option<&'static str>,
@@ -155,7 +151,8 @@ pub struct ConfigEnumSpec {
     pub kind: ConfigEnumKind,
 }
 
-/// Tagged (discriminated by `tag`) or untagged.
+/// Tagged (discriminated by `tag`), untagged, or plain (variant names
+/// after `rename_all`, with no payload).
 #[derive(Debug, PartialEq)]
 pub enum ConfigEnumKind {
     Tagged {
@@ -163,6 +160,11 @@ pub enum ConfigEnumKind {
         variants: &'static [ConfigVariant],
     },
     Untagged {
+        variants: &'static [ConfigVariant],
+    },
+    /// A payload-free enum spelled as a bare string (`"layer"`): every
+    /// variant is a unit variant and the label is the wire spelling.
+    Plain {
         variants: &'static [ConfigVariant],
     },
 }
@@ -175,6 +177,8 @@ pub struct ConfigVariant {
     /// The serde tag label (`rename_all` applied; tagged enums only — the
     /// Rust name otherwise).
     pub label: &'static str,
+    /// True when this variant carries `#[default]` (plain enums only).
+    pub is_default: bool,
     /// The struct payload's spec; `Box<T>` is peeled. `None` for unit and
     /// scalar-payload variants.
     pub payload: Option<&'static ConfigStructSpec>,

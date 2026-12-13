@@ -10,7 +10,7 @@ path = "src/lib.rs"
 
 [dependencies]
 ananke-config-schema.workspace = true
-ananke-api.workspace = true
+ananke-api = { workspace = true, features = ["config-schema"] }
 ananke-errors.workspace = true
 ananke-events.workspace = true
 ananke-fs.workspace = true

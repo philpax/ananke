@@ -175,6 +175,10 @@ fn simple_repr(model: &WireModel, ty: &WireType) -> Result<Option<String>, Error
                     }
                     Ok(Some(format!("lib.types.oneOf [ {} ]", parts.join(" "))))
                 }
+                // A plain enum is a string in the config file; the Nix option
+                // keeps the loose `str` type (the daemon rejects unknown
+                // spellings at parse time), matching the pre-typed golden.
+                WireEnumKind::Plain { .. } => Ok(Some("lib.types.str".to_string())),
                 WireEnumKind::Tagged { .. } => Ok(None),
             }
         }
@@ -199,8 +203,9 @@ fn emit_composite(
             if let WireEnumKind::Tagged { tag, variants, .. } = &e.kind {
                 emit_tagged_union(out, model, indent, e, tag, variants)?;
             }
-            // Untagged enums are single-line; `simple_repr` handles them, so
-            // reaching here with one means a non-simple payload slipped through.
+            // Untagged and plain enums are single-line; `simple_repr`
+            // handles them, so reaching here with one means a non-simple
+            // payload slipped through.
         }
         WireType::Toggle(id) => {
             let p = pad(indent);

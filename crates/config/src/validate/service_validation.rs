@@ -7,20 +7,17 @@ use std::{
     sync::Arc,
 };
 
-use ananke_api::shared::modality::Modality;
 use ananke_errors::ExpectedError;
-use smol_str::SmolStr;
 use tracing::warn;
 
 use crate::{
     parse::RawService,
     validate::{
-        AllocationMode, DaemonValidationCtx, DeviceSlot, Filters, HealthSettings, Lifecycle,
-        PlacementPolicy, ServiceConfig, ServiceValidationState, SplitMode, Template,
-        TemplateConfig, build_ananke_metadata, command_uses_port_placeholder, fail,
-        parse_duration_ms, toml_value_to_json, validate_auto_restart,
-        validate_bridge_command_endpoint, validate_command, validate_container, validate_llama_cpp,
-        validate_tracking,
+        AllocationMode, DaemonValidationCtx, DeviceSlot, Filters, HealthSettings, PlacementPolicy,
+        ServiceConfig, ServiceValidationState, Template, TemplateConfig, build_ananke_metadata,
+        command_uses_port_placeholder, fail, parse_duration_ms, toml_value_to_json,
+        validate_auto_restart, validate_bridge_command_endpoint, validate_command,
+        validate_container, validate_llama_cpp, validate_tracking,
     },
 };
 
@@ -111,26 +108,11 @@ pub(crate) fn validate_service(
         }
     };
 
-    let lifecycle_str = common.lifecycle.clone().unwrap_or_else(|| {
-        SmolStr::new(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_LIFECYCLE)
-    });
-    let lifecycle = match lifecycle_str.as_str() {
-        "persistent" => Lifecycle::Persistent,
-        "on_demand" => Lifecycle::OnDemand,
-        other => return Err(fail(format!("service {name}: unknown lifecycle `{other}`"))),
-    };
+    let lifecycle = common.lifecycle;
 
     let metadata = build_ananke_metadata(common.metadata.as_ref())
         .map_err(|e| fail(format!("service {name} metadata: {e}")))?;
-    let modality = match common.modality.as_deref() {
-        None | Some(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_MODALITY) => Modality::Chat,
-        Some("embedding") => Modality::Embedding,
-        Some(other) => {
-            return Err(fail(format!(
-                "service {name}: unknown modality `{other}` (valid: `chat`, `embedding`)"
-            )));
-        }
-    };
+    let modality = common.modality;
     // llama-cpp always speaks OpenAI. Command services opt in by
     // setting `[service.openai_proxy] upstream_model = ...`; that's
     // also where the model-name rewrite to the upstream lives.
@@ -144,28 +126,15 @@ pub(crate) fn validate_service(
         TemplateConfig::LlamaCpp(lc) => lc.n_gpu_layers,
         TemplateConfig::Command(_) => None,
     };
-    let placement_policy = match dev
-        .placement
-        .as_deref()
-        .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_DEVICES_PLACEMENT)
+    let placement_policy = dev.placement;
+    if placement_policy == PlacementPolicy::CpuOnly
+        && let Some(n) = n_gpu_layers
+        && n != 0
     {
-        "gpu-only" => PlacementPolicy::GpuOnly,
-        "cpu-only" => {
-            // Invariant: the guard below only enters when `n_gpu_layers` is
-            // non-zero, which implies it is `Some`.
-            if let Some(n) = n_gpu_layers
-                && n != 0
-            {
-                return Err(fail(format!(
-                    "service {name}: devices.placement=cpu-only with n_gpu_layers={} is invalid",
-                    n
-                )));
-            }
-            PlacementPolicy::CpuOnly
-        }
-        "hybrid" => PlacementPolicy::Hybrid,
-        other => return Err(fail(format!("service {name}: unknown placement `{other}`"))),
-    };
+        return Err(fail(format!(
+            "service {name}: devices.placement=cpu-only with n_gpu_layers={n} is invalid"
+        )));
+    }
 
     if let TemplateConfig::LlamaCpp(lc) = &template_config
         && lc.context.is_none()
@@ -221,19 +190,7 @@ pub(crate) fn validate_service(
         .gpu_headroom_mb
         .unwrap_or(crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_DEVICES_GPU_HEADROOM_MB);
 
-    let split_mode = match dev.split.as_deref() {
-        None => match crate::parse::EFFECTIVE_DEFAULT_RAW_SERVICE_DEVICES_SPLIT {
-            "row" => SplitMode::Row,
-            "tensor" => SplitMode::Tensor,
-            _ => SplitMode::Layer,
-        },
-        Some(s) => SplitMode::from_flag(s).ok_or_else(|| {
-            fail(format!(
-                "service {name}: unknown devices.split `{s}` (expected {})",
-                SplitMode::valid_values()
-            ))
-        })?,
-    };
+    let split_mode = dev.split;
 
     // Expert offload moves expert tensors to the CPU. That makes it
     // incompatible with a sharded (tensor/row) split — which divides every

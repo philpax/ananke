@@ -56,6 +56,16 @@ pub enum WireEnumKind {
     },
     /// `#[serde(untagged)]`: no discriminator, variants tried in order.
     Untagged { variants: Vec<WireVariant> },
+    /// A payload-free enum spelled as a bare string (`"layer"`), with an
+    /// optional `#[default]` variant recorded as `default_label`.
+    Plain {
+        #[expect(
+            dead_code,
+            reason = "the variant labels are kept as a model fact; emitters render the default label and the string type"
+        )]
+        variants: Vec<WireVariant>,
+        default_label: Option<String>,
+    },
 }
 
 /// One enum variant and its payload fields.

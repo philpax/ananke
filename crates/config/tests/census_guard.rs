@@ -1,16 +1,13 @@
-//! The census guard (AC.9): registry enumeration against the pinned counts
-//! transcribed programmatically from the pre-migration tables at migration
-//! time (the tables are deleted; the pins below are their transcription).
+//! The census guard (AC.9): registry enumeration against pinned counts.
 //!
-//! The pins are: default-annotated fields total 140, `validate_required` 6,
-//! `duration` 21, `toggle` 5. A dropped annotation fails here. The total
-//! moved 139 → 140 when both `enabled` fields became applied effective
-//! defaults (`CpuConfig.enabled` was previously excluded as a serde-fn doc
-//! cell). The
-//! `effective_default` vs `doc_default` split baseline (60 / 80) is taken
-//! from the phase-2 conversion diffs and labeled a conversion baseline, not
-//! an independent transcription — its source is the classification judgment,
-//! not an independent transcription.
+//! Two kinds of pin live here. The transcribed pins are the pre-migration
+//! table transcription: `validate_required` 6, `duration` 21, `toggle` 5.
+//! `Doc` and `Value` defaults are now self-counted (no exclusion arm): a
+//! dropped annotation moves the totals and fails. The total moved 140 → 135
+//! when the four enum-vocabulary fields (`lifecycle`, `modality`,
+//! `placement`, `split`) became typed enum fields whose default variant is
+//! recorded on the enum spec itself, and `CpuConfig.enabled` was deleted
+//! as an inert field.
 
 #![cfg(all(test, feature = "config-schema"))]
 
@@ -41,11 +38,7 @@ fn counts() -> (usize, usize, usize, usize, usize, usize) {
         };
         for f in s.fields {
             match &f.default {
-                ConfigDefault::None | ConfigDefault::SerdeBare => {}
-                ConfigDefault::Doc(_) if f.serde_default_fn => {
-                    // A serde-fn cell recorded as doc_default (the historical
-                    // SERDE_FN_DEFAULTS, not VALIDATE_DEFAULTS): not counted.
-                }
+                ConfigDefault::None | ConfigDefault::SerdeBare | ConfigDefault::SerdeFn(_) => {}
                 ConfigDefault::Doc(_) => {
                     defaults += 1;
                     doc += 1;
@@ -53,11 +46,6 @@ fn counts() -> (usize, usize, usize, usize, usize, usize) {
                 ConfigDefault::Value(_) => {
                     defaults += 1;
                     effective += 1;
-                }
-                ConfigDefault::SerdeFn(_) => {
-                    // Serde-fn defaults are recorded on the spec but are not
-                    // validate-defaults table entries; they do not count
-                    // toward the 139.
                 }
             }
             if f.validate_required.is_some() {
@@ -79,10 +67,12 @@ fn counts() -> (usize, usize, usize, usize, usize, usize) {
 #[test]
 fn census_guard_matches_transcribed_pins() {
     let (defaults, required, durations, toggles, effective, doc) = counts();
-    assert_eq!(defaults, 140, "default-annotated fields total");
+    assert_eq!(defaults, 135, "default-annotated fields total");
     assert_eq!(required, 6, "validate_required fields");
     assert_eq!(durations, 21, "duration fields");
     assert_eq!(toggles, 5, "toggle fields");
-    // Conversion baseline (phase-2 diffs), not an independent transcription.
-    assert_eq!((effective, doc), (60, 80), "effective/doc split baseline");
+    // Self-counted conversion baseline (phase-2 diffs), updated for the
+    // typed-enum conversion: lifecycle/modality/placement/split left the
+    // effective column, and CpuConfig.enabled was deleted.
+    assert_eq!((effective, doc), (55, 80), "effective/doc split baseline");
 }

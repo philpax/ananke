@@ -4,10 +4,14 @@
 
 use std::collections::BTreeMap;
 
+use ananke_api::shared::{Lifecycle, modality::Modality};
 use serde::Deserialize;
 use smol_str::SmolStr;
 
-use crate::parse::RawAutoRestart;
+use crate::{
+    parse::RawAutoRestart,
+    placement::{PlacementPolicy, SplitMode},
+};
 
 /// Fields shared by every template variant. Flattened into each variant so
 /// users write `name = "x"` at the top level of `[[service]]` rather than
@@ -28,8 +32,8 @@ pub struct RawServiceCommon {
     #[config_schema(validate_required)]
     pub port: Option<u16>,
     /// When the service starts and stops: `"persistent"` or `"on_demand"`.
-    #[config_schema(quoted_string, effective_default = "on_demand")]
-    pub lifecycle: Option<SmolStr>,
+    #[serde(default)]
+    pub lifecycle: Lifecycle,
     /// Start priority; lower numbers start first.
     #[config_schema(effective_default = crate::docs::DEFAULT_SERVICE_PRIORITY, inherits_defaults)]
     pub priority: Option<u8>,
@@ -43,12 +47,11 @@ pub struct RawServiceCommon {
     /// (default) or `"embedding"`. Embedding services advertise
     /// themselves through `/v1/models` + `/api/services` with a typed
     /// `modality` field clients can filter on, and the frontend renders
-    /// an `embedding` badge alongside the service name. Validated into
-    /// the [`ananke_api::shared::modality::Modality`] enum during config validation; an
-    /// unknown string is a hard config error rather than a silent fall
+    /// an `embedding` badge alongside the service name. Unknown strings
+    /// are a hard config error at parse time rather than a silent fall
     /// back to chat.
-    #[config_schema(quoted_string, effective_default = "chat")]
-    pub modality: Option<SmolStr>,
+    #[serde(default)]
+    pub modality: Modality,
     /// Request-scrubbing rules applied before forwarding.
     #[config_schema(doc_default = "none")]
     pub filters: Option<RawFilters>,
@@ -135,8 +138,8 @@ pub struct RawFilters {
 #[serde(deny_unknown_fields, default)]
 pub struct RawServiceDevices {
     /// Placement policy name from the global `[devices.placement]` table.
-    #[config_schema(quoted_string, effective_default = "gpu-only")]
-    pub placement: Option<SmolStr>,
+    #[serde(default)]
+    pub placement: PlacementPolicy,
     /// GPU indices this service may be placed on.
     #[config_schema(doc_default = "all `[devices]` GPUs")]
     pub gpu_allow: Option<Vec<u32>>,
@@ -150,9 +153,9 @@ pub struct RawServiceDevices {
     #[config_schema(effective_default = 0)]
     pub gpu_headroom_mb: Option<u64>,
     /// `--split-mode` for multi-GPU llama.cpp services: `"layer"` (default),
-    /// `"row"`, or `"tensor"`. Validated into [`crate::SplitMode`].
-    #[config_schema(quoted_string, effective_default = "layer")]
-    pub split: Option<SmolStr>,
+    /// `"row"`, or `"tensor"`.
+    #[serde(default)]
+    pub split: SplitMode,
     /// Optional per-GPU weights for the `--tensor-split` ratio in sharded
     /// (`row`/`tensor`) modes. One positive float per allowed GPU, in ascending
     /// GPU-id order. Unset keeps the historical equal `1,1,...` split.
@@ -183,4 +186,9 @@ pub const SCHEMA_TYPES: &[ananke_config_schema::ConfigSpecRef] = &[
     ananke_config_schema::ConfigSpecRef::Struct(SCHEMA_RAW_FILTERS),
     ananke_config_schema::ConfigSpecRef::Struct(SCHEMA_RAW_SERVICE_DEVICES),
     ananke_config_schema::ConfigSpecRef::Struct(SCHEMA_RAW_HEALTH),
+    // The plain enum vocabularies the common fields name.
+    ananke_config_schema::ConfigSpecRef::Enum(ananke_api::shared::lifecycle::SCHEMA_LIFECYCLE),
+    ananke_config_schema::ConfigSpecRef::Enum(ananke_api::shared::modality::SCHEMA_MODALITY),
+    ananke_config_schema::ConfigSpecRef::Enum(crate::placement::SCHEMA_PLACEMENT_POLICY),
+    ananke_config_schema::ConfigSpecRef::Enum(crate::placement::SCHEMA_SPLIT_MODE),
 ];

@@ -4,12 +4,28 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// When a service starts and stops relative to the daemon's own lifecycle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+///
+/// The serde spellings are the config-file wire format, so the parse layer
+/// can deserialize `lifecycle = "on_demand"` directly into this type.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Default,
+    Serialize,
+    Deserialize,
+    ToSchema,
+    ananke_config_schema::ConfigSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Lifecycle {
     /// Started at boot and restarted when it exits.
     Persistent,
     /// Started on first request and stopped after `idle_timeout`.
+    #[default]
     OnDemand,
 }
 

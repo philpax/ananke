@@ -115,7 +115,7 @@ impl AsValue for usize {
 fn wiring_service_common_defaults() {
     let s = svc(LLAMA);
     use ananke_config::parse::SCHEMA_RAW_SERVICE_COMMON as SPEC;
-    assert_eq!(s.lifecycle.as_str(), spec::<&str>(SPEC, "lifecycle"));
+    assert_eq!(s.lifecycle, ananke_config::Lifecycle::OnDemand);
     assert_eq!(s.priority, spec::<u8>(SPEC, "priority"));
     assert_eq!(s.idle_timeout_ms, spec::<u64>(SPEC, "idle_timeout"));
     assert_eq!(s.drain_timeout_ms, spec::<u64>(SPEC, "drain_timeout"));
@@ -133,8 +133,7 @@ fn wiring_service_common_defaults() {
         spec::<usize>(SPEC, "start_queue_depth")
     );
     assert!(s.env_inherit == spec::<bool>(SPEC, "env_inherit"));
-    assert_eq!(format!("{:?}", s.modality), "Chat");
-    assert_eq!(spec::<&str>(SPEC, "modality"), "chat");
+    assert_eq!(s.modality, ananke_api::shared::modality::Modality::Chat);
 }
 
 #[test]
@@ -142,9 +141,8 @@ fn wiring_service_devices_defaults() {
     let s = svc(LLAMA);
     use ananke_config::parse::SCHEMA_RAW_SERVICE_DEVICES as SPEC;
     assert_eq!(s.gpu_headroom_mb, spec::<u64>(SPEC, "gpu_headroom_mb"));
-    assert_eq!(format!("{:?}", s.split_mode), "Layer");
-    assert_eq!(spec::<&str>(SPEC, "split"), "layer");
-    assert_eq!(spec::<&str>(SPEC, "placement"), "gpu-only");
+    assert_eq!(s.split_mode, ananke_config::SplitMode::Layer);
+    assert_eq!(s.placement_policy, ananke_config::PlacementPolicy::GpuOnly);
 }
 
 #[test]
@@ -371,8 +369,7 @@ fn spec_const_equality_for_passthrough_defaults() {
 #[test]
 fn serde_fn_wrapper_cells() {
     use ananke_config::parse::{
-        SCHEMA_CPU_CONFIG, SCHEMA_DAEMON_CONFIG, SCHEMA_OPEN_AI_API_CONFIG,
-        SCHEMA_RAW_PORT_PUBLICATION,
+        SCHEMA_DAEMON_CONFIG, SCHEMA_OPEN_AI_API_CONFIG, SCHEMA_RAW_PORT_PUBLICATION,
     };
     use ananke_config_schema::{ConfigDefault, ConfigSpecRef};
 
@@ -508,7 +505,7 @@ fn every_effective_field_is_covered_or_listed() {
     // Pin the covered count so adding an effective field without a
     // behavioral case (or a gap entry) fails: covered + gaps == total.
     assert_eq!(unlisted.len() + GAPS.len(), effective.len());
-    assert_eq!(effective.len(), 60, "effective field total (census pin)");
+    assert_eq!(effective.len(), 55, "effective field total (census pin)");
 }
 
 #[test]
@@ -571,9 +568,11 @@ port = 11435
     assert!(!load(src).daemon.openai_enabled);
 }
 
-/// The spawn cache-ram fallback (config const) and the estimator's sizing
-/// fallback (tuning constant) must agree: the reservation and the capped
-/// runtime value are the same number by construction.
+/// The spawn cache-ram fallback (the config const) and the estimator's
+/// sizing fallback (the tuning constant) are the same number by
+/// construction: the config annotation references the tuning constant
+/// directly, so this compares the const against itself to catch a future
+/// annotation edit that reintroduces a literal.
 #[test]
 fn cache_ram_fallbacks_agree() {
     assert_eq!(

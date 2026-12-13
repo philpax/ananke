@@ -45,9 +45,19 @@ pub const SECTIONS: &[(&str, &str)] = &[
 /// Structs the section table intentionally does not cover: the root (whose
 /// fields are the section structure itself), the template-tagged service
 /// enum (whose `template` tag row lands in `service_common`, and whose variant
-/// payloads are documented under their own sections), and the untagged
-/// expert-offload enum (rendered inline in its field's Type cell).
-pub const SECTION_SKIP_STRUCTS: &[&str] = &["RawConfig", "RawService", "RawExpertOffload"];
+/// payloads are documented under their own sections), the untagged
+/// expert-offload enum (rendered inline in its field's Type cell), and the
+/// plain string-spelled enums (`Lifecycle`, `Modality`, `PlacementPolicy`,
+/// `SplitMode`), likewise rendered inline as a field's string type.
+pub const SECTION_SKIP_STRUCTS: &[&str] = &[
+    "RawConfig",
+    "RawService",
+    "RawExpertOffload",
+    "Lifecycle",
+    "Modality",
+    "PlacementPolicy",
+    "SplitMode",
+];
 
 /// The docs section a wire struct lands in, or `None`.
 pub fn section_of(struct_name: &str) -> Option<&'static str> {

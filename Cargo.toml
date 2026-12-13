@@ -73,7 +73,7 @@ version = "0.2.0"
 # Internal crates
 ananke-allocator = { path = "crates/allocator" }
 ananke-api = { path = "crates/api" }
-ananke-config = { path = "crates/config" }
+ananke-config = { path = "crates/config", features = ["config-schema"] }
 ananke-config-schema = { path = "crates/config-schema" }
 ananke-config-schema-macro = { path = "crates/config-schema-macro" }
 ananke-db = { path = "crates/db" }

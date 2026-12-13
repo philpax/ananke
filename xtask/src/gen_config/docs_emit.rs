@@ -366,14 +366,14 @@ fn table_rows(
 
 fn row_for(
     model: &WireModel,
-    struct_name: &str,
+    _struct_name: &str,
     prefix: Option<&str>,
     field: &WireField,
 ) -> Result<Row, Error> {
     Ok(Row {
         name: format!("{}{}", prefix.unwrap_or(""), field.wire_name),
         ty: docs_type(model, field),
-        default: render_default_cell(struct_name, field)?,
+        default: render_default_cell(model, field)?,
         description: escape_pipes(&flatten_docs(&field.docs)),
     })
 }
@@ -432,6 +432,7 @@ fn docs_type_inner(model: &WireModel, ty: &WireType) -> String {
         WireType::Enum(name) => match model.enum_at(name) {
             Some(e) => match &e.kind {
                 crate::gen_config::model::WireEnumKind::Tagged { .. } => "table".to_string(),
+                crate::gen_config::model::WireEnumKind::Plain { .. } => "string".to_string(),
                 crate::gen_config::model::WireEnumKind::Untagged { variants } => variants
                     .iter()
                     .filter_map(|v| v.payload_type.as_ref())
@@ -447,7 +448,7 @@ fn docs_type_inner(model: &WireModel, ty: &WireType) -> String {
 
 /// The Default-column cell for a field: the spec cell when one applies,
 /// then the mechanical residuals the wire format decides alone.
-fn render_default_cell(_struct_name: &str, field: &WireField) -> Result<String, Error> {
+fn render_default_cell(model: &WireModel, field: &WireField) -> Result<String, Error> {
     // The spec decides: validate-required, wire-required, serde-fn, typed,
     // and doc defaults, with the inherits-defaults suffix applied.
     if let Some(cell) = &field.default_cell {
@@ -461,6 +462,18 @@ fn render_default_cell(_struct_name: &str, field: &WireField) -> Result<String, 
     // A bare `#[serde(default)]` on a non-Option bool is mechanically false.
     if field.attrs.default && !field.ty.is_option() && is_bool(&field.ty) {
         return Ok("`false`".to_string());
+    }
+    // A bare `#[serde(default)]` on a plain enum is mechanically its
+    // `#[default]` variant, quoted like any enum-string default.
+    if field.attrs.default
+        && !field.ty.is_option()
+        && let WireType::Enum(name) = &field.ty
+        && let Some(enum_model) = model.enum_at(name)
+        && let crate::gen_config::model::WireEnumKind::Plain { default_label, .. } =
+            &enum_model.kind
+        && let Some(label) = default_label
+    {
+        return Ok(format!("`\"{label}\"`"));
     }
     // The residual hole: no recorded default.
     Ok("unset (daemon default)".to_string())

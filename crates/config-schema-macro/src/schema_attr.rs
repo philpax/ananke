@@ -19,7 +19,6 @@ pub struct SchemaAttrs {
     pub validate_required: Option<String>,
     pub duration: bool,
     pub toggle: bool,
-    pub quoted_string: bool,
 }
 
 impl SchemaAttrs {
@@ -48,7 +47,6 @@ impl SchemaAttrs {
                 match key.as_str() {
                     "inherits_defaults" => self.inherits_defaults = true,
                     "duration" => self.duration = true,
-                    "quoted_string" => self.quoted_string = true,
                     "toggle" => self.toggle = true,
                     "validate_required" => {
                         self.validate_required = Some(String::new());

@@ -171,13 +171,24 @@ fn merge_common(
         };
     }
 
+    macro_rules! take_if_not_default {
+        ($field:ident) => {
+            if child.$field != Default::default() {
+                merged.$field = child.$field.clone();
+            }
+        };
+    }
+
     merged.name = child.name.clone();
     merged.port = child.port;
     // `extends` and `migrate_from` are not propagated to children of children.
     merged.extends = None;
     merged.migrate_from = None;
 
-    take!(lifecycle);
+    // The enum fields have no `None`, so "differs from the default" is the
+    // merge signal: an explicit child value equal to the default merges to
+    // the parent's value, which is the same effective result.
+    take_if_not_default!(lifecycle);
     take!(priority);
     take!(idle_timeout);
     take!(description);
@@ -208,11 +219,19 @@ fn merge_common(
         (None, x) => x,
         (x, None) => x,
         (Some(p), Some(c)) => Some(crate::parse::RawServiceDevices {
-            placement: c.placement.or(p.placement),
+            placement: if c.placement != Default::default() {
+                c.placement
+            } else {
+                p.placement
+            },
             gpu_allow: c.gpu_allow.or(p.gpu_allow),
             placement_override: c.placement_override.or(p.placement_override),
             gpu_headroom_mb: c.gpu_headroom_mb.or(p.gpu_headroom_mb),
-            split: c.split.or(p.split),
+            split: if c.split != Default::default() {
+                c.split
+            } else {
+                p.split
+            },
             tensor_split_weights: c.tensor_split_weights.or(p.tensor_split_weights),
         }),
     };

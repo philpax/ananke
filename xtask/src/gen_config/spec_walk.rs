@@ -161,6 +161,16 @@ impl<'a> Walker<'a> {
                 tag: tag.to_string(),
                 variants: self.resolve_variants(variants)?,
             },
+            ConfigEnumKind::Plain { variants } => {
+                let default_label = variants
+                    .iter()
+                    .find(|v| v.is_default)
+                    .map(|v| v.label.to_string());
+                WireEnumKind::Plain {
+                    variants: self.resolve_variants(variants)?,
+                    default_label,
+                }
+            }
         };
         self.stack.pop();
         self.enums.insert(
@@ -321,17 +331,14 @@ fn render_value(v: &ConfigValue, f: &ConfigFieldSpec) -> String {
 /// String defaults of enum-valued fields render with embedded
 /// double quotes (`` `"on_demand"` ``) and plain string fields bare inside
 /// backticks (`` `5xx` ``, `` `f16` ``, `` `docker` ``). The distinction is
-/// the field's wire type: an untagged-enum payload field renders quoted.
+/// purely structural: the field's type is an enum.
 fn render_str_value(s: &str, f: &ConfigFieldSpec) -> String {
     let ty = f.ty;
     let inner = match ty {
         ConfigType::Option(inner) => *inner,
         other => other,
     };
-    // Enum-vocabulary string defaults render with embedded double quotes
-    // (`` `"on_demand"` ``, marked `quoted_string` on the spec); plain
-    // string defaults render bare inside the backticks (`` `f16` ``).
-    if f.quoted_string || matches!(inner, ConfigType::Enum(_)) {
+    if matches!(inner, ConfigType::Enum(_)) {
         format!("`\"{s}\"`")
     } else {
         format!("`{s}`")

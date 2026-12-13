@@ -121,7 +121,7 @@ These fields appear at the top level of every `[[service]]` block, regardless of
 | `priority` | u8 | `50` (or `[defaults]` value) | Start priority; lower numbers start first. |
 | `idle_timeout` | duration string | `10m` (or `[defaults]` value) | How long an idle on-demand service may stay up. |
 | `description` | string | none | Free-form description surfaced through the management API. |
-| `modality` | string | `"chat"` | What kind of OpenAI endpoint the service serves: `"chat"` (default) or `"embedding"`. Embedding services advertise themselves through `/v1/models` + `/api/services` with a typed `modality` field clients can filter on, and the frontend renders an `embedding` badge alongside the service name. Validated into the `ananke_api::shared::modality::Modality` enum during config validation; an unknown string is a hard config error rather than a silent fall back to chat. |
+| `modality` | string | `"chat"` | What kind of OpenAI endpoint the service serves: `"chat"` (default) or `"embedding"`. Embedding services advertise themselves through `/v1/models` + `/api/services` with a typed `modality` field clients can filter on, and the frontend renders an `embedding` badge alongside the service name. Unknown strings are a hard config error at parse time rather than a silent fall back to chat. |
 | `filters` | table | none | Request-scrubbing rules applied before forwarding. |
 | `metadata` | map string → toml value | none | Arbitrary key/value metadata attached to the service, exposed through the management API and usable for service discovery. |
 | `devices` | table | none | Which GPUs and split the service is allowed to use. |
@@ -172,7 +172,7 @@ placement_override = { "gpu:0" = 22000, "gpu:1" = 22000 } # Hand-pin per-slot VR
 | `gpu_allow` | array of u32 | all `[devices]` GPUs | GPU indices this service may be placed on. |
 | `placement_override` | map string → u64 | none | Per-GPU overrides of the placement policy's reservation weights. |
 | `gpu_headroom_mb` | u64 | `0` | Extra per-GPU VRAM (MiB) to keep free when placing *this* service, added on top of the global `[devices]` reserve. Lets a single model be packed more conservatively (headroom for KV growth, a co-resident service, or estimator slack) without bypassing the estimator. |
-| `split` | string | `"layer"` | `--split-mode` for multi-GPU llama.cpp services: `"layer"` (default), `"row"`, or `"tensor"`. Validated into `crate::SplitMode`. |
+| `split` | string | `"layer"` | `--split-mode` for multi-GPU llama.cpp services: `"layer"` (default), `"row"`, or `"tensor"`. |
 | `tensor_split_weights` | array of f32 | none | Optional per-GPU weights for the `--tensor-split` ratio in sharded (`row`/`tensor`) modes. One positive float per allowed GPU, in ascending GPU-id order. Unset keeps the historical equal `1,1,...` split. |
 
 Placement policies:

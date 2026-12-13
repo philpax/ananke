@@ -39,7 +39,18 @@ pub fn flag_variant<T: Copy>(table: &[(T, &'static str)], s: &str) -> Option<T> 
 /// [`SplitMode::as_flag`] — which `split_mode_vocab_is_single_sourced_and_complete`
 /// asserts.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Default,
+    Serialize,
+    Deserialize,
+    ananke_config_schema::ConfigSchema,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum SplitMode {
@@ -104,7 +115,22 @@ pub enum DeviceSlot {
 }
 
 /// Which device classes a service may be placed on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+///
+/// The serde spellings are the config-file wire format (and match the
+/// `ananke-api` DTO of the same name), so the parse layer can deserialize
+/// `placement = "gpu-only"` directly into this type.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    ananke_config_schema::ConfigSchema,
+)]
+#[serde(rename_all = "kebab-case")]
 pub enum PlacementPolicy {
     /// GPUs only; a model that does not fit fails placement rather than spilling.
     #[default]

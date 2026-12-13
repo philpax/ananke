@@ -227,7 +227,6 @@ fn field_spec(
     let serde_default = serde.default;
     let serde_default_fn = serde.default_fn.is_some();
     let duration = schema.duration;
-    let quoted_string = schema.quoted_string;
     let spec = quote! {
         #field_path {
             schema_name: #wire_name,
@@ -240,7 +239,6 @@ fn field_spec(
             serde_default_fn: #serde_default_fn,
             flatten: #flatten,
             duration: #duration,
-            quoted_string: #quoted_string,
             validate_required: #validate_required,
             inherits_defaults: #inherits,
         }
@@ -316,10 +314,12 @@ fn enum_kind(
             }
         };
         let var_path = ctx.p("ConfigVariant");
+        let is_default = variant.attrs.iter().any(|a| a.path().is_ident("default"));
         variant_tokens.push(quote! {
             #var_path {
                 name: #vname,
                 label: #label,
+                is_default: #is_default,
                 payload: #payload_tokens,
                 payload_type: #payload_type_tokens,
             }
@@ -329,16 +329,13 @@ fn enum_kind(
     let enum_path = ctx.p("ConfigEnumKind");
     let kind_tokens = if is_untagged {
         quote! { #enum_path::Untagged { variants: &[#(#variant_tokens),*] } }
-    } else {
-        let Some(tag) = &serde.tag else {
-            return Err(Error::new(
-                Span::call_site(),
-                format!(
-                    "enum `{type_name}` has no serde tag and is not untagged; the wire format requires one or the other"
-                ),
-            ));
-        };
+    } else if let Some(tag) = &serde.tag {
         quote! { #enum_path::Tagged { tag: #tag, variants: &[#(#variant_tokens),*] } }
+    } else {
+        // No tag and not untagged is serde's default externally-tagged form;
+        // in the wire format that shape only makes sense for a payload-free
+        // enum spelled as a bare string, so the derive records it as plain.
+        quote! { #enum_path::Plain { variants: &[#(#variant_tokens),*] } }
     };
     Ok((kind_tokens, wrappers, always))
 }
@@ -785,8 +782,22 @@ fn path_last_ends_with(tokens: &TokenStream, suffix: &str) -> bool {
 fn apply_rename_all(name: &str, rename_all: Option<&str>) -> String {
     match rename_all {
         Some("kebab-case") => kebab_case(name),
+        Some("snake_case") => snake_case(name),
+        Some("lowercase") => name.to_lowercase(),
         _ => name.to_string(),
     }
+}
+
+/// `OnDemand` → `on_demand`: split on the camel-case boundaries, join with `_`.
+fn snake_case(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 2);
+    for (i, ch) in name.chars().enumerate() {
+        if ch.is_uppercase() && i > 0 {
+            out.push('_');
+        }
+        out.extend(ch.to_lowercase());
+    }
+    out
 }
 
 /// `LlamaCpp` → `llama-cpp`: split on the camel-case boundaries, join with `-`.

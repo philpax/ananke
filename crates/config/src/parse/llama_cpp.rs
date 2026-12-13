@@ -44,7 +44,7 @@ pub struct RawLlamaCppService {
     /// live VRAM), or an integer `N` (offload the experts of the N tail-most
     /// expert layers). Validated into [`crate::OffloadMode`]. Requires
     /// a CPU-allowing placement (`placement = "hybrid"`) when not `"off"`.
-    #[config_schema(quoted_string, effective_default = "off")]
+    #[config_schema(effective_default = "off")]
     pub expert_offload: Option<RawExpertOffload>,
     /// Whether to use flash attention.
     #[config_schema(effective_default = false)]

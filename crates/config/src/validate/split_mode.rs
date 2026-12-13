@@ -60,8 +60,9 @@ lifecycle = "persistent"
 
     #[test]
     fn rejects_unknown_split_mode() {
-        let cfg = parse_and_merge(
-            r#"
+        // The field is a typed enum now, so an unknown spelling fails at
+        // parse time rather than validation.
+        let src = r#"
 [[service]]
 name = "demo"
 template = "llama-cpp"
@@ -69,10 +70,9 @@ model = "/m/x.gguf"
 port = 11435
 devices.split = "diagonal"
 lifecycle = "persistent"
-"#,
-        );
-        let err = validate(&cfg).unwrap_err();
-        assert!(format!("{err}").contains("unknown devices.split"));
+"#;
+        let err = crate::parse::parse_toml(src, std::path::Path::new("/t")).unwrap_err();
+        assert!(format!("{err}").contains("unknown variant"));
     }
 
     #[test]

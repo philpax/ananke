@@ -58,14 +58,12 @@ pub use common::{
     EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_ENV_INHERIT,
     EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_EXTENDED_STREAM_DRAIN,
     EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_IDLE_TIMEOUT,
-    EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_LIFECYCLE,
     EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_MAX_REQUEST_DURATION,
-    EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_MODALITY, EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_PRIORITY,
+    EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_PRIORITY,
     EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_START_QUEUE_DEPTH,
     EFFECTIVE_DEFAULT_RAW_SERVICE_COMMON_STOP_GRACE,
-    EFFECTIVE_DEFAULT_RAW_SERVICE_DEVICES_GPU_HEADROOM_MB,
-    EFFECTIVE_DEFAULT_RAW_SERVICE_DEVICES_PLACEMENT, EFFECTIVE_DEFAULT_RAW_SERVICE_DEVICES_SPLIT,
-    RawFilters, RawHealth, RawServiceCommon, RawServiceDevices, RawTracking,
+    EFFECTIVE_DEFAULT_RAW_SERVICE_DEVICES_GPU_HEADROOM_MB, RawFilters, RawHealth, RawServiceCommon,
+    RawServiceDevices, RawTracking,
 };
 #[cfg(feature = "config-schema")]
 pub use common::{
@@ -206,8 +204,8 @@ devices.placement_override = { "gpu:0" = 18944 }
             panic!("expected LlamaCpp");
         };
         assert_eq!(
-            lc.common.devices.as_ref().unwrap().placement.as_deref(),
-            Some("gpu-only")
+            lc.common.devices.as_ref().unwrap().placement,
+            crate::PlacementPolicy::GpuOnly
         );
         assert_eq!(
             lc.common

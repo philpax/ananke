@@ -123,6 +123,7 @@ dependencies = [
 name = "ananke-api"
 version = "0.2.0"
 dependencies = [
+ "ananke-config-schema",
  "pretty_assertions",
  "serde",
  "serde_json",
@@ -164,8 +165,8 @@ dependencies = [
  "ananke-fs",
  "ananke-gguf",
  "ananke-time",
- "arc-swap",
  "ananke-tuning",
+ "arc-swap",
  "base64 0.22.1",
  "notify",
  "parking_lot",

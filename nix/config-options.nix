@@ -375,7 +375,7 @@
             modality = lib.mkOption {
               type = lib.types.nullOr lib.types.str;
               default = null;
-              description = "What kind of OpenAI endpoint the service serves: `\"chat\"` (default) or `\"embedding\"`. Embedding services advertise themselves through `/v1/models` + `/api/services` with a typed `modality` field clients can filter on, and the frontend renders an `embedding` badge alongside the service name. Validated into the `ananke_api::shared::modality::Modality` enum during config validation; an unknown string is a hard config error rather than a silent fall back to chat.";
+              description = "What kind of OpenAI endpoint the service serves: `\"chat\"` (default) or `\"embedding\"`. Embedding services advertise themselves through `/v1/models` + `/api/services` with a typed `modality` field clients can filter on, and the frontend renders an `embedding` badge alongside the service name. Unknown strings are a hard config error at parse time rather than a silent fall back to chat.";
             };
             filters = lib.mkOption {
               type = lib.types.nullOr (
@@ -429,7 +429,7 @@
                     split = lib.mkOption {
                       type = lib.types.nullOr lib.types.str;
                       default = null;
-                      description = "`--split-mode` for multi-GPU llama.cpp services: `\"layer\"` (default), `\"row\"`, or `\"tensor\"`. Validated into `crate::SplitMode`.";
+                      description = "`--split-mode` for multi-GPU llama.cpp services: `\"layer\"` (default), `\"row\"`, or `\"tensor\"`.";
                     };
                     tensor_split_weights = lib.mkOption {
                       type = lib.types.nullOr (lib.types.listOf lib.types.float);
