@@ -1053,6 +1053,10 @@ A service's placement preview reports `fits` when strict placement succeeds agai
 
 `does_not_fit` means no placement succeeds after all currently eligible peers are removed under that model. Its shortfalls report the remaining device deficits. Fitting on empty hardware alone does not imply `needs_eviction`.
 
+For a verdict, a peer counts as busy until 30 seconds after its last request ended, so a service that it blocks reports a steady `does_not_fit` instead of changing with every request. A peer that has served no request counts as idle. Peers that can be evicted while busy, because of their priority or dynamic allocation, are not affected. A start request does not wait for the 30 seconds: it may evict a peer as soon as that peer is idle, so it can succeed while the service still reports `does_not_fit`.
+
+A verdict also follows observed free memory. When that hovers exactly at the size a service needs, the verdict can still change from one sample to the next.
+
 ### Disabled reasons
 
 A `disabled` service says why in `disabled_reason`, which the service list, the service detail, and the `state_changed` event carry exactly when the state is `disabled`:
@@ -1071,6 +1075,8 @@ A `disabled` service says why in `disabled_reason`, which the service list, the 
 - `starting → running`: health check passed.
 - `starting → failed`: launch failed (retry 0–2).
 - `starting → disabled`: health check timed out → `health_timeout`, or the process was OOM-killed twice → `oom`.
+- `starting → idle`: stopped or evicted before the health check passed, or OOM-killed once.
+- `starting → stopped`: the daemon shut down, or a config reload removed the service, before the health check passed.
 - `running → draining`: drain requested (stop, evict, or shutdown).
 - `running → stopped`: process exited.
 - `running → disabled`: the auto-restart flap cap was tripped → `auto_restart_loop`.
@@ -1106,7 +1112,7 @@ Emitted when a service transitions between states.
 
 #### `allocation_changed`
 
-Emitted when a service's per-device memory pledge changes.
+Emitted when a service's per-device memory pledge changes. A service that is being evicted hands its pledge over to the one that takes its place as soon as the eviction starts, so its own pledge can fall to zero while it is still stopping.
 
 ```json
 {

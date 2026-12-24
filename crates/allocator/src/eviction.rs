@@ -201,23 +201,6 @@ pub fn plan_fixed_eviction(
     .map(|(_, victims)| victims)
 }
 
-/// Retain planned reclaim credit while checking fresh competing reservations.
-pub fn revalidate_eviction(
-    snapshot: &DeviceSnapshot,
-    planned_table: &AllocationTable,
-    current_table: &AllocationTable,
-    victims: &[SmolStr],
-    want: &BTreeMap<DeviceSlot, u64>,
-    exclude: Option<&SmolStr>,
-) -> Result<(), crate::NoFit> {
-    let (post_snapshot, _) = after_eviction(snapshot, planned_table, victims);
-    let mut remaining = current_table.clone();
-    for victim in victims {
-        remaining.remove(victim);
-    }
-    crate::can_fit(want, &post_snapshot, &remaining, exclude)
-}
-
 /// Credit only selected victims' MiB pledges, capped at each device's total capacity.
 pub fn after_eviction(
     snapshot: &DeviceSnapshot,
@@ -250,6 +233,50 @@ pub fn after_eviction(
         }
     }
     (post_snapshot, remaining)
+}
+
+/// Pledge `want` to `name`, taking over what it can of its `victims`' pledges.
+///
+/// `name` starts only when the last victim is gone, so an eviction needs room
+/// for its victims or for `want`, never for both: the larger of the two. Each
+/// victim is left with what it holds beyond the claim, which makes the table
+/// add up to exactly that until the victim's release takes the rest away.
+///
+/// Room is counted per eviction because evictions that overlap end one by one.
+/// Checking a start against all the victims, and then against all the claims,
+/// would miss the moment one claim is running beside another's victim.
+///
+/// Returns how much of each victim's use the claim covers, which a victim whose
+/// pledge follows its use leaves out of it. That is what was taken from it,
+/// and for the first victim on a device also what the claim has to spare
+/// there, for it to grow into. The spare room goes to one victim only: two
+/// could grow into it at once.
+pub fn hand_over(
+    table: &mut AllocationTable,
+    victims: &[SmolStr],
+    name: &SmolStr,
+    want: &BTreeMap<DeviceSlot, u64>,
+) -> AllocationTable {
+    let mut covered = AllocationTable::new();
+    for (slot, mb) in want {
+        let mut wanted = *mb;
+        let mut first = None;
+        for victim in victims {
+            if let Some(held) = table.get_mut(victim).and_then(|row| row.get_mut(slot)) {
+                let taken = wanted.min(*held);
+                *held -= taken;
+                wanted -= taken;
+                let row = covered.entry(victim.clone()).or_default();
+                row.insert(slot.clone(), taken);
+                first.get_or_insert(victim);
+            }
+        }
+        if let Some(mb) = first.and_then(|v| covered.get_mut(v)?.get_mut(slot)) {
+            *mb += wanted;
+        }
+    }
+    table.insert(name.clone(), want.clone());
+    covered
 }
 
 /// Summarise a running service into an `EvictionCandidate`. Used by the
@@ -407,12 +434,87 @@ mod tests {
         assert_eq!(victims, vec![SmolStr::new("needed")]);
         let mut current = table.clone();
         current.remove("needed");
-        assert!(revalidate_eviction(&snapshot, &table, &current, &victims, &want, None).is_ok());
+        let (credited, _) = after_eviction(&snapshot, &table, &victims);
+        assert!(crate::can_fit(&want, &credited, &current, None).is_ok());
         current.insert(
             "competitor".into(),
             BTreeMap::from([(DeviceSlot::Gpu(0), 20480)]),
         );
-        assert!(revalidate_eviction(&snapshot, &table, &current, &victims, &want, None).is_err());
+        assert!(crate::can_fit(&want, &credited, &current, None).is_err());
+    }
+
+    #[test]
+    fn a_claim_and_its_victims_pledge_the_larger_of_the_two() {
+        for (want_mb, left) in [(16, [0, 0]), (7, [0, 3]), (3, [1, 6])] {
+            let mut table = res(&[("a", 4), ("b", 6), ("bystander", 5)]);
+            let want = BTreeMap::from([(DeviceSlot::Gpu(0), want_mb)]);
+            let covered = hand_over(&mut table, &["a".into(), "b".into()], &"new".into(), &want);
+            let mut expected = res(&[("a", left[0]), ("b", left[1]), ("bystander", 5)]);
+            expected.insert("new".into(), want);
+            assert_eq!(table, expected);
+            // What the claim has to spare goes to one victim only.
+            let spare = u64::saturating_sub(want_mb, 10);
+            assert_eq!(
+                covered,
+                res(&[("a", 4 - left[0] + spare), ("b", 6 - left[1])])
+            );
+        }
+    }
+
+    /// Two evictions, of every small size, whose victims may be shared and may
+    /// grow while they stop. A claim runs once its own victims are gone, in
+    /// whatever order they go, and the pledges must cover what is on the device
+    /// at every step.
+    #[test]
+    fn pledges_cover_every_step_of_overlapping_evictions() {
+        const SIZES: u64 = 4;
+        let sets: [&[&str]; 4] = [&[], &["v1"], &["v2"], &["v1", "v2"]];
+        let gpu = DeviceSlot::Gpu(0);
+        for sizes in 0..SIZES.pow(6) {
+            let [v1, v2, c1, c2, grown1, grown2] =
+                [0, 1, 2, 3, 4, 5].map(|i| sizes / SIZES.pow(i) % SIZES);
+            for (first, second) in sets[1..]
+                .iter()
+                .flat_map(|a| sets[1..].iter().map(move |b| (a, b)))
+            {
+                let mut table = res(&[("v1", v1), ("v2", v2)]);
+                let claims = [("c1", c1, first), ("c2", c2, second)];
+                let mut covered = BTreeMap::from([("v1", 0), ("v2", 0)]);
+                for (name, mb, victims) in claims {
+                    let victims: Vec<_> = victims.iter().map(SmolStr::new).collect();
+                    let want = BTreeMap::from([(gpu.clone(), mb)]);
+                    let by_claim = hand_over(&mut table, &victims, &name.into(), &want);
+                    for (victim, total) in &mut covered {
+                        *total += by_claim.get(*victim).map_or(0, |row| row[&gpu]);
+                    }
+                }
+                let used = BTreeMap::from([("v1", v1 + grown1), ("v2", v2 + grown2)]);
+                // A victim that grew has its pledge follow, as the balloon
+                // resolver does it. Any other keeps what it was left with.
+                let grew = BTreeMap::from([("v1", grown1 > 0), ("v2", grown2 > 0)]);
+                let pledge = |victim: &str| {
+                    if grew[victim] {
+                        used[victim].saturating_sub(covered[victim])
+                    } else {
+                        table[victim][&gpu]
+                    }
+                };
+                for alive in sets {
+                    let pledged = table["c1"][&gpu]
+                        + table["c2"][&gpu]
+                        + alive.iter().map(|v| pledge(v)).sum::<u64>();
+                    let running = claims
+                        .iter()
+                        .filter(|(_, _, own)| own.iter().all(|v| !alive.contains(v)));
+                    let in_use = alive.iter().map(|v| used[v]).sum::<u64>()
+                        + running.map(|(_, mb, _)| mb).sum::<u64>();
+                    assert!(
+                        in_use <= pledged,
+                        "{in_use} in use of {pledged} pledged: {alive:?} alive of {used:?}, {claims:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

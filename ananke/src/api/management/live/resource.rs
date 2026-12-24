@@ -41,7 +41,10 @@ pub(crate) struct Triggers {
 pub(crate) fn triggers(resource: &LiveResource) -> Triggers {
     match resource {
         // Fit verdicts read free memory and the allocation table; rows show
-        // in-flight counts, last use, state, and pid.
+        // in-flight counts, last use, state, and pid. A fit verdict also
+        // changes when a peer's quiet period ends, which nothing announces:
+        // the device sampler publishes it, because it notifies on every tick,
+        // changed or not.
         LiveResource::Services | LiveResource::Service { .. } => Triggers {
             events: true,
             device_snapshot: true,

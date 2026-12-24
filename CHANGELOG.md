@@ -94,6 +94,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - `[openai_api] allow_cors` defaults to `true`, as documented. It was off in a config without an `[openai_api]` section. Set `allow_cors = false` to keep blocking cross-origin browser access.
 - A service using `extends` can override its parent's `modality` and `tracking`. The child's value was dropped.
 - A type error or unknown key in a `[[service]]` names the service, rather than pointing at the first service in the file.
+- Starting a service while it, or another one, is stopping no longer goes wrong. A service that was stopped, disabled, or evicted while still starting could not be used again until the daemon restarted. A start or restart right after a stop could fail with "weights do not fit" on an empty GPU. A service removed from the config and added back, or renamed, could lose its port until the daemon restarted. A service that evicts others now reserves their memory before they stop, so nothing else can be started in it meanwhile.
 
 ### Notes
 

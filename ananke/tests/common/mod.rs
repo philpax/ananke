@@ -4,7 +4,9 @@
 #![allow(dead_code)]
 
 pub mod echo_server;
+pub mod gpu;
 pub mod live;
+pub mod single_gpu;
 
 use std::net::TcpListener;
 
@@ -35,7 +37,7 @@ pub fn bind_ephemeral() -> (tokio::net::TcpListener, u16) {
     (listener, port)
 }
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 use ananke::{
     config::{
@@ -49,6 +51,7 @@ use ananke::{
     supervise::{SupervisorHandle, registry::ServiceRegistry, spawn_supervisor},
 };
 use ananke_allocator::AllocationTable;
+use ananke_api::events::Event;
 use ananke_db::{Database, logs::spawn as spawn_batcher};
 use ananke_placement::devices::{Allocation, CpuSnapshot, DeviceSnapshot};
 use ananke_system::InMemoryFs;
@@ -380,6 +383,31 @@ impl TestHarness {
         });
         addr
     }
+}
+
+/// Swap in `services` and publish the reload event the config watcher would,
+/// with `changed` as its list of added and removed names. The watcher sorts
+/// that list, so pass it sorted.
+pub fn reload(h: &TestHarness, services: Vec<ServiceConfig>, changed: &[&str]) {
+    let daemon = h.state.config.effective().daemon.clone();
+    h.state
+        .config
+        .swap_effective_for_test(EffectiveConfig { daemon, services });
+    h.state.events.publish(Event::ConfigReloaded {
+        at_ms: 0,
+        changed_services: changed.iter().map(SmolStr::new).collect(),
+    });
+}
+
+/// Poll `cond` until it holds, and panic naming `what` if it never does.
+pub async fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !cond() {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
 }
 
 /// Build a `http://…` URL for a path served by the management server at `addr`.
