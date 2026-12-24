@@ -242,6 +242,8 @@ describe("ServiceList with groups", () => {
     expect(
       screen.getByRole("link", { name: "deep" }),
     ).toHaveAccessibleDescription("failed");
+    // A title on the dot would make a screen reader say the state twice.
+    expect(screen.queryByTitle("failed")).not.toBeInTheDocument();
   });
 
   it("switches to the state groups and remembers it", () => {

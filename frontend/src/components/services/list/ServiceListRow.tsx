@@ -176,7 +176,11 @@ export function ServiceListRow({
             id={stateId}
             className="inline-flex shrink-0 items-center gap-1.5 text-xs text-body"
           >
-            <StatusDot state={service.state} reason={service.disabled_reason} />
+            {/* A tone, because a dot given the state carries it as a title,
+                and a screen reader would read it out twice. */}
+            <StatusDot
+              tone={stateTone(service.state, service.disabled_reason)}
+            />
             {t(stateLabelKey(service.state))}
           </span>
         )}
