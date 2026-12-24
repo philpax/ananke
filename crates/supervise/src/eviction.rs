@@ -15,7 +15,7 @@
 //! No start may drain one: the two could each be waiting for the other, and
 //! neither reads its mailbox while it waits.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use ananke_allocator::{
     AllocationTable,
@@ -36,10 +36,13 @@ use crate::{
     state::ServiceState,
 };
 
+/// Every other service holding a reservation, least recently used first. A
+/// request keeps its service busy until `quiet_period` after it ends.
 pub fn eviction_candidates(
     exclude: &SmolStr,
     deps: &SupervisorDeps,
     table: &AllocationTable,
+    quiet_period: Duration,
 ) -> Vec<EvictionCandidate> {
     let effective = deps.config.effective();
     let now = tokio::time::Instant::now();
@@ -79,7 +82,7 @@ pub fn eviction_candidates(
             name: handle.name.clone(),
             priority,
             lifecycle,
-            idle: settled && (dynamic || deps.inflight.current(&handle.name) == 0),
+            idle: settled && (dynamic || deps.inflight.is_quiet(&handle.name, quiet_period, now)),
             allocation_bytes: bytes,
         });
     }
@@ -119,7 +122,7 @@ impl RunLoop {
         let name = &self.init.identity.name;
         let svc = self.current_svc();
         let mut table = self.deps.allocations.lock();
-        let candidates = eviction_candidates(name, &self.deps, &table);
+        let candidates = eviction_candidates(name, &self.deps, &table, Duration::ZERO);
         let mut leaving = Vec::new();
         for victim in victims.iter().filter(|victim| table.contains_key(*victim)) {
             let candidate = candidates.iter().find(|c| c.name == *victim)?;
@@ -373,7 +376,7 @@ impl RunLoop {
     /// started yet.
     pub(crate) async fn collect_eviction_candidates(&self) -> Vec<EvictionCandidate> {
         let table = self.deps.allocations.lock().clone();
-        eviction_candidates(&self.init.identity.name, &self.deps, &table)
+        eviction_candidates(&self.init.identity.name, &self.deps, &table, Duration::ZERO)
     }
 
     /// The "persistent yields to active non-persistent" predicate: this

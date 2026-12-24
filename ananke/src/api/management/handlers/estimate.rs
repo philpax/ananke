@@ -63,6 +63,7 @@ pub(crate) fn placement_preview(
         &svc_cfg.name,
         &state.supervisor_deps(),
         &table,
+        crate::supervise::preview::PEER_QUIET_PERIOD,
     );
     let context = crate::supervise::preview::PreviewContext {
         running,

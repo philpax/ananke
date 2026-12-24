@@ -283,6 +283,33 @@ mod tests {
         let _ = join.await;
     }
 
+    /// The live API recomputes verdicts that change with time alone when the
+    /// sampler ticks, so a tick must notify even when it sampled nothing new.
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn every_tick_notifies_even_when_nothing_changed() {
+        let snapshot = new_shared();
+        let mut changes = snapshot.subscribe();
+        let (tx, rx) = watch::channel(false);
+        let join = spawn::<()>(
+            snapshot,
+            None,
+            ObservationTable::new(),
+            ServiceRegistry::new(),
+            Arc::new(InMemoryProcFs::new()),
+            rx,
+        );
+
+        for tick in 0..3 {
+            tokio::time::timeout(SAMPLE_INTERVAL * 2, changes.changed())
+                .await
+                .unwrap_or_else(|_| panic!("tick {tick} did not notify"))
+                .unwrap();
+        }
+
+        tx.send(true).unwrap();
+        let _ = join.await;
+    }
+
     /// Pid attribution must include transitive descendants of every
     /// registered pid, so a wrapper script that fork+execs a worker is
     /// covered without configuring `tracking.cgroup_parent`.
