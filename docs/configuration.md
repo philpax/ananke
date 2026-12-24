@@ -428,6 +428,7 @@ group = "Qwen4 35B/Long context"
 - A service is in at most one group. Services without a `group` are shown last, under "Ungrouped".
 - A group exists because a service names it, so there is nothing else to declare. Names are case-sensitive.
 - Whitespace around each name is ignored: `"Qwen4 35B / Long context"` is the same group as above. An empty name, as in `"Qwen4 35B//Long context"`, `"/Qwen4 35B"`, or `""`, is a config error.
+- Groups nest up to eight levels deep. A longer path is a config error.
 - A child that `extends` a service inherits its group unless it sets its own.
 - Groups at the same level are sorted by name, because the management API lists services by name rather than in config order.
 
