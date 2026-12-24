@@ -209,7 +209,9 @@ async fn assert_new_comes_up_disabled(h: &common::TestHarness) {
     );
 }
 
-/// The disable is still draining the old service when the rename arrives.
+/// The disable is still draining the old service when the rename arrives. The
+/// new name has it at once, in case the daemon stops first, but the service
+/// waits for the old one.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_rename_waits_for_the_old_service_to_stop() {
     let h = build_harness(vec![]).await;
@@ -219,12 +221,15 @@ async fn a_rename_waits_for_the_old_service_to_stop() {
     let old = start_slow_to_stop(&h, "old").await;
     let id = h.state.db.resolve_service_id("old").await.unwrap();
     let disable = tokio::spawn(async move { old.disable().await });
+    while disabled_at(&h, "old").await.is_none() {
+        tokio::task::yield_now().await;
+    }
 
     save_config(&h, config_toml(&[("new", port, Some("old"))])).await;
     assert_still_draining(&h).await;
     assert!(h.state.registry.get("new").is_none());
     assert_eq!(h.state.db.resolve_service_id("old").await.unwrap(), id);
-    assert_eq!(h.state.db.resolve_service_id("new").await.unwrap(), None);
+    assert!(disabled_at(&h, "new").await.is_some());
 
     assert_new_comes_up_disabled(&h).await;
     assert_eq!(disable.await.unwrap(), DisableResult::Disabled);

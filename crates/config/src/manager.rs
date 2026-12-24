@@ -175,6 +175,12 @@ impl ConfigManager {
         std::mem::take(&mut self.renames.lock().pending)
     }
 
+    /// Put `renames` back in front of any that have come up since they were
+    /// taken, for the next [`Self::take_renames`].
+    pub fn requeue_renames(&self, renames: Vec<Migration>) {
+        self.renames.lock().pending.splice(0..0, renames);
+    }
+
     /// Validate the new TOML, hash-check it against `if_match`, persist it
     /// to disk, update the in-memory snapshot, and publish `ConfigReloaded`.
     pub async fn apply(
