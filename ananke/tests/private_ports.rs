@@ -76,6 +76,8 @@ enum Kind {
     HostNetwork,
     /// A llama-cpp service with a `migrate_from`.
     RenamedFrom(&'static str),
+    /// A llama-cpp service with an alias.
+    Aliased(&'static str),
 }
 
 impl Fixture {
@@ -127,6 +129,13 @@ impl Fixture {
         let chat = self.openai("/v1/chat/completions", name).await;
         assert_eq!(chat, name, "through the OpenAI route");
         assert_eq!(self.direct(name).await, name, "through its own port");
+    }
+
+    /// Check that the child of `name` answers what is asked of `alias`.
+    async fn assert_alias_reaches(&self, alias: &str, name: &str) {
+        let chat = self.openai("/v1/chat/completions", alias).await;
+        assert_eq!(chat, name, "through the OpenAI route");
+        assert_eq!(self.openai("/props", alias).await, name, "natively");
     }
 
     /// Check that `answer` refuses a start because `holder` is on `port`, which
@@ -237,6 +246,9 @@ fn toml(services: &[Service], first_port: u16, public: &BTreeMap<&str, u16>) -> 
             Kind::Bridged => container("network = \"bridge\", container_port = 9000"),
             Kind::HostNetwork => container("network = \"host\""),
             Kind::RenamedFrom(old) => format!("{llama_cpp}\nmigrate_from = \"{old}\""),
+            Kind::Aliased(alias) => {
+                format!("{llama_cpp}\n[[service.alias]]\nname = \"{alias}\"")
+            }
         };
         config += &format!(
             "[[service]]\nname = \"{name}\"\nport = {}\nlifecycle = \"on_demand\"\n\
@@ -320,6 +332,37 @@ async fn a_reload_leaves_the_other_services_ports_alone() {
 
     f.reload(&llama_cpp(&["gamma"])).await;
     f.assert_reaches_its_child("gamma").await;
+    f.shut_down().await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_alias_follows_the_port_of_its_service() {
+    let services = [("beta", Kind::Aliased("agent")), ("gamma", Kind::LlamaCpp)];
+    let f = Fixture::boot(&services).await;
+    f.assert_reaches_its_child("gamma").await;
+    f.assert_alias_reaches("agent", "beta").await;
+
+    f.reload(&[&[("alpha", Kind::LlamaCpp)][..], &services].concat())
+        .await;
+    f.assert_reaches_its_child("alpha").await;
+    f.assert_alias_reaches("agent", "beta").await;
+    f.stop("beta").await;
+    f.assert_alias_reaches("agent", "beta").await;
+    f.shut_down().await;
+}
+
+/// One edit removes `beta` and makes its name an alias of `gamma`. The old
+/// child is still on its port, and still known by the name that is asked for.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_alias_does_not_lead_to_the_removed_service_of_that_name() {
+    let f = Fixture::boot(&llama_cpp(&["beta", "gamma"])).await;
+    f.h.process_spawner.set_ignore_sigterm(true);
+    f.assert_reaches_its_child("beta").await;
+
+    f.apply(&[("gamma", Kind::Aliased("beta"))]).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(f.children(), [(0, "beta".into())], "beta is still stopping");
+    f.assert_alias_reaches("beta", "gamma").await;
     f.shut_down().await;
 }
 
