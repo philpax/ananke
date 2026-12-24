@@ -9,7 +9,7 @@ import { useId, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 
-import type { ServiceSummary } from "../../../api/client.ts";
+import type { DisableReason, ServiceSummary } from "../../../api/client.ts";
 import { formatBytes } from "../../../util.ts";
 import { Button } from "../../ui/button/Button.tsx";
 import { cn } from "../../ui/cn.ts";
@@ -18,7 +18,12 @@ import { CopyButton } from "../../ui/feedback/CopyButton.tsx";
 import { Icon } from "../../ui/icon/Icon.tsx";
 import { rowVariants } from "../../ui/layout/rowVariants.ts";
 import { StatusDot } from "../../ui/status/StatusDot.tsx";
-import { stateLabelKey, stateTone } from "../../ui/status/stateTone.ts";
+import {
+  isFaultReason,
+  reasonLabelKey,
+  stateLabelKey,
+  stateTone,
+} from "../../ui/status/stateTone.ts";
 import { availableActions } from "../detail/serviceActions.ts";
 import { useServiceAction } from "../detail/useServiceAction.ts";
 import { UnlistedMark } from "../UnlistedMark.tsx";
@@ -214,23 +219,7 @@ export function ServiceListRow({
             </span>
           )}
           {disabled && service.disabled_reason && (
-            <span
-              className="inline-flex items-center"
-              title={t(`services.disabledReasons.${service.disabled_reason}`)}
-            >
-              <Icon
-                name="disable"
-                size="3.5"
-                className={
-                  stateTone("disabled", service.disabled_reason) === "danger"
-                    ? "text-danger"
-                    : "text-soft"
-                }
-              />
-              <span className="sr-only">
-                {t(`services.disabledReasons.${service.disabled_reason}`)}
-              </span>
-            </span>
+            <DisabledReason reason={service.disabled_reason} />
           )}
         </span>
         {describesVerdict && (
@@ -247,5 +236,26 @@ export function ServiceListRow({
         </p>
       )}
     </li>
+  );
+}
+
+/// Why a service is disabled. A fault has its own icon and spells the reason
+/// out, so it differs from an operator's choice by more than its colour.
+function DisabledReason({ reason }: { readonly reason: DisableReason }) {
+  const { t } = useTranslation();
+  const label = t(reasonLabelKey(reason));
+  if (isFaultReason(reason)) {
+    return (
+      <span className="inline-flex items-center gap-1 text-danger">
+        <Icon name="alert" size="3.5" />
+        {label}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center" title={label}>
+      <Icon name="disable" size="3.5" className="text-soft" />
+      <span className="sr-only">{label}</span>
+    </span>
   );
 }

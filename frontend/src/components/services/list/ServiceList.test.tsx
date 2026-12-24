@@ -72,6 +72,24 @@ describe("ServiceList", () => {
     ).toBeInTheDocument();
   });
 
+  it("tells a fault from an operator's choice by more than colour", () => {
+    renderLive(<ServiceList selected={undefined} />, {
+      route: "/",
+      services: [
+        service("broken", "disabled", { disabled_reason: "health_timeout" }),
+        service("parked", "disabled", { disabled_reason: "user_disabled" }),
+      ],
+    });
+    expect(screen.getByText("health timeout")).not.toHaveClass("sr-only");
+    expect(screen.getByText("by operator")).toHaveClass("sr-only");
+    const icon = (label: string) =>
+      screen.getByText(label).closest("span:has(svg)")?.querySelector("svg")
+        ?.innerHTML;
+    expect(icon("health timeout")).toBeDefined();
+    expect(icon("by operator")).toBeDefined();
+    expect(icon("health timeout")).not.toBe(icon("by operator"));
+  });
+
   it("filters by search and favourites", () => {
     renderList();
     fireEvent.change(
@@ -259,6 +277,24 @@ describe("ServiceList with groups", () => {
     ).toHaveAccessibleDescription("failed");
     // A title on the dot would make a screen reader say the state twice.
     expect(screen.queryByTitle("failed")).not.toBeInTheDocument();
+  });
+
+  it("shows a group's fault, its reason, and an unlisted mark in one row", () => {
+    renderLive(<ServiceList selected={undefined} />, {
+      route: "/",
+      services: [
+        service("broken", "disabled", {
+          group: "Qwen4",
+          listed: false,
+          disabled_reason: "launch_failed",
+        }),
+      ],
+    });
+    const list = screen.getByRole("list", { name: "Qwen4" });
+    const row = within(within(list).getByRole("listitem"));
+    expect(row.getByText("disabled")).toBeVisible();
+    expect(row.getByText("launch failed")).not.toHaveClass("sr-only");
+    expect(row.getByText("unlisted")).toBeInTheDocument();
   });
 
   it("switches to the state groups and remembers it", () => {
