@@ -23,6 +23,11 @@ impl FlapHistory {
         self.0.len() as u32
     }
 
+    /// The most recent time it happened.
+    pub(crate) fn last(&self) -> Option<Instant> {
+        self.0.last().copied()
+    }
+
     /// Start over, with a fresh budget.
     pub(crate) fn clear(&mut self) {
         self.0.clear();
@@ -39,11 +44,14 @@ mod tests {
         let start = Instant::now();
         let mut history = FlapHistory::default();
         assert_eq!(history.count(start, window), 0);
+        assert_eq!(history.last(), None);
 
         history.record(start);
         history.record(start + Duration::from_secs(6));
         assert_eq!(history.count(start + Duration::from_secs(9), window), 2);
         assert_eq!(history.count(start + Duration::from_secs(10), window), 1);
+
+        assert_eq!(history.last(), Some(start + Duration::from_secs(6)));
 
         history.clear();
         assert_eq!(history.count(start + Duration::from_secs(10), window), 0);

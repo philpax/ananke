@@ -34,6 +34,7 @@ mod auto_restart;
 mod context;
 mod dispatch;
 mod eviction;
+mod failures;
 mod flap;
 mod idle;
 pub mod launch;
@@ -166,8 +167,12 @@ struct RunLoop {
     packed_for_spawn: Option<Packed>,
     /// The private port of the current run, held until its child is gone.
     port: Option<PortHold>,
-    /// Counts consecutive OOM kills for the current service.
-    oom_attempts: u32,
+    /// Recent starts that failed. Lives on the supervisor for the same reason
+    /// as [`Self::auto_restart_history`], and has the same limits.
+    start_failures: flap::FlapHistory,
+    /// The tasks reading the current run's output, awaited when it ends so
+    /// that the reason is logged after the last of it.
+    log_pumps: Vec<tokio::task::JoinHandle<()>>,
     /// The placement inputs the rolling correction needs, captured when this
     /// run's reservation was committed and consumed when the service drains
     /// back to Idle. See [`rolling::RollingBase`].

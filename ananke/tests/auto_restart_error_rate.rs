@@ -21,7 +21,7 @@ use ananke::{
 use ananke_api::{
     events::Event,
     services::list::ServicesResponse,
-    shared::{DisableReason, ServiceStateKind},
+    shared::{DisableReason, FailureKind, ServiceStateKind},
 };
 use ananke_db::models::RequestMetric;
 use ananke_system::FakeProcessState;
@@ -332,6 +332,15 @@ async fn repeated_storms_trip_flap_cap_and_disable() {
             _ => None,
         });
     assert_eq!(disabled_event, Some(Some(DisableReason::AutoRestartLoop)));
+    let error = h
+        .state
+        .db
+        .unresolved_service_failure(service_id)
+        .await
+        .unwrap()
+        .expect("the disable is explained");
+    assert_eq!(error.kind, FailureKind::AutoRestartLoop);
+    assert!(error.message.starts_with("error rate 100%"), "{error:?}");
 
     // An automatic disable is not stored, so a restart clears it.
     assert_eq!(h.state.db.service_disabled_at("alpha").await.unwrap(), None);

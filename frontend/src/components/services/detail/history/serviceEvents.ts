@@ -33,6 +33,7 @@ function concernsService(event: DaemonEvent, name: string): boolean {
     case "state_changed":
     case "estimator_drift":
     case "auto_restarted":
+    case "start_failed":
       return event.service === name;
     case "config_reloaded":
       return event.changed_services.includes(name);

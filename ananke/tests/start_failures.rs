@@ -1,0 +1,468 @@
+//! Integration test: a service that fails to start may try again, until it
+//! has failed three times within 30 minutes; and each failure says why, in
+//! the service detail, the run's log, and the event stream.
+//!
+//! Before this, one health timeout disabled a service until an operator
+//! stepped in, a child that kept dying was started forever, and in both cases
+//! the reason was only in the daemon's own log.
+#![cfg(feature = "test-fakes")]
+
+mod common;
+
+use std::{path::PathBuf, sync::atomic::Ordering, time::Duration};
+
+use ananke::{
+    config::{Lifecycle, ServiceConfig},
+    supervise::{
+        EnsureFailure, EnsureOutcome, EnsureSource, PersistentWatchDeps, SupervisorHandle,
+        await_ensure,
+        drain::DrainReason,
+        persistent_watcher,
+        state::{DisableReason, ServiceState},
+    },
+};
+use ananke_api::{
+    events::Event, internal::log_line::LogLine, services::detail::ServiceDetail,
+    shared::FailureKind,
+};
+use ananke_config::validate::test_fixtures::minimal_container_config;
+use axum::{
+    body::{Body, to_bytes},
+    http::Request,
+};
+use common::{TestHarness, build_harness, gpu, minimal_llama_service, set_model_path, wait_until};
+use tokio::time::{Instant, sleep};
+use tower::util::ServiceExt;
+
+const MINUTE: Duration = Duration::from_secs(60);
+/// The health timeout, the grace in which a child may still exit on its own,
+/// and some slack for the supervisor to act.
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
+const LATE_EXIT_GRACE: Duration = Duration::from_secs(10);
+
+const BY_TIMEOUT: ServiceState = ServiceState::Disabled {
+    reason: DisableReason::HealthTimeout,
+};
+const BY_LAUNCH: ServiceState = ServiceState::Disabled {
+    reason: DisableReason::LaunchFailed,
+};
+
+async fn harness(svc: ServiceConfig) -> TestHarness {
+    let h = build_harness(vec![svc]).await;
+    h.echo_state.unhealthy.store(true, Ordering::Relaxed);
+    h
+}
+
+async fn detail(h: &TestHarness) -> ServiceDetail {
+    let request = Request::builder()
+        .uri("/api/services/demo")
+        .body(Body::empty())
+        .unwrap();
+    let response = ananke::api::management::router(h.state.clone())
+        .oneshot(request)
+        .await
+        .unwrap();
+    let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+/// The `(kind, message)` of why the service is down.
+async fn last_error(h: &TestHarness) -> Option<(FailureKind, String)> {
+    detail(h).await.last_error.map(|e| (e.kind, e.message))
+}
+
+/// Ask for the service as a request would, and wait for the answer.
+async fn request(handle: &SupervisorHandle) -> Result<(), EnsureFailure> {
+    match await_ensure(handle, 10 * MINUTE).await {
+        EnsureOutcome::Ready { .. } => Ok(()),
+        EnsureOutcome::Failed(failure) => Err(failure),
+    }
+}
+
+/// Start the service and wait for its child, whose pid this returns.
+async fn start(handle: &SupervisorHandle) -> u32 {
+    drop(handle.ensure(EnsureSource::UserRequest).await);
+    wait_until("the child", || handle.peek().pid.is_some()).await;
+    handle.peek().pid.unwrap() as u32
+}
+
+/// Start the service, end its child with `end`, and wait for the state that
+/// follows, once any backoff is over.
+async fn start_and(h: &TestHarness, end: impl Fn(u32) -> bool) -> ServiceState {
+    let handle = &h.supervisors[0];
+    let pid = start(handle).await;
+    assert!(end(pid));
+    wait_until("the failure to be handled", || {
+        matches!(
+            handle.peek_state(),
+            ServiceState::Idle | ServiceState::Disabled { .. }
+        )
+    })
+    .await;
+    handle.peek_state()
+}
+
+async fn log(h: &TestHarness) -> Vec<LogLine> {
+    let id = h
+        .state
+        .db
+        .resolve_service_id("demo")
+        .await
+        .unwrap()
+        .unwrap();
+    let mut lines: Vec<_> = h
+        .state
+        .db
+        .fetch_service_logs(id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.into_line())
+        .collect();
+    lines.sort_by_key(LogLine::position);
+    lines
+}
+
+fn start_failures(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> Vec<FailureKind> {
+    std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|event| match event {
+            Event::StartFailed { kind, .. } => Some(kind),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_third_health_timeout_in_half_an_hour_disables() {
+    let h = harness(minimal_llama_service("demo", 0)).await;
+    let handle = h.supervisors[0].clone();
+    let mut events = h.state.events.subscribe();
+
+    for expected in [ServiceState::Idle, ServiceState::Idle, BY_TIMEOUT] {
+        assert!(matches!(
+            request(&handle).await,
+            Err(EnsureFailure::StartFailed(_))
+        ));
+        assert_eq!(handle.peek_state(), expected);
+    }
+    assert_eq!(start_failures(&mut events), [FailureKind::HealthTimeout; 3]);
+    let after = detail(&h).await;
+    assert_eq!(after.recent_failures.len(), 3);
+    assert_eq!(after.last_error.as_ref(), Some(&after.recent_failures[0]));
+    let (kind, message) = last_error(&h).await.unwrap();
+    assert_eq!(kind, FailureKind::HealthTimeout);
+    assert_eq!(
+        message,
+        "the health check on /health did not pass within 5s; \
+         disabled after 3 failed starts within 30m"
+    );
+    assert!(matches!(
+        request(&handle).await,
+        Err(EnsureFailure::ServiceDisabled(_))
+    ));
+
+    // Enabling grants a new budget, but does not explain the failure away.
+    handle.enable().await;
+    assert!(last_error(&h).await.is_some());
+    for _ in 0..2 {
+        assert!(request(&handle).await.is_err());
+        assert_eq!(handle.peek_state(), ServiceState::Idle);
+    }
+
+    // Only a start that works does.
+    h.echo_state.unhealthy.store(false, Ordering::Relaxed);
+    request(&handle).await.unwrap();
+    let running = detail(&h).await;
+    assert_eq!(running.last_error, None);
+    assert_eq!(running.recent_failures.len(), 5);
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn failures_that_are_far_apart_never_disable() {
+    let h = harness(minimal_llama_service("demo", 0)).await;
+    let handle = h.supervisors[0].clone();
+    for _ in 0..5 {
+        assert!(request(&handle).await.is_err());
+        assert_eq!(handle.peek_state(), ServiceState::Idle);
+        sleep(15 * MINUTE).await;
+    }
+    h.cleanup().await;
+}
+
+/// The limits are those of the auto-restart cap, read when a start fails.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_auto_restart_limits_apply() {
+    let mut svc = minimal_llama_service("demo", 0);
+    svc.auto_restart.max_restarts = 2;
+    svc.auto_restart.flap_window_ms = 60_000;
+    let h = harness(svc).await;
+    let handle = h.supervisors[0].clone();
+
+    assert!(request(&handle).await.is_err());
+    sleep(MINUTE).await;
+    assert!(request(&handle).await.is_err());
+    assert_eq!(handle.peek_state(), ServiceState::Idle);
+    assert!(request(&handle).await.is_err());
+    assert_eq!(handle.peek_state(), BY_TIMEOUT);
+    h.cleanup().await;
+}
+
+/// The child's last words arrive after its exit status. The verdict still
+/// follows them in the log, and repeats the last one.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_child_that_dies_while_starting_says_why() {
+    let h = harness(minimal_llama_service("demo", 0)).await;
+    h.process_spawner
+        .set_last_words("loading model\ncudaMalloc failed: out of memory\n\n");
+    let mut events = h.state.events.subscribe();
+
+    assert_eq!(
+        start_and(&h, |pid| h.process_spawner.exit(pid, 134)).await,
+        ServiceState::Idle
+    );
+    let error = detail(&h).await.last_error.unwrap();
+    assert_eq!(error.kind, FailureKind::ExitedEarly);
+    assert_eq!(
+        error.message,
+        "the process exited with code 134 before its health check passed; \
+         its last output was: cudaMalloc failed: out of memory"
+    );
+    assert_eq!(start_failures(&mut events), [FailureKind::ExitedEarly]);
+
+    let log = log(&h).await;
+    let lines: Vec<_> = log
+        .iter()
+        .map(|l| (l.stream.as_str(), l.line.as_str()))
+        .collect();
+    let verdict = format!("exited_early: {}", error.message);
+    assert_eq!(
+        lines,
+        [
+            ("stderr", "loading model"),
+            ("stderr", "cudaMalloc failed: out of memory"),
+            ("stderr", ""),
+            ("daemon", verdict.as_str()),
+        ]
+    );
+    assert!(log.iter().all(|l| Some(l.run_id) == error.run_id));
+
+    for expected in [ServiceState::Idle, BY_LAUNCH] {
+        assert_eq!(
+            start_and(&h, |pid| h.process_spawner.exit(pid, 134)).await,
+            expected
+        );
+    }
+    h.cleanup().await;
+}
+
+/// In the incident the child gave up seconds after its deadline, stuck in a
+/// driver, and the daemon had already settled for "timed out".
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_child_that_dies_just_after_the_deadline_says_why() {
+    let h = harness(minimal_llama_service("demo", 0)).await;
+    let handle = h.supervisors[0].clone();
+    let pid = start(&handle).await;
+    sleep(HEALTH_TIMEOUT + LATE_EXIT_GRACE / 2).await;
+    assert_eq!(handle.peek_state(), ServiceState::Starting);
+
+    assert!(h.process_spawner.exit(pid, 134));
+    wait_until("the exit to be handled", || handle.peek().pid.is_none()).await;
+    let (kind, message) = last_error(&h).await.unwrap();
+    assert_eq!(kind, FailureKind::ExitedEarly);
+    assert_eq!(
+        message,
+        "the process exited with code 134 just after its health check timed out"
+    );
+    h.cleanup().await;
+}
+
+/// The grace does not hold up anyone who wants the memory.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_past_its_deadline_can_still_be_stopped() {
+    let h = harness(minimal_llama_service("demo", 0)).await;
+    let handle = h.supervisors[0].clone();
+    start(&handle).await;
+    sleep(HEALTH_TIMEOUT + LATE_EXIT_GRACE / 2).await;
+    let asked = Instant::now();
+    handle.begin_drain(DrainReason::UserKilled).await;
+    assert!(asked.elapsed() < Duration::from_secs(1));
+    assert_eq!(handle.peek_state(), ServiceState::Idle);
+    assert_eq!(last_error(&h).await, None);
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn oom_kills_count_like_any_other_failure() {
+    let h = harness(minimal_llama_service("demo", 0)).await;
+    let before = h.state.rolling.get(&"demo".into()).vram.mean;
+    let by_oom = ServiceState::Disabled {
+        reason: DisableReason::Oom,
+    };
+    for expected in [ServiceState::Idle, ServiceState::Idle, by_oom] {
+        let state = start_and(&h, |pid| {
+            h.process_spawner.kill_from_outside(pid, libc::SIGKILL)
+        })
+        .await;
+        assert_eq!(state, expected);
+        assert_eq!(last_error(&h).await.unwrap().0, FailureKind::Oom);
+    }
+    assert!(h.state.rolling.get(&"demo".into()).vram.mean > before);
+    h.cleanup().await;
+}
+
+/// Stopping, evicting, or disabling a service while it starts is not a
+/// failure, however often it happens.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_aborted_start_is_not_a_failure() {
+    let h = harness(minimal_llama_service("demo", 0)).await;
+    let handle = h.supervisors[0].clone();
+    for reason in [DrainReason::UserKilled, DrainReason::Eviction] {
+        for _ in 0..3 {
+            start(&handle).await;
+            handle.begin_drain(reason).await;
+            assert_eq!(handle.peek_state(), ServiceState::Idle);
+        }
+    }
+    start(&handle).await;
+    handle.disable().await;
+    handle.enable().await;
+    assert!(detail(&h).await.recent_failures.is_empty());
+    h.cleanup().await;
+}
+
+/// Nothing is launched for these, so there is no run to log to unless one is
+/// made up.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_that_never_gets_a_process_says_why() {
+    // The model file does not exist, so the start cannot be planned.
+    let mut unreadable = minimal_llama_service("demo", 0);
+    unreadable.placement_override.clear();
+    set_model_path(&mut unreadable, &PathBuf::from("/models/missing.gguf"));
+    let h = harness(unreadable).await;
+    let handle = h.supervisors[0].clone();
+    for expected in [ServiceState::Idle, ServiceState::Idle, BY_LAUNCH] {
+        assert!(matches!(
+            request(&handle).await,
+            Err(EnsureFailure::StartFailed(m)) if m.contains("estimator")
+        ));
+        assert_eq!(handle.peek_state(), expected);
+        assert_eq!(last_error(&h).await.unwrap().0, FailureKind::PlanFailed);
+    }
+    let lines = log(&h).await;
+    assert_eq!(lines.len(), 3);
+    assert!(
+        lines
+            .iter()
+            .all(|l| l.stream == "daemon" && l.line.starts_with("plan_failed: "))
+    );
+    assert!(lines.is_sorted_by(|a, b| a.run_id < b.run_id));
+    h.cleanup().await;
+
+    // The container cannot be created.
+    let mut no_image = gpu::gpu_service("demo", 1);
+    no_image.container = Some(minimal_container_config("missing:local"));
+    let h = harness(no_image).await;
+    *h.state.snapshot.write() = gpu::snapshot_with_used(0);
+    h.container_engine.fail_create("no such image");
+    assert!(request(&h.supervisors[0]).await.is_err());
+    assert_eq!(
+        h.supervisors[0].peek_state(),
+        ServiceState::Failed { retry_count: 0 }
+    );
+    let (kind, message) = last_error(&h).await.unwrap();
+    assert_eq!(kind, FailureKind::LaunchFailed);
+    assert!(message.contains("no such image"), "{message}");
+    h.cleanup().await;
+}
+
+/// A crash is reported like a failed start, but it does not use up the starts.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_crash_while_running_is_reported_but_not_counted() {
+    let h = harness(minimal_llama_service("demo", 0)).await;
+    let mut events = h.state.events.subscribe();
+    h.echo_state.unhealthy.store(false, Ordering::Relaxed);
+    let handle = h.supervisors[0].clone();
+    for _ in 0..4 {
+        request(&handle).await.unwrap();
+        assert_eq!(last_error(&h).await, None);
+        assert_eq!(
+            start_and(&h, |pid| h.process_spawner.exit(pid, 1)).await,
+            ServiceState::Idle
+        );
+        assert_eq!(
+            last_error(&h).await.unwrap(),
+            (
+                FailureKind::Crashed,
+                "the process exited with code 1 while it was running".into()
+            )
+        );
+    }
+    assert!(start_failures(&mut events).is_empty());
+    h.cleanup().await;
+}
+
+/// The watcher asks every five seconds. Its attempts are spread out, so that a
+/// problem that passes within minutes does not leave the service disabled, and
+/// they end once the service is.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_persistent_service_spaces_out_its_retries() {
+    let mut svc = minimal_llama_service("demo", 0);
+    svc.lifecycle = Lifecycle::Persistent;
+    let h = harness(svc).await;
+    let handle = h.supervisors[0].clone();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let watcher = tokio::spawn(persistent_watcher::run_loop(
+        PersistentWatchDeps {
+            config: h.state.config.clone(),
+            registry: h.state.registry.clone(),
+        },
+        stopped,
+    ));
+
+    let mut failed_at = Vec::new();
+    let mut started_at = Vec::new();
+    for _ in 0..3 {
+        wait_until_long("the next attempt", || handle.peek().pid.is_some()).await;
+        started_at.push(Instant::now());
+        assert!(h.process_spawner.exit(handle.peek().pid.unwrap() as u32, 1));
+        wait_until("the exit", || handle.peek().pid.is_none()).await;
+        failed_at.push(Instant::now());
+    }
+    let waits: Vec<_> = (1..3)
+        .map(|i| (started_at[i] - failed_at[i - 1]).as_secs())
+        .collect();
+    assert!((30..40).contains(&waits[0]), "{waits:?}");
+    assert!((300..310).contains(&waits[1]), "{waits:?}");
+    wait_until("the third failure", || handle.peek_state() == BY_LAUNCH).await;
+    sleep(60 * MINUTE).await;
+    assert_eq!(h.process_spawner.children().len(), 3);
+
+    // A request does not wait for the watcher's next attempt.
+    handle.enable().await;
+    wait_until_long("the next attempt", || handle.peek().pid.is_some()).await;
+    h.process_spawner.exit(handle.peek().pid.unwrap() as u32, 1);
+    wait_until("the backoff to end", || {
+        handle.peek_state() == ServiceState::Idle
+    })
+    .await;
+    h.echo_state.unhealthy.store(false, Ordering::Relaxed);
+    let asked = Instant::now();
+    request(&handle).await.unwrap();
+    assert!(asked.elapsed() < Duration::from_secs(5));
+
+    stop.send(true).unwrap();
+    watcher.await.unwrap();
+    h.cleanup().await;
+}
+
+/// As [`wait_until`], for something that takes minutes.
+async fn wait_until_long(what: &str, mut cond: impl FnMut() -> bool) {
+    tokio::time::timeout(20 * MINUTE, async {
+        while !cond() {
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+}

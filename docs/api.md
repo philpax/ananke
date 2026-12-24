@@ -421,6 +421,7 @@ Get request metrics (time-bucketed)
     input_tps?: number | null
     output_tps?: number | null
     prompt_tokens: number
+    rejected_count?: number
     request_count: number
     service?: string | null
   }[]
@@ -479,6 +480,15 @@ List recent events
       service: string
       trigger: string
       type: "auto_restarted"
+    }
+    // start_failed
+    | {
+      at_ms: number
+      kind: "plan_failed" | "launch_failed" | "exited_early" | "health_timeout" | "oom" | "crashed" | "auto_restart_loop"
+      message: string
+      run_id?: number | null
+      service: string
+      type: "start_failed"
     }
     // reservation_placed
     | {
@@ -720,6 +730,12 @@ Get service detail
   } | null
   group?: string | null
   idle_timeout_ms: number
+  last_error?: {
+    at_ms: number
+    kind: "plan_failed" | "launch_failed" | "exited_early" | "health_timeout" | "oom" | "crashed" | "auto_restart_loop"
+    message: string
+    run_id?: number | null
+  } | null
   last_used_ms?: number | null
   lifecycle: "persistent" | "on_demand"
   listed: boolean
@@ -806,6 +822,12 @@ Get service detail
   port: number
   priority: number
   private_port: number
+  recent_failures?: {
+    at_ms: number
+    kind: "plan_failed" | "launch_failed" | "exited_early" | "health_timeout" | "oom" | "crashed" | "auto_restart_loop"
+    message: string
+    run_id?: number | null
+  }[]
   recent_restarts?: {
     at_ms: number
     detail: string
@@ -1002,7 +1024,7 @@ Get service logs (paginated)
 | `since` | query | no | Earliest timestamp_ms, inclusive |
 | `until` | query | no | Latest timestamp_ms, inclusive |
 | `run` | query | no | Restrict to one run_id |
-| `stream` | query | no | "stdout", "stderr", or "combined" |
+| `stream` | query | no | "stdout", "stderr", "combined", or "daemon" |
 | `limit` | query | no | Max rows to return (≤1000, default 200) |
 | `before` | query | no | Opaque cursor from a prior response |
 
@@ -1353,7 +1375,7 @@ A follow has no snapshot. The daemon sends what the feed holds after the client'
 | --- | --- |
 | `after` | a position `{"run_id", "seq"}`; only lines after it are sent. `null` or absent starts from the oldest retained line. |
 | `run` | only lines from this run |
-| `stream` | only lines from `stdout`, `stderr`, or `combined`; any other value is a 400 |
+| `stream` | only lines from `stdout`, `stderr`, `combined`, or `daemon`; any other value is a 400 |
 
 A position orders lines by run id, then by `seq` within the run, and a later run always has a larger run id. To continue a page of history without a gap, pass the page's `follow_after` as `after`: it is the newest position in the whole log when the page was read, ignoring the page's `run`, `stream`, and `since`, which the follow applies itself. `follow_after` is `null` for a request with `before` or `until`, since rows newer than that page exist, and for a service with no lines.
 

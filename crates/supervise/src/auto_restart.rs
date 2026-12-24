@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use ananke_api::events::Event;
+use ananke_api::{events::Event, shared::FailureKind};
 use ananke_config::validate::PeriodicMode;
 use tracing::{info, warn};
 
@@ -81,6 +81,13 @@ impl RunLoop {
                 run_id,
                 drain::DrainReason::AutoRestart,
                 inflight_wait,
+            )
+            .await;
+            self.settle_output(run_id).await;
+            self.record_failure(
+                Some(run_id),
+                FailureKind::AutoRestartLoop,
+                format!("{detail}; disabled after {restarts} auto-restarts"),
             )
             .await;
             self.set_state(ServiceState::Disabled {

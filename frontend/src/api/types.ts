@@ -975,6 +975,26 @@ export interface components {
       | {
           /**
            * Format: int64
+           * @description When the start failed, in unix milliseconds.
+           */
+          at_ms: number;
+          /** @description What went wrong. Never `crashed` or `auto_restart_loop`. */
+          kind: components["schemas"]["FailureKind"];
+          /** @description A human-readable reason for the failure. */
+          message: string;
+          /**
+           * Format: int64
+           * @description The run whose log ends with the reason.
+           */
+          run_id?: number | null;
+          /** @description The service that failed to start. */
+          service: string;
+          /** @enum {string} */
+          type: "start_failed";
+        }
+      | {
+          /**
+           * Format: int64
            * @description When it was placed, in unix milliseconds.
            */
           at_ms: number;
@@ -1022,6 +1042,38 @@ export interface components {
        */
       since_ms: number;
     };
+    /**
+     * @description One failure of a service: a start that failed, a crash, or auto-restart
+     *     giving up.
+     */
+    FailureEvent: {
+      /**
+       * Format: int64
+       * @description Wall-clock timestamp of the failure (ms since epoch).
+       */
+      at_ms: number;
+      /** @description What went wrong. */
+      kind: components["schemas"]["FailureKind"];
+      /** @description Human-readable reason, which is also the last line of the run's log. */
+      message: string;
+      /**
+       * Format: int64
+       * @description The run whose log ends with the reason.
+       */
+      run_id?: number | null;
+    };
+    /**
+     * @description What went wrong when a service failed to start or stopped working.
+     * @enum {string}
+     */
+    FailureKind:
+      | "plan_failed"
+      | "launch_failed"
+      | "exited_early"
+      | "health_timeout"
+      | "oom"
+      | "crashed"
+      | "auto_restart_loop";
     /**
      * @description Whether a service's estimated placement fits under current conditions.
      *
@@ -1349,7 +1401,7 @@ export interface components {
       service: string;
       stream?: null | components["schemas"]["LogStream"];
     };
-    /** @description One captured stdout/stderr/combined line. */
+    /** @description One line of a service's log. */
     LogLine: {
       /** @description The line content (sans trailing newline). */
       line: string;
@@ -1363,7 +1415,10 @@ export interface components {
        * @description Sequence number within `(service_id, run_id)`, monotonic per run.
        */
       seq: number;
-      /** @description `"stdout"`, `"stderr"`, or `"combined"` (container merged output). */
+      /**
+       * @description `"stdout"`, `"stderr"`, `"combined"` (container merged output), or
+       *     `"daemon"` (written by ananke about the run, such as why it failed).
+       */
       stream: string;
       /**
        * Format: int64
@@ -1388,10 +1443,10 @@ export interface components {
       seq: number;
     };
     /**
-     * @description Which output stream a line came from, as a filter.
+     * @description Which stream a line came from, as a filter.
      * @enum {string}
      */
-    LogStream: "stdout" | "stderr" | "combined";
+    LogStream: "stdout" | "stderr" | "combined" | "daemon";
     /** @description `GET /api/services/{name}/logs` response body. */
     LogsResponse: {
       follow_after?: null | components["schemas"]["LogPosition"];
@@ -1475,6 +1530,14 @@ export interface components {
        * @description Total prompt tokens across all requests in the bucket.
        */
       prompt_tokens: number;
+      /**
+       * Format: int64
+       * @description Number of requests that the service never answered: they were rejected
+       *     because it could not be started, or it could not be reached. They count
+       *     in `request_count` and `error_count`, but not in any average or rate of
+       *     the bucket, so weight those by `request_count - rejected_count`.
+       */
+      rejected_count?: number;
       /**
        * Format: int64
        * @description Number of requests in the bucket.
@@ -1755,6 +1818,7 @@ export interface components {
        * @description Idle-before-drain timeout.
        */
       idle_timeout_ms: number;
+      last_error?: null | components["schemas"]["FailureEvent"];
       /**
        * Format: int64
        * @description Wall-clock timestamp (ms since epoch) of the last time the
@@ -1828,6 +1892,11 @@ export interface components {
        *     without a child the one for the next start.
        */
       private_port: number;
+      /**
+       * @description Recent failures, most recent first, including those the service has
+       *     recovered from. Stored, like `recent_restarts`.
+       */
+      recent_failures?: components["schemas"]["FailureEvent"][];
       /**
        * @description Recent auto-restart watchdog firings, most recent first. Sourced
        *     from the daemon's durable `service_restarts` store, so firings are
@@ -2782,7 +2851,7 @@ export interface operations {
         until?: number;
         /** @description Restrict to one run_id */
         run?: number;
-        /** @description "stdout", "stderr", or "combined" */
+        /** @description "stdout", "stderr", "combined", or "daemon" */
         stream?: string;
         /** @description Max rows to return (≤1000, default 200) */
         limit?: number;

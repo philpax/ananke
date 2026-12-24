@@ -52,6 +52,21 @@ describe("summarizeEvent", () => {
     ).toBe("auto-restarted (error_rate): 6 of 10 failed");
   });
 
+  it("says why a start failed", () => {
+    expect(
+      summarizeEvent(
+        {
+          type: "start_failed",
+          service: "qwen",
+          kind: "exited_early",
+          message: "the process exited with code 1",
+          at_ms: 1,
+        },
+        t,
+      ),
+    ).toBe("failed to start: the process exited with code 1");
+  });
+
   it("lists where an allocation now sits, by device", () => {
     expect(
       summarizeEvent(

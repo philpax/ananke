@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use ananke_api::shared::FailureKind;
 use tracing::{info, warn};
 
 use crate::{
@@ -99,6 +100,8 @@ impl RunLoop {
                         self.clear_running_ids();
                     }
                     self.record_drain_complete();
+                    let cause = self.describe_exit(run_id, &exit, "while it was running").await;
+                    self.record_failure(Some(run_id), FailureKind::Crashed, cause).await;
                     self.set_state(ServiceState::Failed { retry_count: 0 });
                     return StartingOutcome::Break;
                 }

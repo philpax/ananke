@@ -13,8 +13,9 @@ use crate::{
     state::{DisableReason, Event as StateEvent, ServiceState, transition},
 };
 
-/// Backoff schedule for consecutive start failures before transitioning to
-/// Disabled. Indexed by `retry_count` (0-based).
+/// How long a service that failed waits before it may start again, indexed by
+/// `retry_count`. What disables it is the cap on failed starts; see
+/// [`RunLoop::conclude_failed_start`].
 const FAILED_RETRY_BACKOFFS: [Duration; 3] = [
     Duration::from_secs(2),
     Duration::from_secs(5),
@@ -27,16 +28,8 @@ impl RunLoop {
         let delay = FAILED_RETRY_BACKOFFS[idx];
         tokio::select! {
             _ = tokio::time::sleep(delay) => {
-                // `handle_failed` is only reached in the `Failed` state, for which
-                // `RetryAfterBackoff` is always defined — either bumping retry_count
-                // or promoting to Disabled at the cap.
+                // Back to Idle, so that the next Ensure triggers a fresh start.
                 let next = transition(&self.read_state(), StateEvent::RetryAfterBackoff);
-                let next = if !matches!(next, ServiceState::Disabled { .. }) {
-                    // Move back to Idle so the next Ensure triggers a fresh start.
-                    ServiceState::Idle
-                } else {
-                    next
-                };
                 self.set_state(next);
                 Step::Continue
             }
@@ -131,7 +124,9 @@ impl RunLoop {
                     // (whose history is full by construction, all within the
                     // flap window) would be re-disabled on its very first
                     // error-rate trip after re-enable.
+                    // The same goes for the starts that failed.
                     self.auto_restart_history.clear();
+                    self.start_failures.clear();
                     let next = transition(&self.read_state(), StateEvent::UserEnable);
                     self.set_state(next);
                     let _ = ack.send(EnableResult::Enabled);

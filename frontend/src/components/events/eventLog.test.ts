@@ -112,4 +112,16 @@ describe("eventTone", () => {
     expect(eventTone(restartedLive)).toBe("warn");
     expect(eventTone(reloaded)).toBe("neutral");
   });
+
+  it("marks a failed start as a problem", () => {
+    expect(
+      eventTone({
+        type: "start_failed",
+        service: "qwen",
+        kind: "oom",
+        message: "OOM kill",
+        at_ms: 1,
+      }),
+    ).toBe("danger");
+  });
 });

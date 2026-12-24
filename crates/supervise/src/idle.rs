@@ -5,11 +5,12 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use ananke_allocator::AllocationTable;
+use ananke_api::shared::FailureKind;
 use ananke_config::DeviceSlot;
 use ananke_devices::DeviceSnapshot;
 use smol_str::SmolStr;
 use tokio::time::Instant;
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::{
     RunLoop, Step,
@@ -187,15 +188,36 @@ impl RunLoop {
         }
     }
 
-    /// Body of an `Ensure` received while Idle. Returns `true` if the
-    /// reservation succeeded and the state has transitioned to Starting (so
-    /// the Idle loop should break); `false` if the ensure was rejected and
+    /// Record a start that could not be planned, for a reason that has nothing
+    /// to do with free memory. Returns why, and whether the service is now
+    /// disabled, which ends the Idle loop.
+    async fn fail_plan(&mut self, failure: ReservationFailure) -> (String, bool) {
+        let (failure, next) = self
+            .conclude_failed_start(None, FailureKind::PlanFailed, failure.message())
+            .await;
+        let disabled = matches!(next, ServiceState::Disabled { .. });
+        if disabled {
+            self.set_state(next);
+        }
+        (failure.message, disabled)
+    }
+
+    /// Body of an `Ensure` received while Idle. Returns `true` if the state
+    /// has moved on (so the Idle loop should break), which it does to Starting
+    /// when the reservation succeeded; `false` if the ensure was rejected and
     /// the loop should keep waiting for the next command.
     pub(crate) async fn handle_idle_ensure(
         &mut self,
         ack: tokio::sync::oneshot::Sender<EnsureResponse>,
         source: EnsureSource,
     ) -> bool {
+        if let Some(wait) = self.background_retry_wait(source) {
+            let _ = ack.send(EnsureResponse::Unavailable(EnsureFailure::StartFailed(
+                format!("the last start failed; trying again in {}s", wait.as_secs()),
+            )));
+            return false;
+        }
+
         let mut snap = self.deps.snapshot.read().clone();
         let table = self.deps.allocations.lock().clone();
 
@@ -256,16 +278,11 @@ impl RunLoop {
                 }
             }
             Err(other) => {
-                let msg = other.message();
-                warn!(
-                    service = %self.init.identity.name,
-                    reason = %msg,
-                    "ensure failed: reservation computation error"
-                );
-                let _ = ack.send(EnsureResponse::Unavailable(EnsureFailure::ServiceDisabled(
-                    msg,
+                let (message, disabled) = self.fail_plan(other).await;
+                let _ = ack.send(EnsureResponse::Unavailable(EnsureFailure::StartFailed(
+                    message,
                 )));
-                return false;
+                return disabled;
             }
         };
 
@@ -482,8 +499,9 @@ impl RunLoop {
                 }
             }
             Err(other) => {
-                self.fail_queue(StartFailureKind::Disabled, other.message());
-                return false;
+                let (message, disabled) = self.fail_plan(other).await;
+                self.fail_queue(StartFailureKind::LaunchFailed, message);
+                return disabled;
             }
         };
 

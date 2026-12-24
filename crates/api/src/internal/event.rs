@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use smol_str::SmolStr;
 use utoipa::ToSchema;
 
-use crate::shared::service_state::{DisableReason, ServiceStateKind};
+use crate::shared::{
+    failure_kind::FailureKind,
+    service_state::{DisableReason, ServiceStateKind},
+};
 
 /// One daemon lifecycle event. The `type` tag discriminates the variant, and
 /// every variant carries `at_ms`. The same
@@ -86,6 +89,23 @@ pub enum Event {
         /// When the restart was recorded, in unix milliseconds.
         at_ms: i64,
     },
+    /// A service failed to start. The state change that follows says whether
+    /// it may try again. A service that fails once it is running only changes
+    /// state.
+    StartFailed {
+        /// The service that failed to start.
+        #[schema(value_type = String)]
+        service: SmolStr,
+        /// What went wrong. Never `crashed` or `auto_restart_loop`.
+        kind: FailureKind,
+        /// A human-readable reason for the failure.
+        message: String,
+        /// The run whose log ends with the reason.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run_id: Option<i64>,
+        /// When the start failed, in unix milliseconds.
+        at_ms: i64,
+    },
     /// An operator placed a manual reservation.
     ReservationPlaced {
         /// The reservation's id.
@@ -122,6 +142,7 @@ impl Event {
             | Self::ConfigReloaded { at_ms, .. }
             | Self::EstimatorDrift { at_ms, .. }
             | Self::AutoRestarted { at_ms, .. }
+            | Self::StartFailed { at_ms, .. }
             | Self::ReservationPlaced { at_ms, .. }
             | Self::ReservationRemoved { at_ms, .. } => *at_ms,
         }
