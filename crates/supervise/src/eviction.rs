@@ -3,6 +3,8 @@
 //! "yield to an active non-persistent peer" rule that keeps the persistent
 //! watcher from sniping a peer mid-load.
 
+use std::time::Duration;
+
 use ananke_allocator::{
     AllocationTable,
     eviction::{EvictionCandidate, plan_eviction, plan_fixed_eviction, revalidate_eviction},
@@ -18,10 +20,13 @@ use crate::{
     state::ServiceState,
 };
 
+/// Every other service holding a reservation, least recently used first. A
+/// request keeps its service busy until `quiet_period` after it ends.
 pub fn eviction_candidates(
     exclude: &SmolStr,
     deps: &SupervisorDeps,
     table: &AllocationTable,
+    quiet_period: Duration,
 ) -> Vec<EvictionCandidate> {
     let effective = deps.config.effective();
     let now = tokio::time::Instant::now();
@@ -62,7 +67,7 @@ pub fn eviction_candidates(
             name: handle.name.clone(),
             priority,
             lifecycle,
-            idle: settled && (dynamic || deps.inflight.current(&handle.name) == 0),
+            idle: settled && (dynamic || deps.inflight.is_quiet(&handle.name, quiet_period, now)),
             allocation_bytes: bytes,
         });
     }
@@ -321,7 +326,7 @@ impl RunLoop {
     /// started yet.
     pub(crate) async fn collect_eviction_candidates(&self) -> Vec<EvictionCandidate> {
         let table = self.deps.allocations.lock().clone();
-        eviction_candidates(&self.init.identity.name, &self.deps, &table)
+        eviction_candidates(&self.init.identity.name, &self.deps, &table, Duration::ZERO)
     }
 
     /// The "persistent yields to active non-persistent" predicate: this

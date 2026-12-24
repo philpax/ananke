@@ -338,6 +338,12 @@ async fn websocket_session_holds_inflight_and_pings_activity() {
         0,
         "inflight must return to 0 once the WebSocket closes"
     );
+    // The handshake finished before the 16 s above, so a quiet period that ran
+    // from it rather than from the session's end would be over.
+    assert!(
+        !inflight_counter.is_quiet(Duration::from_secs(16), tokio::time::Instant::now()),
+        "the quiet period must run from the end of the session"
+    );
 
     let _ = shutdown_tx.send(true);
     let _ = backend_task.await;

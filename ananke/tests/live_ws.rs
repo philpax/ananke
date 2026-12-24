@@ -8,15 +8,11 @@
 mod common;
 
 use std::{
-    collections::BTreeMap,
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
-use ananke::{
-    api::openai,
-    config::{DeviceSlot, EffectiveConfig, PlacementPolicy, ServiceConfig},
-};
+use ananke::{api::openai, config::EffectiveConfig};
 use ananke_api::{
     events::Event,
     internal::fit_verdict::FitVerdict,
@@ -24,13 +20,13 @@ use ananke_api::{
     services::list::ServiceSummary,
     shared::{ServiceStateKind, errors::ApiErrorCodeSlug},
 };
-use ananke_placement::devices::{CpuSnapshot, DeviceSnapshot, GpuSnapshot};
 use ananke_proxy::InflightGuard;
 use axum::{body::Body, http::Request};
 use common::{
     TestHarness, build_harness, build_harness_with_snapshot,
     live::{DEADLINE, Socket, connect, next_message, send},
     minimal_llama_service,
+    single_gpu::{GIB, gpu_service, one_gpu},
 };
 use futures::SinkExt;
 use smol_str::SmolStr;
@@ -39,8 +35,6 @@ use tokio_tungstenite::{
     tungstenite::{self, Message, client::IntoClientRequest},
 };
 use tower::util::ServiceExt;
-
-const GIB: u64 = 1024 * 1024 * 1024;
 
 async fn subscribe(socket: &mut Socket, id: &str, resource: LiveResource) {
     send(
@@ -136,30 +130,6 @@ async fn inflight_clears_without_another_read() {
     h.cleanup().await;
 }
 
-fn gpu_service(name: &str) -> ServiceConfig {
-    let mut svc = minimal_llama_service(name, 0);
-    svc.placement_policy = PlacementPolicy::GpuOnly;
-    svc.placement_override = BTreeMap::from([(DeviceSlot::Gpu(0), 16 * 1024)]);
-    svc
-}
-
-fn one_gpu(free_bytes: u64) -> DeviceSnapshot {
-    DeviceSnapshot {
-        gpus: vec![GpuSnapshot {
-            id: 0,
-            name: "test gpu".into(),
-            total_bytes: 24 * GIB,
-            driver_reserved_bytes: 0,
-            free_bytes,
-        }],
-        cpu: Some(CpuSnapshot {
-            total_bytes: 64 * GIB,
-            available_bytes: 64 * GIB,
-        }),
-        taken_at_ms: 0,
-    }
-}
-
 async fn post(h: &TestHarness, uri: &str) {
     let req = Request::builder()
         .method("POST")
@@ -219,6 +189,105 @@ async fn freed_capacity_flips_peer_verdict() {
     snapshot_until(&mut devices, "d", "gpu:0 shows the freed memory", |d| {
         matches!(d, LiveData::Devices(list)
             if list.iter().any(|g| g.id == "gpu:0" && g.free_bytes == 24 * GIB))
+    })
+    .await;
+
+    h.cleanup().await;
+}
+
+/// A blocked model's verdict must not change each time a request to the
+/// blocking peer starts or ends: the peer counts as busy for a while after
+/// each one, so `b` stays `does_not_fit`. Stopping the peer frees the card,
+/// and `b` fits at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_going_idle_between_requests_does_not_flip_the_verdict() {
+    let h =
+        build_harness_with_snapshot(vec![gpu_service("a"), gpu_service("b")], one_gpu(24 * GIB))
+            .await;
+    let mut services = connect(&h).await;
+    subscribe(&mut services, "s", LiveResource::Services).await;
+
+    post(&h, "/api/services/a/start").await;
+    // Hold a request open, so that a is busy and cannot be evicted.
+    let guard = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("a")));
+    snapshot_until(&mut services, "s", "a is busy and b does not fit", |d| {
+        service(d, "a").pid.is_some()
+            && matches!(
+                service(d, "b").fit_verdict,
+                Some(FitVerdict::DoesNotFit { .. })
+            )
+    })
+    .await;
+
+    // The request finishes. A start of b could now evict a, but the verdict
+    // waits to see whether another request follows.
+    drop(guard);
+    snapshot_until(
+        &mut services,
+        "s",
+        "a is idle and b still does not fit",
+        |d| {
+            service(d, "a").inflight_count == 0
+                && matches!(
+                    service(d, "b").fit_verdict,
+                    Some(FitVerdict::DoesNotFit { .. })
+                )
+        },
+    )
+    .await;
+
+    // Stopping a frees the whole card.
+    post(&h, "/api/services/a/stop").await;
+    snapshot_until(&mut services, "s", "a stops and b fits again", |d| {
+        service(d, "a").pid.is_none() && service(d, "b").fit_verdict == Some(FitVerdict::Fits)
+    })
+    .await;
+
+    h.cleanup().await;
+}
+
+/// A peer's quiet period ends with time alone, and nothing announces it. The
+/// sampler notifies on every tick, and a tick that sampled nothing new has to
+/// be enough to publish the change. Only the quiet period runs on paused time,
+/// because the paused clock can overtake a frame still in the socket.
+#[tokio::test(flavor = "current_thread")]
+async fn an_unchanged_sampler_tick_publishes_the_end_of_a_quiet_period() {
+    let h =
+        build_harness_with_snapshot(vec![gpu_service("a"), gpu_service("b")], one_gpu(24 * GIB))
+            .await;
+    let mut services = connect(&h).await;
+    subscribe(&mut services, "s", LiveResource::Services).await;
+
+    post(&h, "/api/services/a/start").await;
+    let guard = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("a")));
+    snapshot_until(&mut services, "s", "a is busy and b does not fit", |d| {
+        service(d, "a").inflight_count == 1
+            && matches!(
+                service(d, "b").fit_verdict,
+                Some(FitVerdict::DoesNotFit { .. })
+            )
+    })
+    .await;
+    drop(guard);
+    snapshot_until(&mut services, "s", "a has only just gone idle", |d| {
+        service(d, "a").inflight_count == 0
+            && matches!(
+                service(d, "b").fit_verdict,
+                Some(FitVerdict::DoesNotFit { .. })
+            )
+    })
+    .await;
+
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(30)).await;
+    tokio::time::resume();
+    let same = h.state.snapshot.read().clone();
+    *h.state.snapshot.write() = same;
+    snapshot_until(&mut services, "s", "b needs an eviction", |d| {
+        matches!(
+            service(d, "b").fit_verdict,
+            Some(FitVerdict::NeedsEviction { .. })
+        )
     })
     .await;
 
