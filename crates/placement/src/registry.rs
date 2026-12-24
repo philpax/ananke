@@ -7,6 +7,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
+use ananke_config::placement::DeviceSlot;
 use parking_lot::RwLock;
 use smol_str::SmolStr;
 
@@ -24,6 +25,10 @@ pub trait KillHandle: Send + Sync {
     /// Whether the service has been told to stop and has not finished. It
     /// keeps its pledge until it has.
     fn is_draining(&self) -> bool;
+
+    /// How many MiB of its current run's pledge on `slot` have been taken over
+    /// by whatever it is being evicted for.
+    fn handed_over_mb(&self, slot: &DeviceSlot) -> u64;
 }
 
 /// Why a service is being drained or killed. Shared between the supervise
@@ -42,10 +47,10 @@ pub enum DrainReason {
 
 /// Convert a `DeviceSlot` to the canonical string key used in
 /// `AllocationChanged` reservations (`"cpu"` or `"gpu:N"`).
-pub fn slot_to_key(slot: &ananke_config::placement::DeviceSlot) -> String {
+pub fn slot_to_key(slot: &DeviceSlot) -> String {
     match slot {
-        ananke_config::placement::DeviceSlot::Cpu => "cpu".to_string(),
-        ananke_config::placement::DeviceSlot::Gpu(n) => format!("gpu:{n}"),
+        DeviceSlot::Cpu => "cpu".to_string(),
+        DeviceSlot::Gpu(n) => format!("gpu:{n}"),
     }
 }
 

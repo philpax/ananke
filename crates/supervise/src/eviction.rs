@@ -135,7 +135,12 @@ impl RunLoop {
         }
         let (view, remaining) = after_eviction(snapshot, &table, victims);
         ananke_allocator::can_fit(want, &view, &remaining, Some(name)).ok()?;
-        hand_over(&mut table, victims, name, want);
+        let handed_over = hand_over(&mut table, victims, name, want);
+        for (victim, _) in &leaving {
+            if let Some(taken) = handed_over.get(&victim.name) {
+                victim.note_handed_over(taken);
+            }
+        }
         Some(Claim { view, leaving })
     }
 

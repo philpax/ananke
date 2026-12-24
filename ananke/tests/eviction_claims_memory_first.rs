@@ -29,8 +29,11 @@ use ananke_api::events::Event;
 use ananke_proxy::InflightGuard;
 use common::{
     TestHarness, build_harness,
-    gpu::{GIB, GPU_TOTAL, gpu_service, live_vram, sample_now, spawn_on_demand_sampler},
-    minimal_llama_service, wait_until,
+    gpu::{
+        GIB, GPU_TOTAL, gpu_service, live_vram, sample_now, snapshot_with_used,
+        spawn_on_demand_sampler,
+    },
+    minimal_llama_service, reload, wait_until,
 };
 use smol_str::SmolStr;
 use tokio::task::JoinHandle;
@@ -88,6 +91,38 @@ impl Card {
     async fn start(&self, name: &str) {
         self.request(name).await.await.unwrap().unwrap();
         sample_now(&self.h).await;
+    }
+
+    /// Add a dynamic service the way a config reload does, which gives it the
+    /// balloon resolver that tracks its pledge.
+    async fn add_dynamic(&self, name: &str, min_gib: u64, max_gib: u64, priority: u8) {
+        let mut svc = service(name, min_gib, priority);
+        svc.private_port = self.h.echo_port;
+        svc.allocation_mode = AllocationMode::Dynamic {
+            min_mb: min_gib * 1024,
+            max_mb: max_gib * 1024,
+            min_borrower_runtime_ms: 60_000,
+        };
+        let mut services = self.h.state.config.effective().services.clone();
+        services.push(svc);
+        reload(&self.h, services, &[name]);
+        wait_until("the service to be added", || {
+            self.h.state.registry.get(name).is_some()
+        })
+        .await;
+    }
+
+    /// Let the resolver see that `name` uses `gib` GiB.
+    async fn observe(&self, name: &str, gib: u64) {
+        self.h
+            .state
+            .observation
+            .record_sample(&name.into(), gib * GIB, Default::default());
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+
+    fn pledged_gib(&self, name: &str) -> u64 {
+        self.h.state.allocations.lock()[name][&DeviceSlot::Gpu(0)] / 1024
     }
 
     /// Keep a request in flight on `name`, which holds its drain open.
@@ -330,8 +365,8 @@ async fn a_victim_hands_its_pledge_to_its_evictor() {
     let mut events = card.h.state.events.subscribe();
     let evictor = card.request("evictor").await;
 
-    let pledged = |name: &str| card.h.state.allocations.lock()[name][&DeviceSlot::Gpu(0)] / 1024;
-    assert_eq!((pledged("victim"), pledged("evictor")), (6, 14));
+    assert_eq!(card.pledged_gib("victim"), 6);
+    assert_eq!(card.pledged_gib("evictor"), 14);
     let mut announced = BTreeMap::new();
     while let Ok(event) = events.try_recv() {
         if let Event::AllocationChanged {
@@ -473,4 +508,63 @@ async fn a_queued_start_whose_own_eviction_fails_is_told_why() {
     card.h.state.allocations.lock().remove("grown");
     card.start("queued").await;
     card.finish(&["queued"]).await;
+}
+
+/// A dynamic service can grow while it finishes its last requests, whoever
+/// told it to stop. Two starts that each fit beside its old pledge do not fit
+/// beside what it uses, and free memory shows neither of them yet.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_service_that_grows_while_it_stops_is_counted_in_full() {
+    let card = Card::new(vec![service("a", 8, 50), service("b", 8, 50)]).await;
+    card.add_dynamic("comfy", 2, 20, 40).await;
+    card.start("comfy").await;
+    card.observe("comfy", 2).await;
+    let busy = card.keep_busy("comfy");
+    let comfy = card.handle("comfy");
+    let stop = tokio::spawn(async move { comfy.begin_drain(DrainReason::UserKilled).await });
+
+    card.observe("comfy", 14).await;
+    assert_eq!(card.pledged_gib("comfy"), 14);
+    *card.h.state.snapshot.write() = snapshot_with_used(14 * GIB);
+    card.request("a").await.await.unwrap().unwrap();
+    let b = card.request("b").await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_ne!(card.state_of("b"), ServiceState::Running);
+
+    drop(busy);
+    stop.await.unwrap();
+    // `b` was refused, or is still waiting for the room.
+    if b.await.unwrap().is_err() {
+        card.start("b").await;
+    }
+    card.finish(&["a", "b"]).await;
+}
+
+/// What an evictor took from a dynamic service's pledge is not pledged again
+/// as the service goes on using it, but what it grows by is.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_dynamic_victim_is_pledged_for_what_was_not_taken_from_it() {
+    let card = Card::new(vec![service("evictor", 16, 60)]).await;
+    card.add_dynamic("comfy", 2, 20, 40).await;
+    card.start("comfy").await;
+    card.observe("comfy", 10).await;
+    let busy = card.keep_busy("comfy");
+    let evictor = card.request("evictor").await;
+    let pledged = |card: &Card| (card.pledged_gib("comfy"), card.pledged_gib("evictor"));
+    assert_eq!(pledged(&card), (0, 16));
+
+    card.observe("comfy", 10).await;
+    assert_eq!(pledged(&card), (0, 16), "10 GiB, all of it taken over");
+    card.observe("comfy", 14).await;
+    assert_eq!(pledged(&card), (4, 16), "grew by 4 GiB");
+
+    drop(busy);
+    evictor.await.unwrap().unwrap();
+    // The next run owes the evictor nothing. The pause lets the resolver see
+    // that the last one is over.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    card.start("comfy").await;
+    card.observe("comfy", 6).await;
+    assert_eq!(pledged(&card), (6, 16));
+    card.finish(&["comfy", "evictor"]).await;
 }

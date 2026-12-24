@@ -245,12 +245,16 @@ pub fn after_eviction(
 /// Room is counted per eviction because evictions that overlap end one by one.
 /// Checking a start against all the victims, and then against all the claims,
 /// would miss the moment one claim is running beside another's victim.
+///
+/// Returns what was taken from each victim. A victim whose pledge follows its
+/// use needs it, or its next adjustment would pledge that memory again.
 pub fn hand_over(
     table: &mut AllocationTable,
     victims: &[SmolStr],
     name: &SmolStr,
     want: &BTreeMap<DeviceSlot, u64>,
-) {
+) -> AllocationTable {
+    let mut handed_over = AllocationTable::new();
     for (slot, mb) in want {
         let mut wanted = *mb;
         for victim in victims {
@@ -258,10 +262,13 @@ pub fn hand_over(
                 let taken = wanted.min(*held);
                 *held -= taken;
                 wanted -= taken;
+                let row = handed_over.entry(victim.clone()).or_default();
+                row.insert(slot.clone(), taken);
             }
         }
     }
     table.insert(name.clone(), want.clone());
+    handed_over
 }
 
 /// Summarise a running service into an `EvictionCandidate`. Used by the
@@ -433,10 +440,11 @@ mod tests {
         for (want, left) in [(16, [0, 0]), (7, [0, 3]), (3, [1, 6])] {
             let mut table = res(&[("a", 4), ("b", 6), ("bystander", 5)]);
             let want = BTreeMap::from([(DeviceSlot::Gpu(0), want)]);
-            hand_over(&mut table, &["a".into(), "b".into()], &"new".into(), &want);
+            let taken = hand_over(&mut table, &["a".into(), "b".into()], &"new".into(), &want);
             let mut expected = res(&[("a", left[0]), ("b", left[1]), ("bystander", 5)]);
             expected.insert("new".into(), want);
             assert_eq!(table, expected);
+            assert_eq!(taken, res(&[("a", 4 - left[0]), ("b", 6 - left[1])]));
         }
     }
 

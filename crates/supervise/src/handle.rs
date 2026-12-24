@@ -2,12 +2,15 @@
 //! exchanged over its mailbox, [`SupervisorHandle`] itself, and
 //! [`spawn_supervisor`], which starts the actor task and returns a handle to it.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
-use ananke_config::validate::ServiceConfig;
+use ananke_config::{DeviceSlot, validate::ServiceConfig};
 use ananke_db::{Database, logs::BatcherHandle};
 use ananke_devices::Allocation;
 use ananke_events::{ChangeSignal, EventBus};
@@ -177,6 +180,15 @@ pub struct SupervisorHandle {
     /// Drains and kills that were asked for and have not finished; see
     /// [`Self::is_draining`].
     drains: Arc<AtomicUsize>,
+    /// See [`Self::note_handed_over`].
+    handed_over: SyncMutex<HandedOver>,
+}
+
+/// What evictors have taken over of the pledge of the run `run_id`, in MiB.
+#[derive(Default)]
+struct HandedOver {
+    run_id: Option<i64>,
+    taken: BTreeMap<DeviceSlot, u64>,
 }
 
 /// Marks a service as leaving for as long as it is held.
@@ -204,6 +216,7 @@ impl SupervisorHandle {
             join: tokio::sync::Mutex::new(None),
             mirror: Arc::new(SyncMutex::new(MirroredState::default())),
             drains: Arc::default(),
+            handed_over: SyncMutex::default(),
         }
     }
 
@@ -222,6 +235,7 @@ impl SupervisorHandle {
                 join: tokio::sync::Mutex::new(None),
                 mirror: Arc::new(SyncMutex::new(MirroredState::default())),
                 drains: Arc::default(),
+                handed_over: SyncMutex::default(),
             },
             rx,
         )
@@ -300,6 +314,39 @@ impl SupervisorHandle {
         DrainNotice(self.drains.clone())
     }
 
+    /// Note that an evictor took `taken` out of this service's pledge, so
+    /// that a pledge which follows the service's use is not raised by it
+    /// again. Call it under the hold of the table lock that takes it.
+    ///
+    /// It counts for the current run only: a later run has a pledge of its own.
+    /// Nothing is noted before the first run has an id, and the memory may then
+    /// be pledged twice until the service has stopped.
+    pub(crate) fn note_handed_over(&self, taken: &BTreeMap<DeviceSlot, u64>) {
+        let Some(run_id) = self.peek().run_id else {
+            return;
+        };
+        let mut handed_over = self.handed_over.lock();
+        if handed_over.run_id != Some(run_id) {
+            *handed_over = HandedOver {
+                run_id: Some(run_id),
+                taken: BTreeMap::new(),
+            };
+        }
+        for (slot, mb) in taken {
+            *handed_over.taken.entry(slot.clone()).or_default() += mb;
+        }
+    }
+
+    /// How many MiB of the current run's pledge on `slot` evictors took over.
+    pub fn handed_over_mb(&self, slot: &DeviceSlot) -> u64 {
+        let run_id = self.peek().run_id;
+        let handed_over = self.handed_over.lock();
+        if run_id.is_none() || handed_over.run_id != run_id {
+            return 0;
+        }
+        handed_over.taken.get(slot).copied().unwrap_or(0)
+    }
+
     pub async fn begin_drain(&self, reason: crate::drain::DrainReason) {
         let _notice = self.announce_drain();
         let (ack, rx) = tokio::sync::oneshot::channel();
@@ -342,6 +389,10 @@ impl KillHandle for SupervisorHandle {
 
     fn is_draining(&self) -> bool {
         self.is_draining()
+    }
+
+    fn handed_over_mb(&self, slot: &DeviceSlot) -> u64 {
+        self.handed_over_mb(slot)
     }
 }
 
@@ -441,6 +492,7 @@ pub fn spawn_supervisor(
         join: tokio::sync::Mutex::new(Some(join)),
         mirror,
         drains: Arc::default(),
+        handed_over: SyncMutex::default(),
     }
 }
 
