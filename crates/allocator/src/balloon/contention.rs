@@ -54,12 +54,14 @@ pub(crate) fn standing_pledges<T: KillHandle>(
         .collect()
 }
 
-/// Whether `service_name` is on a device with a manual reservation whose
-/// `pledges` add up to more than the device holds. The service that grew is
-/// the one to leave: the reservation has no supervisor and outranks every
-/// service, and the peers beside it took no more than they were given.
+/// Whether `service_name` is on a device with a manual reservation, and the
+/// `used_mb` it uses there do not fit beside the `pledges` of the others. The
+/// service that grew is the one to leave: the reservation has no supervisor
+/// and outranks every service, and the peers beside it took no more than they
+/// were given.
 pub(crate) fn overruns_reservation(
     service_name: &SmolStr,
+    used_mb: u64,
     pledges: &AllocationTable,
     snapshot: &DeviceSnapshot,
 ) -> bool {
@@ -69,10 +71,14 @@ pub(crate) fn overruns_reservation(
     let Some(total_bytes) = snapshot.total_bytes(&slot) else {
         return false;
     };
-    let reserved = pledges
-        .iter()
-        .any(|(name, row)| is_manual_reservation(name) && row.contains_key(&slot));
-    reserved && pledged_bytes_on_slot(pledges, slot) > total_bytes
+    let mut reserved = false;
+    let mut taken_mb = used_mb;
+    for (name, row) in pledges.iter().filter(|(name, _)| *name != service_name) {
+        let mb = row.get(&slot).copied().unwrap_or(0);
+        reserved |= mb > 0 && is_manual_reservation(name);
+        taken_mb += mb;
+    }
+    reserved && taken_mb * 1024 * 1024 > total_bytes
 }
 
 fn is_manual_reservation(name: &SmolStr) -> bool {

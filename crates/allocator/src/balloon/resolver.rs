@@ -59,8 +59,8 @@ pub struct ResolverDeps<T> {
 /// 2. Reconciles the pledge book against that recent peak so other services'
 ///    fit decisions see realistic usage rather than the stale `min_mb`
 ///    floor (rate-limited by [`crate::balloon::should_update_pledge`]).
-/// 3. Fast-kills the service if its pledge has grown into a manual
-///    reservation.
+/// 3. Fast-kills the service if what it uses beyond its pledge belongs to a
+///    manual reservation.
 /// 4. Enforces the `max_mb * 110 %` ceiling against a sustained breach.
 /// 5. Resolves contention by fast-killing the lower-priority side when
 ///    growth pressure is detected and a borrower is present.
@@ -115,7 +115,7 @@ where
             // at provision time: the slot is chosen per reservation, so a
             // service can land on a GPU one run and the CPU the next. The
             // window resets itself when that happens.
-            let slot = pledged_slot_of(&allocations, &service_name);
+            let (slot, pledged_mb) = pledge_of(&allocations, &service_name).unzip();
             let observed = match slot {
                 Some(DeviceSlot::Cpu) => observation.read_current_rss(&service_name),
                 // No row yet (idle/draining) reads VRAM, the default for a
@@ -135,7 +135,7 @@ where
                     .get(&service_name)
                     .map_or(0, |handle| handle.handed_over_mb(slot))
             };
-            let grew = reconcile_pledge(
+            reconcile_pledge(
                 &service_name,
                 window.samples(),
                 &cfg,
@@ -144,14 +144,17 @@ where
                 &events,
             );
 
-            // Only the service whose pledge just rose can be at fault.
-            // Everything else that enters the table is checked against the
-            // reservation first, so a balloon that merely shares the device
-            // with the one that grew stays up.
-            if grew {
+            // The use counts here, not the pledge, which ignores a small
+            // change and stops at `max_mb`. Only a service that uses more
+            // than it was pledged can be at fault: every pledge is checked
+            // against the reservation before it enters the table, so a
+            // balloon that merely shares the device with the one that grew
+            // stays up.
+            let used_mb = observed / (1024 * 1024);
+            if pledged_mb.is_some_and(|pledged_mb| used_mb > pledged_mb) {
                 let pledges = standing_pledges(&allocations.lock(), &registry);
                 let snapshot = snapshot.read().clone();
-                if overruns_reservation(&service_name, &pledges, &snapshot) {
+                if overruns_reservation(&service_name, used_mb, &pledges, &snapshot) {
                     warn!(
                         service = %service_name,
                         observed,
@@ -305,14 +308,19 @@ where
     })
 }
 
-/// Read the slot a service's reservation currently sits on, holding the
-/// allocation lock only for the lookup. Split out so the guard is provably
-/// dropped before the `.await`-bearing body that follows.
-fn pledged_slot_of(
+/// Read the slot a service's reservation currently sits on and the MiB it
+/// pledges there, holding the allocation lock only for the lookup. Split out
+/// so the guard is provably dropped before the `.await`-bearing body that
+/// follows.
+fn pledge_of(
     allocations: &Mutex<AllocationTable>,
     service_name: &SmolStr,
-) -> Option<DeviceSlot> {
-    allocations.lock().get(service_name).and_then(pledged_slot)
+) -> Option<(DeviceSlot, u64)> {
+    let table = allocations.lock();
+    let row = table.get(service_name)?;
+    let slot = pledged_slot(row)?;
+    let mb = row.get(&slot).copied()?;
+    Some((slot, mb))
 }
 
 /// Whether the operator has declared this service CPU-placed, read from the

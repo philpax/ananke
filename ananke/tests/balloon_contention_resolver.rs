@@ -381,6 +381,7 @@ async fn growing_balloon_evicts_lower_priority_peer_before_physical_oom() {
 /// mailboxes show which service the resolver kills.
 struct ReservedDevice {
     slot: DeviceSlot,
+    allocations: Arc<Mutex<AllocationTable>>,
     observation: ObservationTable,
     comfy: mpsc::Receiver<SupervisorCommand>,
     bystander: mpsc::Receiver<SupervisorCommand>,
@@ -398,6 +399,7 @@ fn reserved_device(slot: DeviceSlot, pledges_gib: &[(&str, u64)]) -> ReservedDev
             )
         })
         .collect();
+    let allocations = Arc::new(Mutex::new(table));
     let observation = ObservationTable::new();
     observation.register(&SmolStr::new("comfy"), 1000);
 
@@ -444,7 +446,7 @@ fn reserved_device(slot: DeviceSlot, pledges_gib: &[(&str, u64)]) -> ReservedDev
         ResolverDeps {
             observation: observation.clone(),
             registry,
-            allocations: Arc::new(Mutex::new(table)),
+            allocations: allocations.clone(),
             events,
             snapshot,
             config,
@@ -453,6 +455,7 @@ fn reserved_device(slot: DeviceSlot, pledges_gib: &[(&str, u64)]) -> ReservedDev
     );
     ReservedDevice {
         slot,
+        allocations,
         observation,
         comfy,
         bystander,
@@ -466,22 +469,26 @@ impl ReservedDevice {
     /// on the reserved device.
     async fn observe(&self, gib: &[u64]) {
         for gib in gib {
-            let bytes = mb(gib * 1024);
-            let (vram, rss) = match self.slot {
-                DeviceSlot::Gpu(_) => (bytes, 0),
-                DeviceSlot::Cpu => (0, bytes),
-            };
-            self.observation.record_sample(
-                &SmolStr::new("comfy"),
-                vram,
-                ananke_system::Rss {
-                    total: rss,
-                    owned: rss,
-                    file: 0,
-                },
-            );
-            step().await;
+            self.observe_mib(gib * 1024).await;
         }
+    }
+
+    async fn observe_mib(&self, mib: u64) {
+        let bytes = mb(mib);
+        let (vram, rss) = match self.slot {
+            DeviceSlot::Gpu(_) => (bytes, 0),
+            DeviceSlot::Cpu => (0, bytes),
+        };
+        self.observation.record_sample(
+            &SmolStr::new("comfy"),
+            vram,
+            ananke_system::Rss {
+                total: rss,
+                owned: rss,
+                file: 0,
+            },
+        );
+        step().await;
     }
 }
 
@@ -506,6 +513,49 @@ async fn growth_into_a_reservation_stops_the_growing_service() {
         assert!(was_killed(&mut d.comfy), "{slot:?}: comfy must yield");
         assert!(!was_killed(&mut d.bystander), "{slot:?}: bystander killed");
     }
+}
+
+/// A pledge does not follow every change: it ignores one of less than 5 %, and
+/// stops at the maximum, which a service may exceed by 10 %. The reservation is
+/// owed that memory too. Without one, such growth harms nobody.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn use_beyond_the_pledge_counts_against_a_reservation() {
+    for (what, pledged, reserved, used_mib) in [
+        ("under 5 %", 16, 8, 16 * 1024 + 700),
+        ("above the maximum", 20, 3, 21 * 1024 + 900),
+    ] {
+        for slot in [DeviceSlot::Gpu(1), DeviceSlot::Cpu] {
+            for reserved in [reserved, 0] {
+                let case = format!("{what}, {slot:?}, {reserved} GiB reserved");
+                let mut pledges = vec![("comfy", pledged)];
+                pledges.extend((reserved > 0).then_some(("reservation:1", reserved)));
+                let mut d = reserved_device(slot.clone(), &pledges);
+                d.observe(&[pledged]).await;
+                assert!(!was_killed(&mut d.comfy), "{case}: within its pledge");
+                d.observe_mib(used_mib).await;
+                let pledge = d.allocations.lock()["comfy"][&slot];
+                assert_eq!(pledge, pledged * 1024, "{case}: the pledge stays");
+                assert_eq!(was_killed(&mut d.comfy), reserved > 0, "{case}");
+            }
+        }
+    }
+}
+
+/// Use beyond the pledge that was harmless at first stops being so once a
+/// reservation takes the memory beside it.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn use_beyond_the_pledge_is_checked_again_when_a_reservation_arrives() {
+    let mut d = reserved_device(DeviceSlot::Gpu(1), &[("comfy", 16)]);
+    d.observe(&[16]).await;
+    d.observe_mib(16 * 1024 + 700).await;
+    assert!(!was_killed(&mut d.comfy));
+
+    let reservation = BTreeMap::from([(DeviceSlot::Gpu(1), 8 * 1024)]);
+    d.allocations
+        .lock()
+        .insert("reservation:1".into(), reservation);
+    d.observe_mib(16 * 1024 + 700).await;
+    assert!(was_killed(&mut d.comfy));
 }
 
 /// A service on its way out keeps its pledge until it is gone. Growth beside

@@ -104,8 +104,6 @@ pub fn should_update_pledge(current_mb: Option<u64>, desired_mb: u64, min_mb: u6
 /// end. `handed_over_mb` is how much of its use on a slot is covered by the
 /// pledges of its evictors, and the service keeps the rest. It is read under
 /// the table lock, where it and the row agree.
-///
-/// Returns whether the pledge rose.
 pub(crate) fn reconcile_pledge(
     service_name: &SmolStr,
     window: &VecDeque<u64>,
@@ -113,27 +111,27 @@ pub(crate) fn reconcile_pledge(
     handed_over_mb: impl FnOnce(&DeviceSlot) -> u64,
     allocations: &Mutex<AllocationTable>,
     events: &EventBus,
-) -> bool {
+) {
     let Some(desired_mb) = pledge_from_window(window, cfg.min_mb, cfg.max_mb) else {
-        return false;
+        return;
     };
 
     let mut guard = allocations.lock();
     let Some(row) = guard.get_mut(service_name) else {
-        return false;
+        return;
     };
     let Some(slot) = pledged_slot(row) else {
-        return false;
+        return;
     };
     let current_mb = row.get(&slot).copied();
     let handed_over_mb = handed_over_mb(&slot);
     let whole_mb = current_mb.map(|mb| mb + handed_over_mb);
     if !should_update_pledge(whole_mb, desired_mb, cfg.min_mb) {
-        return false;
+        return;
     }
     let desired_mb = desired_mb.saturating_sub(handed_over_mb);
     if current_mb == Some(desired_mb) {
-        return false;
+        return;
     }
     debug!(
         service = %service_name,
@@ -154,7 +152,6 @@ pub(crate) fn reconcile_pledge(
         reservations,
         at_ms: ananke_time::now_unix_ms(),
     });
-    current_mb.is_none_or(|previous| desired_mb > previous)
 }
 
 #[cfg(test)]
