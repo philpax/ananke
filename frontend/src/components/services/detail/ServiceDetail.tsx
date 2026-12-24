@@ -12,6 +12,7 @@ import { LogsViewer } from "../../logs/LogsViewer.tsx";
 import { Message } from "../../ui/feedback/Message.tsx";
 import { useResolvedRange, useTimeRange } from "../../ui/form/useTimeRange.ts";
 import { Panel } from "../../ui/layout/Panel.tsx";
+import { AliasesPanel } from "./AliasesPanel.tsx";
 import { ConfigurationPanel } from "./ConfigurationPanel.tsx";
 import { ContextLimitsPanel } from "./ContextLimitsPanel.tsx";
 import { DetailHeader, type HeaderService } from "./DetailHeader.tsx";
@@ -72,6 +73,7 @@ export function ServiceDetail({
             <RuntimeStatePanel detail={d} />
             {d.model_info && <ModelPanel model={d.model_info} />}
             <ContextLimitsPanel detail={d} />
+            <AliasesPanel detail={d} />
             {d.serving && (
               <ServingPanel serving={d.serving} runtime={d.runtime} />
             )}

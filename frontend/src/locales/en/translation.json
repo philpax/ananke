@@ -295,6 +295,7 @@
   "serviceDetail": {
     "notFound": "service not found",
     "model": "Model",
+    "aliases": "Aliases",
     "configuration": "Configuration",
     "memoryEstimate": "Memory estimate",
     "placement": "Placement",
