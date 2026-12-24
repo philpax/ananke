@@ -390,12 +390,15 @@ ananke changes the request body in this order:
 3. The alias's `set_params` apply, so an alias can override a filter. Setting `model` here is a config error.
 4. `model` becomes [`openai_proxy.upstream_model`](#openai-proxy), if the service has one.
 5. `stream_options.include_usage` is set on a streaming completion that still leaves it unset, unless the service strips `stream_options`.
+6. `timings_per_token` is set on a streaming request that still leaves it unset, if the service is a `llama-cpp` service with speculative decoding.
 
-An alias cannot share its name with a service or with another alias, because either would make the name ambiguous. This also holds for a reload: a config that adds a service under an existing alias's name is rejected, and the config in force stays. A reload that adds, changes, moves, or removes an alias takes effect on the next request without restarting a service.
+An alias cannot share its name with a service or with another alias, because either would make the name ambiguous. This also holds for a reload: a config that adds a service under an existing alias's name is rejected, and the config in force stays. A name with whitespace around it is rejected too.
+
+A reload changes what an alias means as soon as the new config is accepted, and restarts no service for it. When the alias points at a service that is already set up, the next request reaches that service. When the same reload also adds the service, for example to replace the one behind the alias, ananke still has to set the new service up, and it can first have to drain the services that the reload removes. Until then, a request for the alias or for the new service is answered with a 503 and the code `service_not_ready`, which a client can retry, and `GET /v1/models` keeps listing both names. To avoid the gap, add the new service in one reload and move the alias in the next.
 
 `GET /v1/models` lists each alias next to its service, with the same modality, context limits, and metadata. An alias has its own `listed` setting, which is independent of the service's: a service with `listed = false` can be offered only under its aliases.
 
-Aliases are model names on the OpenAI-compatible API. The management API and the service's own port do not know them. The llama.cpp-native endpoints accept an alias to choose the service, and forward the request unchanged, without the alias's `set_params`. A service does not inherit aliases through `extends`.
+Aliases are model names on the OpenAI-compatible API, so a `command` service needs an [`openai_proxy`](#openai-proxy) block to have one. The management API and the service's own port do not know them. The llama.cpp-native endpoints accept an alias to choose the service, and forward the request unchanged, without the alias's `set_params`. A service does not inherit aliases through `extends`.
 
 <!-- fields: RawAlias -->
 

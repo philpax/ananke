@@ -177,7 +177,8 @@ enum Command {
     Reload,
     /// Talk to a model via the OpenAI-compatible API.
     Chat {
-        /// Model (service) name. Omit to pick interactively from enabled services.
+        /// Model name: a service's name or one of its aliases. Omit it to pick a service
+        /// interactively.
         model: Option<String>,
         /// User prompt.
         #[arg(trailing_var_arg = true)]
