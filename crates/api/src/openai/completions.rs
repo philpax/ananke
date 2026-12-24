@@ -7,9 +7,9 @@ use crate::openai::passthrough_schema;
 
 /// `POST /v1/completions` request envelope.
 ///
-/// The daemon routes on `model`, and sets `stream_options.include_usage` on a
-/// streaming request that leaves it unset. All other keys are forwarded
-/// verbatim to the upstream service, unless the service's filters change them.
+/// The daemon routes on `model` and forwards the other keys to the upstream
+/// service. "Proxy behaviour" in `docs/api.md` lists the keys it can change on
+/// the way.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CompletionEnvelope {
     /// Model name (maps to an ananke service name).

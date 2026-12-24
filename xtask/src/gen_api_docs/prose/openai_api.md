@@ -5,12 +5,12 @@ The OpenAI-compatible API (`/v1/*`) is the primary inference surface. Ananke act
 - The `model` field selects the service. All other fields are passed through
   verbatim to the upstream, apart from the changes listed here.
 - Filters may rewrite JSON fields before forwarding (configured per-service
-  via `[[service.filters]]`).
+  via `[service.filters]`).
 - For `openai_proxy` command services, the `model` field is rewritten to
   the upstream's expected name (`openai_proxy.upstream_model`).
 - A streaming chat or text completion that leaves
-  `stream_options.include_usage` unset is forwarded with it set to `true`
-  (see [Streaming](#streaming)).
+  `stream_options.include_usage` unset is forwarded with it set to `true`,
+  unless the service strips `stream_options` (see [Streaming](#streaming)).
 - For a `llama-cpp` service with speculative decoding, a streaming request
   that leaves `timings_per_token` unset is forwarded with it set to `true`.
 - Responses — including SSE streams — are proxied back without buffering.
@@ -22,16 +22,19 @@ The OpenAI-compatible API (`/v1/*`) is the primary inference surface. Ananke act
 
 Streaming responses (SSE) are supported on all three POST endpoints. Set `"stream": true` in the request body. The upstream's SSE chunks are proxied to the client as they arrive — there is no buffering.
 
-An upstream reports the token counts of a stream only when the request sets `stream_options.include_usage`, and ananke's token metrics come from those counts. When a streaming request to `/v1/chat/completions` or `/v1/completions` leaves `include_usage` unset, ananke sets it to `true` and keeps any other `stream_options` fields. The stream then ends with the extra chunk that the OpenAI API defines, just before `[DONE]`: its `choices` array is empty, and its `usage` object holds the counts. The chunk is forwarded to the client unmodified, so a client that reads `choices[0]` of every chunk must allow for an empty array.
+ananke's token metrics come from the `usage` object in the upstream's response, and an upstream can leave that object out of a stream unless the request sets `stream_options.include_usage`. When a streaming request to `/v1/chat/completions` or `/v1/completions` leaves `include_usage` unset, ananke sets it to `true` and keeps any other `stream_options` fields. Every chunk is forwarded to the client unmodified, so the option can change what the client receives:
 
-- A request that sets `include_usage` itself is forwarded as it is. With
-  `false`, the stream has no usage chunk and its token counts are not
-  recorded.
-- To stop ananke from asking on behalf of a service's clients, set
-  `set_params = { stream_options = { include_usage = false } }` in the
-  service's `[service.filters]`. The filter replaces the whole
-  `stream_options` object, including for a client that asks for usage, and
-  also adds it to requests that do not stream, which some upstreams reject.
+- The OpenAI API defines one extra chunk just before `[DONE]`, with the
+  counts in `usage` and an empty `choices` array. A client that reads
+  `choices[0]` of every chunk must allow for the empty array.
+- llama.cpp sends that chunk for chat completions, and moves its final
+  `timings` object onto it. A client that skips chunks with an empty
+  `choices` array misses those timings. For text completions, llama.cpp
+  sends no extra chunk: `usage` is always on the last text chunk.
+
+A request that sets `include_usage` itself is forwarded as it is. With `false`, an upstream that follows the OpenAI API reports no counts, so none are recorded.
+
+To opt a service out, list `stream_options` in `strip_params` in its `[service.filters]`. ananke then removes the field from every request and does not add it back, which also suits an upstream that rejects it. A client of that service cannot ask for usage either.
 
 ### Llama.cpp-native endpoints
 
