@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 ananke-config = { path = "../crates/config" }
+ananke-config-schema.workspace = true
 clap.workspace = true
 toml_edit.workspace = true
 serde.workspace = true
@@ -21,6 +22,3 @@ mkwebfont_hb-subset = "0.5"
 sha2.workspace = true
 ttf2woff2 = { version = "0.14", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-
-[dev-dependencies]
-insta = "1"

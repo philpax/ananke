@@ -1,0 +1,15 @@
+[package]
+name = "ananke-config-schema-macro"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+name = "ananke_config_schema_macro"
+path = "src/lib.rs"
+proc-macro = true
+
+[dependencies]
+proc-macro2.workspace = true
+quote.workspace = true
+syn.workspace = true

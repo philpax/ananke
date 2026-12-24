@@ -89,7 +89,7 @@ pub fn available_bytes(
     free.min(optimistic)
 }
 
-/// Check whether `want` (per-slot MB from `placement_override`) fits in
+/// Check whether `want` (per-slot MiB from `placement_override`) fits in
 /// the device snapshot given our pledge book.
 ///
 /// Availability on a slot is `min(nvml_free, total - reserved)`:
@@ -99,7 +99,8 @@ pub fn available_bytes(
 ///   excludes their usage.
 /// - `total - reserved` is what our pledge book says *should* be free if
 ///   everyone played by the rules (including services whose weights are
-///   still loading and have not yet hit their pledged usage).
+///   still loading and have not yet hit their pledged usage). `total` is the
+///   usable capacity, so the driver's own reservation is already out of it.
 ///
 /// Taking the min is conservative: it prevents over-committing to pending
 /// pledges while also respecting physical pressure from external processes
@@ -147,6 +148,7 @@ mod tests {
                 id: 0,
                 name: "Test".into(),
                 total_bytes: gb(24),
+                driver_reserved_bytes: 0,
                 free_bytes: gb(free_gpu_gb),
             }],
             cpu: Some(CpuSnapshot {
@@ -162,6 +164,28 @@ mod tests {
         let mut want = BTreeMap::new();
         want.insert(DeviceSlot::Gpu(0), mb(4096));
         assert!(can_fit(&want, &snapshot_with(20, 100), &BTreeMap::new(), None).is_ok());
+    }
+
+    /// While a peer is still loading, NVML shows its pledge as free, so only
+    /// the pledge book stands between a second service and the driver's share
+    /// of the card.
+    #[test]
+    fn a_loading_peer_leaves_only_usable_capacity() {
+        let usable = 24_143;
+        let mut snapshot = snapshot_with(0, 100);
+        let gpu = &mut snapshot.gpus[0];
+        gpu.total_bytes = usable * 1024 * 1024;
+        gpu.driver_reserved_bytes = 433 * 1024 * 1024;
+        gpu.free_bytes = gpu.total_bytes;
+        let reserved: AllocationTable =
+            [("loading".into(), [(DeviceSlot::Gpu(0), 12_000)].into())].into();
+
+        let fits = [(DeviceSlot::Gpu(0), usable - 12_000)].into();
+        assert!(can_fit(&fits, &snapshot, &reserved, None).is_ok());
+
+        let into_driver_share = [(DeviceSlot::Gpu(0), usable - 12_000 + 1)].into();
+        let err = can_fit(&into_driver_share, &snapshot, &reserved, None).unwrap_err();
+        assert_eq!(err.available_bytes, (usable - 12_000) * 1024 * 1024);
     }
 
     #[test]

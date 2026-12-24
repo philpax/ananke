@@ -1,7 +1,7 @@
 //! Configuration defaults, vocabulary, parse/merge/validate pipeline, and
 //! the config manager.
 //!
-//! The defaults, docs descriptors, placement vocabulary, and byte-unit
+//! The defaults, placement vocabulary, and byte-unit
 //! conversions form a leaf core (serde + smol_str only) so the xtask and
 //! CLI can reference them without pulling in the daemon's heavy deps.
 //! The parse → merge → validate pipeline and the config manager live

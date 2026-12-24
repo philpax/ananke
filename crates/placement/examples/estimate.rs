@@ -409,6 +409,7 @@ fn build_snapshot(args: &Args) -> DeviceSnapshot {
                 id: i as u32,
                 name: format!("fake-{i}"),
                 total_bytes: cap_mib * MIB,
+                driver_reserved_bytes: 0,
                 free_bytes: cap_mib * MIB,
             })
             .collect(),

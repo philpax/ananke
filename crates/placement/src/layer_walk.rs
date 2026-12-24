@@ -372,6 +372,27 @@ mod tests {
         );
     }
 
+    /// Identical cards differ by a few MiB in what the driver reserves, which
+    /// makes one's usable capacity marginally larger. That must not pull a
+    /// model off the first card.
+    #[test]
+    fn driver_reservation_noise_does_not_reorder_identical_cards() {
+        let e = trivial_estimate(4, 1024);
+        let mut snap = snapshot(&[20, 20]);
+        for (gpu, reserved_mib) in snap.gpus.iter_mut().zip([433, 431]) {
+            gpu.driver_reserved_bytes = reserved_mib * 1024 * 1024;
+            gpu.total_bytes -= gpu.driver_reserved_bytes;
+        }
+        let packed = pack(
+            &e,
+            &svc(PlacementPolicy::GpuOnly, None),
+            &snap,
+            &AllocationTable::new(),
+        )
+        .unwrap();
+        assert_eq!(packed.allocation.gpu_ids(), vec![0]);
+    }
+
     /// `pack_optimistic` ignores nvml's view of free bytes and trusts the
     /// pledge book (`total - reserved`) alone. Used on the retry-after-
     /// eviction path: the victims have been drained from `reserved`, but

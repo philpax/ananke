@@ -437,6 +437,7 @@ pub struct DevicePlacement {
     /// service (for a running service, its own resident memory is excluded so
     /// `used_by_others_bytes + bytes` doesn't double-count it).
     pub used_by_others_bytes: u64,
-    /// Total memory capacity of the device, in bytes. Zero if unknown.
+    /// Usable memory capacity of the device, in bytes, excluding any
+    /// driver-reserved memory. Zero if unknown.
     pub total_bytes: u64,
 }

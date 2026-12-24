@@ -39,7 +39,18 @@ pub fn flag_variant<T: Copy>(table: &[(T, &'static str)], s: &str) -> Option<T> 
 /// [`SplitMode::as_flag`] — which `split_mode_vocab_is_single_sourced_and_complete`
 /// asserts.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Default,
+    Serialize,
+    Deserialize,
+    ananke_config_schema::ConfigSchema,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum SplitMode {
@@ -56,9 +67,7 @@ pub enum SplitMode {
 
 impl SplitMode {
     /// Variant ↔ flag binding. The strings come from
-    /// [`crate::flags::split_mode`], so `as_flag`, `from_flag`, and
-    /// `valid_values` all resolve to the same single-sourced vocabulary the
-    /// schema docs use.
+    /// [`crate::flags::split_mode`].
     const VARIANTS: &'static [(Self, &'static str)] = &[
         (Self::Layer, flags::split_mode::LAYER),
         (Self::Row, flags::split_mode::ROW),
@@ -70,14 +79,9 @@ impl SplitMode {
         variant_flag(Self::VARIANTS, self)
     }
 
-    /// Parse an accepted `devices.split` string into a variant.
+    /// Parse an accepted `--split-mode` value into a variant.
     pub fn from_flag(s: &str) -> Option<Self> {
         flag_variant(Self::VARIANTS, s)
-    }
-
-    /// Accepted values as a quoted list for operator-facing errors.
-    pub fn valid_values() -> String {
-        flags::quoted_list(flags::split_mode::ALL)
     }
 
     /// Whether this mode shards every layer across all spanned GPUs (as opposed
@@ -104,7 +108,22 @@ pub enum DeviceSlot {
 }
 
 /// Which device classes a service may be placed on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+///
+/// The serde spellings are the config-file wire format (and match the
+/// `ananke-api` DTO of the same name), so the parse layer can deserialize
+/// `placement = "gpu-only"` directly into this type.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    ananke_config_schema::ConfigSchema,
+)]
+#[serde(rename_all = "kebab-case")]
 pub enum PlacementPolicy {
     /// GPUs only; a model that does not fit fails placement rather than spilling.
     #[default]
@@ -158,11 +177,6 @@ mod tests {
             );
         }
         assert_eq!(SplitMode::from_flag("bogus"), None);
-        // Errors and docs draw from the same vocabulary.
-        assert_eq!(
-            SplitMode::valid_values(),
-            flags::quoted_list(flags::split_mode::ALL)
-        );
     }
 }
 

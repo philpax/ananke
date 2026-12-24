@@ -182,6 +182,7 @@ mod tests {
                 id,
                 name: format!("GPU {id}"),
                 total_bytes: total_gb * 1024 * 1024 * 1024,
+                driver_reserved_bytes: 0,
                 free_bytes,
             }],
             cpu: None,
@@ -259,12 +260,14 @@ mod tests {
                     id: 1,
                     name: "GPU 1".into(),
                     total_bytes: 24 * 1024 * 1024 * 1024,
+                    driver_reserved_bytes: 0,
                     free_bytes: 10 * 1024 * 1024 * 1024, // plenty
                 },
                 ananke_placement::devices::GpuSnapshot {
                     id: 2,
                     name: "GPU 2".into(),
                     total_bytes: 24 * 1024 * 1024 * 1024,
+                    driver_reserved_bytes: 0,
                     free_bytes: 50 * 1024 * 1024, // pressured, but not ours
                 },
             ],

@@ -242,6 +242,7 @@ pub fn snapshot_for(ids: &[u32], capacities_mib: &[u64]) -> DeviceSnapshot {
                 id,
                 name: format!("GPU {id}"),
                 total_bytes: total,
+                driver_reserved_bytes: 0,
                 free_bytes: total,
             }
         })

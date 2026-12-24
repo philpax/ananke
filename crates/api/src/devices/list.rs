@@ -10,7 +10,8 @@ pub struct DeviceSummary {
     pub id: String,
     /// Human-readable device name.
     pub name: String,
-    /// Total byte capacity.
+    /// Usable capacity in bytes. On a GPU this excludes the memory the driver
+    /// reserves for itself, so it is slightly below the installed size.
     pub total_bytes: u64,
     /// Currently free bytes.
     pub free_bytes: u64,

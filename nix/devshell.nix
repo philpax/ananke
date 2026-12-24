@@ -5,26 +5,14 @@
 # On NixOS the driver libraries live under /run/opengl-driver/lib rather
 # than a distro-standard /usr/lib path, so a plain `cargo run` against
 # `target/release/ananke` fails NVML init without this shell. Enter with
-# `nix-shell` from the repo root.
+# `nix develop` from the repo root.
 #
-# Deployment (systemd unit, package, etc.) lives in a separate NixOS
-# module — this shell is strictly for local dev + calibration runs.
+# Deployment (systemd unit, package, etc.) lives in `nix/modules` and
+# `nix/packages.nix`. This shell is strictly for local dev + calibration runs.
 
-{ pkgs ? import <nixpkgs> { config.allowUnfree = true; } }:
+{ pkgs }:
 
 pkgs.mkShell {
-  # We deliberately don't pin the Rust toolchain here — nixpkgs stable
-  # tends to lag a few minors behind what the workspace's dependency tree
-  # requires. Bring your own rustc via the system channel or rustup;
-  # this shell supplies everything else.
-  nativeBuildInputs = with pkgs; [
-    pkg-config
-  ];
-
-  buildInputs = with pkgs; [
-    openssl
-  ];
-
   # Stress + calibration scripts run through uv.
   #
   # We deliberately don't pull in llama.cpp here — on NixOS it's installed
@@ -33,6 +21,12 @@ pkgs.mkShell {
   # copy from nixpkgs would often diverge from the system GPU driver's CUDA
   # version, which is worse than "use what the host has".
   packages = with pkgs; [
+    # Nightly because rustfmt.toml uses options that stable ignores. This picks
+    # the newest one that has every component.
+    (rust-bin.selectLatestNightlyWith (toolchain: toolchain.default.override {
+      extensions = [ "rust-analyzer" "rust-src" ];
+    }))
+    nodejs_24
     uv
     python312
   ];
@@ -50,8 +44,8 @@ pkgs.mkShell {
     export RUST_BACKTRACE=1
 
     echo "ananke dev shell ready"
-    echo "  rustc:      $(rustc --version 2>/dev/null || echo 'missing — install via rustup')"
-    echo "  cargo:      $(cargo --version 2>/dev/null || echo 'missing — install via rustup')"
+    echo "  rustc:      $(rustc --version 2>/dev/null || echo 'missing')"
+    echo "  cargo:      $(cargo --version 2>/dev/null || echo 'missing')"
     echo "  uv:         $(uv --version 2>/dev/null || echo missing)"
     echo "  nvml libs:  ''${LD_LIBRARY_PATH:-<not set>}"
   '';
