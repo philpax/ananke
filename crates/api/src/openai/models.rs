@@ -8,7 +8,7 @@ use crate::shared::{metadata::AnankeMetadata, modality::Modality};
 /// One entry in the `GET /v1/models` response.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ModelListing {
-    /// Model id (the service name).
+    /// Model id: the service's name, or one of its aliases.
     pub id: String,
     /// Always `"model"`.
     pub object: String,
@@ -60,7 +60,8 @@ impl ModelListing {
 pub struct ModelsResponse {
     /// Always `"list"`.
     pub object: String,
-    /// Available models, without those whose service sets `listed = false`.
+    /// Available models, without the services and aliases that set
+    /// `listed = false`.
     pub data: Vec<ModelListing>,
 }
 

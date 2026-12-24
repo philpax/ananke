@@ -5,13 +5,14 @@ mod common;
 
 use std::num::NonZeroU32;
 
-use ananke::config::SplitMode;
+use ananke::config::{AliasConfig, SplitMode};
 use ananke_config::validate::{
     ContextLimits, OpenAiProxyConfig, TemplateConfig,
     test_fixtures::{expect_command, minimal_command_service},
 };
 use axum::{body::to_bytes, http::StatusCode};
 use common::{build_harness, minimal_llama_service};
+use serde_json::json;
 use tower::util::ServiceExt;
 
 #[tokio::test(flavor = "current_thread")]
@@ -127,6 +128,35 @@ async fn detail_reports_each_declared_context_limit() {
     let detail = get_json(&h, "/api/services/cap").await;
     assert!(detail.get("max_input_tokens").is_none());
     assert_eq!(detail["max_tokens"], 4_096);
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn detail_shows_a_services_aliases() {
+    let mut svc = minimal_llama_service("big", 0);
+    svc.aliases = vec![
+        AliasConfig {
+            name: "agent".into(),
+            set_params: Default::default(),
+            listed: true,
+        },
+        AliasConfig {
+            name: "fast".into(),
+            set_params: [("reasoning_effort".to_string(), json!("low"))].into(),
+            listed: false,
+        },
+    ];
+    let h = build_harness(vec![svc, minimal_llama_service("plain", 0)]).await;
+    let detail = get_json(&h, "/api/services/big").await;
+    assert_eq!(
+        detail["aliases"],
+        json!([
+            {"name": "agent", "listed": true},
+            {"name": "fast", "listed": false, "set_params": {"reasoning_effort": "low"}},
+        ])
+    );
+    let plain = get_json(&h, "/api/services/plain").await;
+    assert!(plain.get("aliases").is_none());
     h.cleanup().await;
 }
 

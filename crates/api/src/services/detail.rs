@@ -92,6 +92,9 @@ pub struct ServiceDetail {
     /// Empty when idle. Keys are slot strings (`"cpu"`, `"gpu:0"`, …),
     /// values are MiB.
     pub current_allocation: BTreeMap<String, u64>,
+    /// Further model names that reach the service on the OpenAI-compatible API.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<ServiceAlias>,
     /// What kind of OpenAI endpoint the service serves. See
     /// [`crate::services::list::ServiceSummary::modality`] for the rendering rule.
     #[serde(default, skip_serializing_if = "Modality::is_chat")]
@@ -133,6 +136,19 @@ pub struct ServiceDetail {
     /// so containerized llama.cpp retains its engine semantics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub container: Option<ContainerDetail>,
+}
+
+/// One more model name for a service, from its `[[service.alias]]` blocks.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct ServiceAlias {
+    /// The model name that clients send.
+    pub name: String,
+    /// Whether `GET /v1/models` lists the alias, whatever the service's own
+    /// `listed` says.
+    pub listed: bool,
+    /// Fields set on the body of a request that uses this name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub set_params: BTreeMap<String, serde_json::Value>,
 }
 
 /// The placement constraints a service's config sets, as validated.

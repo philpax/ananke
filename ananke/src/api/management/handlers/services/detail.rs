@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, num::NonZeroU32};
 
 use ananke_api::{
-    services::detail::{ContainerDetail, RestartEvent, ServiceDetail},
+    services::detail::{ContainerDetail, RestartEvent, ServiceAlias, ServiceDetail},
     shared::errors::ApiError,
 };
 use axum::{
@@ -146,6 +146,15 @@ pub(crate) async fn service_detail_snapshot(
         estimate,
         placement_preview,
         current_allocation,
+        aliases: svc_cfg
+            .aliases
+            .iter()
+            .map(|alias| ServiceAlias {
+                name: alias.name.to_string(),
+                listed: alias.listed,
+                set_params: alias.set_params.clone(),
+            })
+            .collect(),
         modality: svc_cfg.modality,
         max_input_tokens: context_limits.max_input_tokens.map(NonZeroU32::get),
         max_tokens: context_limits.max_tokens.map(NonZeroU32::get),
