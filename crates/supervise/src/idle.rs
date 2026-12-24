@@ -298,6 +298,14 @@ impl RunLoop {
             }
         }
 
+        if let Some(in_use) = self.port_conflict(&victims) {
+            let reason = in_use.to_string();
+            let _ = ack.send(EnsureResponse::Unavailable(EnsureFailure::StartFailed(
+                reason,
+            )));
+            return false;
+        }
+
         // Reserve in the allocation table before spawning. A start that lost
         // its memory while planning goes to the queue, whose next tick plans
         // it again as if it had only just arrived.
@@ -340,6 +348,9 @@ impl RunLoop {
         self.emit_allocation_changed();
         eviction.publish_pledges(&self.deps);
         eviction.drain().await;
+        if !victims.is_empty() {
+            self.port_to_be_left().await;
+        }
 
         // A pledge that grew during the drains was not checked against the
         // claim, and a victim's supervisor can be gone without its pledge.
@@ -502,6 +513,13 @@ impl RunLoop {
                     return false;
                 }
             }
+        }
+
+        // Waiting for memory does not free the port, so the queue is no place
+        // to wait for it.
+        if let Some(in_use) = self.port_conflict(&victims) {
+            self.fail_queue(StartFailureKind::LaunchFailed, in_use.to_string());
+            return false;
         }
 
         // Commit the reservation + promote the queued bus to the start

@@ -13,7 +13,8 @@ use std::{sync::Arc, time::Duration};
 use ananke::{
     config::{DeviceSlot, EffectiveConfig, Lifecycle, ServiceConfig},
     supervise::{
-        EnsureResponse, EnsureSource, StartOutcome, SupervisorHandle, drain::DrainReason,
+        EnsureFailure, EnsureOutcome, EnsureResponse, EnsureSource, PersistentWatchDeps,
+        StartOutcome, SupervisorHandle, await_ensure, drain::DrainReason, persistent_watcher,
         state::ServiceState,
     },
 };
@@ -239,5 +240,126 @@ async fn a_user_who_joins_a_start_the_watcher_queued_gets_the_users_rule() {
 
     drop(guard);
     draining.await.unwrap();
+    h.cleanup().await;
+}
+
+/// A host with room for two of `beta`, `gamma`, and `delta`. `beta` runs on the
+/// port that the config fixes for `gamma`.
+async fn harness_with_a_taken_port(delta: Lifecycle, priority: u8) -> TestHarness {
+    let h = harness(
+        vec![
+            service("beta", Lifecycle::Persistent, 60),
+            service("gamma", Lifecycle::Persistent, 50),
+            service("delta", delta, priority),
+        ],
+        25,
+    )
+    .await;
+    for name in ["beta", "delta"] {
+        assert!(start(&h, name, EnsureSource::UserRequest).await, "{name}");
+    }
+    let mut services = h.state.config.effective().services.clone();
+    services[1].private_port = services[0].private_port;
+    common::reload(&h, services, &[]);
+    h
+}
+
+/// Request `gamma`, and return why it did not start.
+async fn refusal(h: &TestHarness) -> String {
+    let outcome = await_ensure(&handle(h, "gamma"), Duration::from_secs(600)).await;
+    match outcome {
+        EnsureOutcome::Failed(EnsureFailure::StartFailed(reason)) => reason,
+        EnsureOutcome::Failed(other) => panic!("gamma: {other:?}"),
+        EnsureOutcome::Ready { .. } => panic!("gamma started"),
+    }
+}
+
+/// `gamma` could have `delta`'s memory, but not the port.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_whose_port_is_taken_evicts_nobody() {
+    let h = harness_with_a_taken_port(Lifecycle::Persistent, 40).await;
+    let (_shutdown, stopped) = tokio::sync::watch::channel(false);
+    let watcher = tokio::spawn(persistent_watcher::run_loop(
+        PersistentWatchDeps {
+            config: h.state.config.clone(),
+            registry: h.state.registry.clone(),
+        },
+        stopped,
+    ));
+
+    let reason = refusal(&h).await;
+    assert!(reason.contains("is in use by service beta"), "{reason}");
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert!(running(&h, "beta") && running(&h, "delta"));
+    let started = h.process_spawner.children().len();
+    assert_eq!(started, 2, "no service was started again");
+
+    handle(&h, "beta")
+        .begin_drain(DrainReason::UserKilled)
+        .await;
+    assert!(start(&h, "gamma", EnsureSource::UserRequest).await);
+    watcher.abort();
+    h.cleanup().await;
+}
+
+/// The queue plans a start again four times a second, which can change nothing
+/// about the port.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_queued_start_whose_port_is_taken_gives_up() {
+    let h = harness_with_a_taken_port(Lifecycle::OnDemand, 50).await;
+    let _beta = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("beta")));
+    let delta = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("delta")));
+    let queued = async {
+        let since = tokio::time::Instant::now();
+        (refusal(&h).await, since.elapsed())
+    };
+    let release = async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        drop(delta);
+    };
+    let ((reason, waited), ()) = tokio::join!(queued, release);
+    assert!(reason.contains("is in use by service beta"), "{reason}");
+    assert!(waited < Duration::from_secs(8), "{waited:?}");
+    assert!(running(&h, "delta"));
+    h.cleanup().await;
+}
+
+/// Having evicted `delta`, the start does not fail over a port that is about to
+/// be free, only to evict it again at the next try.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_that_evicts_waits_for_a_port_whose_holder_is_stopping() {
+    let h = harness_with_a_taken_port(Lifecycle::OnDemand, 40).await;
+    let busy = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("beta")));
+    let beta = handle(&h, "beta");
+    let stop = beta.begin_drain(DrainReason::UserKilled);
+    let gamma = start(&h, "gamma", EnsureSource::UserRequest);
+    let release = async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert!(!running(&h, "delta") && !running(&h, "gamma"));
+        drop(busy);
+    };
+    let ((), started, ()) = tokio::join!(stop, gamma, release);
+    assert!(started);
+    assert_eq!(h.process_spawner.children().len(), 3);
+    h.cleanup().await;
+}
+
+/// The port comes free along with the memory.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_can_evict_the_service_on_its_port() {
+    let h = harness_with_a_taken_port(Lifecycle::OnDemand, 40).await;
+    handle(&h, "delta")
+        .begin_drain(DrainReason::UserKilled)
+        .await;
+    *h.state.snapshot.write() = DeviceSnapshot {
+        gpus: Vec::new(),
+        cpu: Some(CpuSnapshot {
+            total_bytes: 15 * GIB,
+            available_bytes: 15 * GIB,
+        }),
+        taken_at_ms: 0,
+    };
+    assert!(start(&h, "gamma", EnsureSource::UserRequest).await);
+    assert!(!running(&h, "beta"));
     h.cleanup().await;
 }

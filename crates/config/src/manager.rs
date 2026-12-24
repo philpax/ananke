@@ -229,15 +229,20 @@ impl ConfigManager {
     /// requests answered, by the first.
     pub fn hold_port(&self, service: SmolStr, port: u16) -> Result<PortHold, PortInUse> {
         let mut running = self.running_ports.lock();
-        if let Some((_, holder)) = running.iter().find(|(held, _)| *held == port) {
-            let service = holder.clone();
-            return Err(PortInUse { port, service });
+        if let Some(in_use) = find_holder(&running, port) {
+            return Err(in_use);
         }
         running.push((port, service));
         Ok(PortHold {
             ports: self.running_ports.clone(),
             port,
         })
+    }
+
+    /// What [`Self::hold_port`] would fail with now, for a start that has yet to
+    /// make room for itself.
+    pub fn port_in_use(&self, port: u16) -> Option<PortInUse> {
+        find_holder(&self.running_ports.lock(), port)
     }
 
     /// The private port that the child of `service` was launched on, if it has
@@ -472,6 +477,14 @@ impl Declared<'_> {
         let rename = self.renames.iter().find(|m| m.new_name == name)?;
         Some(&rename.old_name)
     }
+}
+
+fn find_holder(running: &[(u16, SmolStr)], port: u16) -> Option<PortInUse> {
+    let (_, service) = running.iter().find(|(held, _)| *held == port)?;
+    Some(PortInUse {
+        port,
+        service: service.clone(),
+    })
 }
 
 fn hash_of(s: &str) -> ConfigHash {
