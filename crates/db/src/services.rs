@@ -23,22 +23,23 @@ impl Database {
         .map_err(|e| self.db_err(e))
     }
 
-    /// Reparent a `service_id` from `old_name` to `new_name`.
+    /// Reparent a `service_id` from `old_name` to `new_name`, and return
+    /// whether there was anything to do.
     ///
     /// - If `old_name` has a live row and `new_name` does not: rename.
     /// - If both exist: tombstone `old_name` (the new service keeps its own id)
     ///   and move `old_name`'s operator disable onto it, replacing any the new
     ///   id had, since the renamed service is the old one.
-    /// - If `old_name` doesn't exist or is tombstoned: no-op (warning is issued
-    ///   upstream). `migrate_from` stays in the config, so every boot asks for
-    ///   the same rename again, and a repeat would clear a disable that the
-    ///   operator has since put on the new name.
+    /// - If `old_name` doesn't exist or is tombstoned: no-op. `migrate_from`
+    ///   stays in the config, so every boot asks for the same rename again, and
+    ///   a repeat would clear a disable that the operator has since put on the
+    ///   new name.
     pub async fn reparent(
         &self,
         old_name: &str,
         new_name: &str,
         now_ms: i64,
-    ) -> Result<(), ExpectedError> {
+    ) -> Result<bool, ExpectedError> {
         let mut conn = self.conn.lock();
         let old_exists: Option<i64> = conn
             .query_row(
@@ -83,9 +84,9 @@ impl Database {
                 .map_err(|e| self.db_err(e))?;
                 tx.commit().map_err(|e| self.db_err(e))?;
             }
-            (None, _) => {}
+            (None, _) => return Ok(false),
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Resolve a service name to its id, or `None` if no row exists (the

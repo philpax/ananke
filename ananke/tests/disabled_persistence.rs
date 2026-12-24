@@ -16,7 +16,8 @@ use ananke::{
     api::{management::router, openai},
     config::{Lifecycle, manager::ConfigManager},
     supervise::{
-        DisableResult, EnableResult, EnsureSource, ServiceIdentity, SupervisorInit,
+        DisableResult, EnableResult, EnsureOutcome, EnsureSource, ServiceIdentity,
+        SupervisorHandle, SupervisorInit, await_ensure,
         provision::apply_migrations,
         registry::SupervisorRegistry,
         spawn_supervisor,
@@ -58,6 +59,8 @@ template = "command"
 command = ["fake"]
 port = {port}
 allocation = {{ mode = "static", reserve_gb = 1 }}
+devices.placement = "cpu-only"
+health.http = ""
 "#
         );
         if let Some(old) = migrate_from {
@@ -175,6 +178,85 @@ async fn a_rename_by_reload_keeps_the_disable() {
 
     post(&app, "/api/services/new/enable").await;
     assert_eq!(disabled_at(&h, "new").await, None);
+
+    h.cleanup().await;
+}
+
+/// Start `name` with a child that ignores SIGTERM, so stopping it takes its
+/// whole 10 s `stop_grace`.
+async fn start_slow_to_stop(h: &common::TestHarness, name: &str) -> Arc<SupervisorHandle> {
+    let handle = h.state.registry.get(name).unwrap();
+    h.process_spawner.set_ignore_sigterm(true);
+    let started = await_ensure(&handle, Duration::from_secs(5)).await;
+    assert!(matches!(started, EnsureOutcome::Ready { .. }));
+    handle
+}
+
+/// Let the reconciler get as far as waiting for the child to stop.
+async fn assert_still_draining(h: &common::TestHarness) {
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        h.process_spawner.children()[0].state,
+        FakeProcessState::Running
+    );
+}
+
+async fn assert_new_took_over(h: &common::TestHarness, old_id: Option<i64>) {
+    wait_until("new provisioned", || h.state.registry.get("new").is_some()).await;
+    assert_eq!(
+        h.state.registry.get("new").unwrap().peek_state(),
+        ServiceState::Disabled {
+            reason: DisableReason::UserDisabled
+        }
+    );
+    assert_eq!(h.state.db.resolve_service_id("new").await.unwrap(), old_id);
+}
+
+/// The disable is still draining the old service when the rename arrives.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_rename_waits_for_the_old_service_to_stop() {
+    let h = build_harness(vec![]).await;
+    let port = common::free_port();
+    save_config(&h, config_toml(&[("old", port, None)])).await;
+    wait_until("old provisioned", || h.state.registry.get("old").is_some()).await;
+    let old = start_slow_to_stop(&h, "old").await;
+    let id = h.state.db.resolve_service_id("old").await.unwrap();
+    let disable = tokio::spawn(async move { old.disable().await });
+
+    save_config(&h, config_toml(&[("new", port, Some("old"))])).await;
+    assert_still_draining(&h).await;
+    assert!(h.state.registry.get("new").is_none());
+    assert_eq!(h.state.db.resolve_service_id("old").await.unwrap(), id);
+    assert_eq!(h.state.db.resolve_service_id("new").await.unwrap(), None);
+
+    assert_new_took_over(&h, id).await;
+    assert_eq!(disable.await.unwrap(), DisableResult::Disabled);
+    assert!(h.state.db.list_running().await.unwrap().is_empty());
+
+    h.cleanup().await;
+}
+
+/// The second edit turns a pending addition into the new name of a service
+/// that the first edit had kept, and whose removal is a later event.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_addition_that_becomes_a_rename_during_a_drain_keeps_the_disable() {
+    let h = build_harness(vec![]).await;
+    let [slow, old, new] = [(); 3].map(|()| common::free_port());
+    save_config(&h, config_toml(&[("old", old, None), ("slow", slow, None)])).await;
+    wait_until("both provisioned", || {
+        h.state.registry.get("old").is_some() && h.state.registry.get("slow").is_some()
+    })
+    .await;
+    post(&router(h.state.clone()), "/api/services/old/disable").await;
+    let id = h.state.db.resolve_service_id("old").await.unwrap();
+    start_slow_to_stop(&h, "slow").await;
+
+    save_config(&h, config_toml(&[("old", old, None), ("new", new, None)])).await;
+    assert_still_draining(&h).await;
+    save_config(&h, config_toml(&[("new", old, Some("old"))])).await;
+
+    assert_new_took_over(&h, id).await;
+    assert!(h.state.registry.get("old").is_none());
 
     h.cleanup().await;
 }

@@ -98,7 +98,8 @@ pub struct ProvisionedService {
 /// before provisioning, which gives a name without a row a new one.
 ///
 /// A supervisor writes under the id it started with, so a rename that involves
-/// a supervised service is left for the next boot. A rename is also skipped
+/// a supervised service is left for a later reload or boot. The caller has to
+/// wait for a supervisor that it takes out of the registry. A rename is skipped
 /// once a different service has taken the old name: both names then have rows
 /// of their own, and repeating it would hand one's disable to the other.
 pub async fn apply_migrations(
@@ -116,10 +117,12 @@ pub async fn apply_migrations(
         if old_name_reused && matches!(db.resolve_service_id(&m.new_name).await, Ok(Some(_))) {
             continue;
         }
-        if let Err(e) = db.reparent(&m.old_name, &m.new_name, now).await {
-            warn!(old = %m.old_name, new = %m.new_name, error = %e, "migrate_from failed");
-        } else {
-            info!(old = %m.old_name, new = %m.new_name, "migrated service");
+        match db.reparent(&m.old_name, &m.new_name, now).await {
+            Ok(true) => info!(old = %m.old_name, new = %m.new_name, "migrated service"),
+            Ok(false) => {}
+            Err(e) => {
+                warn!(old = %m.old_name, new = %m.new_name, error = %e, "migrate_from failed");
+            }
         }
     }
 }

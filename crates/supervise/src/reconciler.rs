@@ -13,11 +13,11 @@
 //!   in flight is not waited for: it is cut short when the child exits or
 //!   is killed, and its connection closes after it.
 //! - Services **renamed** with `migrate_from`: a removal and an addition,
-//!   with [`provision::apply_migrations`] in between to hand the old name's
+//!   with [`apply_migrations`] in between to hand the old name's
 //!   database rows to the new one. By then the old supervisor has stopped,
 //!   so it can write nothing more under them.
 //! - Services **added** to the config: the reconciler calls
-//!   [`provision::provision_service`] to spawn a supervisor, bind the
+//!   [`provision_service`] to spawn a supervisor, bind the
 //!   proxy listener, spawn the balloon resolver if the service is
 //!   dynamic, and (for persistent services) fire the implicit `ensure()`.
 //!   This mirrors the daemon's boot loop exactly, so added services
@@ -27,14 +27,17 @@
 use std::sync::Arc;
 
 use ananke_api::events::Event;
-use ananke_config::{ServiceConfig, manager::ConfigManager};
+use ananke_config::{EffectiveConfig, ServiceConfig, manager::ConfigManager};
 use ananke_events::EventBus;
 use futures::future::join_all;
 use smol_str::SmolStr;
 use tokio::sync::{broadcast::error::RecvError, watch};
 use tracing::{error, info, warn};
 
-use crate::{provision::ProvisioningDeps, registry::SupervisorRegistry};
+use crate::{
+    provision::{ProvisioningDeps, apply_migrations, provision_service},
+    registry::SupervisorRegistry,
+};
 
 /// Spawn the reconciler task. Returns a `JoinHandle` so the caller can
 /// await it on daemon shutdown. The task exits when `shutdown_rx` fires
@@ -84,28 +87,14 @@ async fn handle_reload(
     // whatever the names: an addition may need the port or the memory that a
     // removal gives back, as both halves of a rename do, and a proxy whose
     // bind fails is not retried.
-    let removed: Vec<_> = changed
-        .iter()
-        .filter(|name| find_service(config, name).is_none())
-        .filter_map(|name| Some((name, registry.remove(name)?)))
-        .collect();
-    for (name, _) in &removed {
-        info!(%name, "draining service removed by config reload");
-        if let Some(prov) = provisioning {
-            prov.proxies.close(name).await;
-        }
-    }
-    join_all(removed.iter().map(|(_, handle)| handle.shutdown())).await;
-
-    if let Some(prov) = provisioning {
-        crate::provision::apply_migrations(&prov.db, config, registry).await;
-    }
-
-    // The drains can take minutes, and the config can change again meanwhile.
-    // Read it afresh for each addition: an edit to a service that is not up
-    // yet appears in no change list, so nothing later would correct it.
+    //
+    // Each addition takes the config as it is by then: an edit to a service
+    // that is not up yet appears in no change list, so nothing later would
+    // correct it. The removals have to be as recent. An edit can turn an
+    // addition into the new name of a service that was staying.
     for name in changed {
-        let Some(svc) = find_service(config, name) else {
+        let live = stop_removed(config, registry, provisioning).await;
+        let Some(svc) = find_service(&live, name) else {
             continue;
         };
         // Already supervised: the event is stale, and edits reach a live
@@ -118,20 +107,44 @@ async fn handle_reload(
             continue;
         };
         info!(%name, "provisioning service added by config reload");
-        if let Err(e) = crate::provision::provision_service(svc, prov).await {
+        apply_migrations(&prov.db, config, registry).await;
+        if let Err(e) = provision_service(svc, prov).await {
             error!(%name, error = %e, "provisioning failed for reload-added service");
         }
     }
 }
 
-/// `name`'s config as of now, if it still has one.
-fn find_service(config: &ConfigManager, name: &str) -> Option<ServiceConfig> {
-    config
-        .effective()
-        .services
-        .iter()
-        .find(|svc| svc.name == name)
-        .cloned()
+/// Stop every supervised service that the config no longer has, and return the
+/// config that had none left to stop. The drains can take minutes, and the
+/// config can change again meanwhile, so this looks again after each round.
+async fn stop_removed(
+    config: &ConfigManager,
+    registry: &SupervisorRegistry,
+    provisioning: Option<&ProvisioningDeps>,
+) -> Arc<EffectiveConfig> {
+    loop {
+        let live = config.effective().clone();
+        let removed: Vec<_> = registry
+            .names()
+            .into_iter()
+            .filter(|name| find_service(&live, name).is_none())
+            .filter_map(|name| registry.remove(&name).map(|handle| (name, handle)))
+            .collect();
+        if removed.is_empty() {
+            return live;
+        }
+        for (name, _) in &removed {
+            info!(%name, "draining service removed by config reload");
+            if let Some(prov) = provisioning {
+                prov.proxies.close(name).await;
+            }
+        }
+        join_all(removed.iter().map(|(_, handle)| handle.shutdown())).await;
+    }
+}
+
+fn find_service(config: &EffectiveConfig, name: &str) -> Option<ServiceConfig> {
+    config.services.iter().find(|svc| svc.name == name).cloned()
 }
 
 #[cfg(test)]
