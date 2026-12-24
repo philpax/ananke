@@ -1,7 +1,7 @@
 // What the service detail leads with while something is wrong: what happened,
-// when, why, and what to do about it if the daemon has given up. An icon and
-// the heading say so as well as the colour. The pane shows it in a live region,
-// where its age would be announced again and again.
+// when, why, and, if the daemon has given up, that it did and what to do about
+// it. An icon and the heading say so as well as the colour. The pane shows it
+// in a live region, where its age would be announced again and again.
 
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
@@ -47,7 +47,8 @@ export function LastError({ detail }: { readonly detail: ServiceDetail }) {
           <p className="text-sm wrap-anywhere text-ink">{error.message}</p>
         )}
         {detail.state === "disabled" && needsAttention(detail) && (
-          <p className="text-sm text-body">
+          <p className="text-sm text-body first-letter:uppercase">
+            {error?.consequence != null && `${error.consequence}. `}
             {t("serviceDetail.enableToRetry")}
           </p>
         )}

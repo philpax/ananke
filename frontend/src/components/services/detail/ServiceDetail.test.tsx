@@ -109,17 +109,24 @@ describe("a service that is failing", () => {
   });
 
   it("says that the daemon disabled it, and what undoes that", () => {
+    const gaveUp = {
+      ...latest,
+      consequence: "disabled after 3 failed starts within 30m",
+    };
     renderDetail({
       state: "disabled",
       disabled_reason: "launch_failed",
-      last_error: latest,
-      recent_failures: [latest],
+      last_error: gaveUp,
+      recent_failures: [gaveUp],
     });
     const lead = screen.getByRole("region", {
       name: "Disabled after failed starts",
     });
     expect(lead).toHaveClass("text-danger");
-    expect(lead).toHaveTextContent("It stays disabled until you enable it.");
+    expect(within(lead).getByText(latest.message)).toBeVisible();
+    expect(lead).toHaveTextContent(
+      "disabled after 3 failed starts within 30m. It stays disabled until you enable it.",
+    );
     expect(headings()).not.toContain("Earlier failures");
   });
 
@@ -147,15 +154,20 @@ describe("a service that is failing", () => {
   it("says so even without a stored reason", () => {
     renderDetail({ state: "disabled", disabled_reason: "auto_restart_loop" });
     expect(headings()[0]).toBe("Disabled after repeated auto-restarts");
+    expect(
+      screen.getByText("It stays disabled until you enable it."),
+    ).toBeVisible();
   });
 
-  it("stays neutral once an operator has disabled it", () => {
+  it("is neutral, and names the operator, once an operator disabled it", () => {
     renderDetail({
       state: "disabled",
       disabled_reason: "user_disabled",
       last_error: latest,
     });
-    const lead = screen.getByRole("region", { name: /^Last error/ });
+    const lead = screen.getByRole("region", {
+      name: "Disabled by an operator · last error: exited while starting",
+    });
     expect(lead).not.toHaveClass("text-danger");
     expect(lead).not.toHaveTextContent("until you enable it");
   });

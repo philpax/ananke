@@ -32,15 +32,19 @@ export function problemTone(detail: Failing): Tone {
     : "danger";
 }
 
-/// What happened, in a few words.
+/// What happened, in a few words, and who disabled the service since: the
+/// daemon because of it, or an operator.
 export function problemHeading(detail: Failing, t: TFunction): string {
   const reason = detail.disabled_reason;
   if (detail.state === "disabled" && reason != null && isFaultReason(reason))
     return t(disabledHeadingKey(reason));
   if (detail.last_error != null)
-    return t("serviceDetail.lastError", {
-      kind: t(failureLabelKey(detail.last_error.kind)),
-    });
+    return t(
+      reason === "user_disabled"
+        ? "serviceDetail.disabledByOperator"
+        : "serviceDetail.lastError",
+      { kind: t(failureLabelKey(detail.last_error.kind)) },
+    );
   return t(stateLabelKey(detail.state));
 }
 

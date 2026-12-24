@@ -429,6 +429,7 @@
     "workdir": "Working directory",
     "shutdownCommand": "Shutdown command",
     "lastError": "Last error: {{kind}}",
+    "disabledByOperator": "Disabled by an operator · last error: {{kind}}",
     "disabledByFailedStarts": "Disabled after failed starts",
     "disabledByRestarts": "Disabled after repeated auto-restarts",
     "failedAt": "{{ago}} · {{time}}",
