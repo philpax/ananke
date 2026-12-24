@@ -155,16 +155,9 @@ impl RunLoop {
                 timeout: Duration::from_millis(current.health.timeout_ms),
             };
 
-            // The flag is per-run: a drain, fast-kill or disable that aborted
-            // an earlier start left it set, and a probe that starts out
-            // cancelled would end this run as `Cancelled` and exit the
-            // supervisor task, stranding every later Ensure.
-            self.cancel_tx.send_replace(false);
-            let cancel_rx_h = self.cancel_rx.clone();
-            let health_task = tokio::spawn(wait_healthy(health_cfg, cancel_rx_h));
-            tokio::pin!(health_task);
+            let mut health_task = tokio::spawn(wait_healthy(health_cfg));
 
-            loop {
+            let step = loop {
                 tokio::select! {
                     exit = workload.wait() => {
                         // A workload that exits on its own never reaches the
@@ -182,36 +175,38 @@ impl RunLoop {
                         } else {
                             self.clear_running_ids();
                         }
-                        return self.on_child_exit_during_start(exit, spawn_time);
+                        break self.on_child_exit_during_start(exit, spawn_time);
                     }
                     outcome = &mut health_task => {
                         match self.on_health_outcome(outcome, &mut workload, run_id).await {
                             StartingOutcome::Continue => {}
-                            StartingOutcome::Break => break,
-                            StartingOutcome::Exit => return Step::Exit,
+                            StartingOutcome::Break => break Step::Continue,
+                            StartingOutcome::Exit => break Step::Exit,
                         }
                     }
                     cmd = self.rx.recv() => {
                         match self.on_starting_command(cmd, &mut workload, run_id).await {
                             StartingOutcome::Continue => {}
-                            StartingOutcome::Break => break,
-                            StartingOutcome::Exit => return Step::Exit,
+                            StartingOutcome::Break => break Step::Continue,
+                            StartingOutcome::Exit => break Step::Exit,
                         }
                     }
                 }
-            }
+            };
+            // Dropping the handle would only detach the probe, which would
+            // then poll the port of whatever run comes next.
+            health_task.abort();
+            step
         } else {
             // No health check: transition to Running immediately.
             match self
                 .on_health_outcome(Ok(HealthOutcome::Healthy), &mut workload, run_id)
                 .await
             {
-                StartingOutcome::Continue => {}
-                StartingOutcome::Break => {}
-                StartingOutcome::Exit => return Step::Exit,
+                StartingOutcome::Continue | StartingOutcome::Break => Step::Continue,
+                StartingOutcome::Exit => Step::Exit,
             }
         }
-        Step::Continue
     }
 
     /// Workload exited while we were still in Starting (before the health
@@ -333,18 +328,12 @@ impl RunLoop {
                 self.run_shutdown_command().await;
                 StartingOutcome::Break
             }
-            // Every command that cancels the probe ends the run itself, so
-            // the probe only lands here by panicking or by a cancel that
-            // outlived an earlier run. The run is over but the supervisor is
-            // not: fail the start and keep serving the handle. Exiting here
-            // used to drop the start bus ("start broadcast closed") and leave
-            // the service Starting with a dead pid, unreachable until the
-            // daemon restarted.
-            Ok(HealthOutcome::Cancelled) | Err(_) => {
-                let detail = match &outcome {
-                    Err(e) => format!("health probe failed: {e}"),
-                    _ => "health probe cancelled".to_string(),
-                };
+            // The probe panicked: it is only aborted once this run has left
+            // Starting. The run is over but the supervisor is not, so fail
+            // the start and keep serving the handle. Exiting the task here
+            // would strand every later command.
+            Err(e) => {
+                let detail = format!("health probe failed: {e}");
                 warn!(service = %self.init.identity.name, %detail, "start ended without a health verdict");
                 drain::sigterm_then_sigkill(workload, STARTING_SIGTERM_GRACE).await;
                 self.run_shutdown_command().await;

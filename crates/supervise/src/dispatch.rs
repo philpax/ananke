@@ -28,7 +28,6 @@ impl RunLoop {
                 info!(service = %self.init.identity.name, "draining");
                 let next = transition(&self.read_state(), StateEvent::DrainRequested);
                 self.set_state(next);
-                let _ = self.cancel_tx.send(true);
                 drain::sigterm_then_sigkill(
                     workload,
                     std::time::Duration::from_millis(self.current_svc().stop_grace_ms),
@@ -152,7 +151,6 @@ impl RunLoop {
     ) -> StartingOutcome {
         match cmd {
             Some(SupervisorCommand::Shutdown { ack }) => {
-                let _ = self.cancel_tx.send(true);
                 drain::sigterm_then_sigkill(workload, STARTING_SIGTERM_GRACE).await;
                 self.run_shutdown_command().await;
                 self.deps
@@ -192,7 +190,6 @@ impl RunLoop {
                     ?reason,
                     "BeginDrain while starting; aborting in-progress spawn"
                 );
-                let _ = self.cancel_tx.send(true);
                 drain::sigterm_then_sigkill(workload, STARTING_SIGTERM_GRACE).await;
                 self.run_shutdown_command().await;
                 self.end_run(run_id).await;
@@ -218,7 +215,6 @@ impl RunLoop {
                     ?reason,
                     "FastKill while starting; aborting in-progress spawn"
                 );
-                let _ = self.cancel_tx.send(true);
                 drain::sigterm_then_sigkill(workload, STARTING_SIGTERM_GRACE).await;
                 self.run_shutdown_command().await;
                 self.end_run(run_id).await;
@@ -246,7 +242,6 @@ impl RunLoop {
             Some(SupervisorCommand::Disable { ack }) => {
                 // Disable during starting: drain the child, clean up, and
                 // transition to Disabled.
-                let _ = self.cancel_tx.send(true);
                 drain::sigterm_then_sigkill(workload, STARTING_SIGTERM_GRACE).await;
                 self.run_shutdown_command().await;
                 self.end_run(run_id).await;

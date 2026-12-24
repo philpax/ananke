@@ -1,10 +1,9 @@
 //! Integration test: stopping a service while it is still Starting leaves its
 //! supervisor able to start it again.
 //!
-//! The drain-while-starting path cancels the in-progress health probe. If that
-//! cancellation outlives the aborted run, the next start's probe reports
-//! `Cancelled` at once and the supervisor task exits, so every later request
-//! fails with "supervisor unreachable" until the daemon restarts.
+//! The aborted run and its health probe have to end together. A probe that
+//! outlives its run polls the next run's child, and a cancellation that
+//! outlives it stops the next run's probe before it has asked anything.
 #![cfg(feature = "test-fakes")]
 
 mod common;
@@ -74,6 +73,42 @@ async fn stop_while_starting_then_start_succeeds() {
         "unexpected start response: {parsed:?}"
     );
     assert_eq!(handle.peek_state(), ServiceState::Running);
+
+    h.cleanup().await;
+}
+
+/// The first run's probe is stopped even while its request is in flight. The
+/// paused clock makes the wait for a stray request free: a surviving probe
+/// gives up on its request after two seconds and sends another.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_aborted_runs_probe_does_not_outlive_it() {
+    let h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
+    let app = router(h.state.clone());
+    let handle = h.supervisors[0].clone();
+
+    h.echo_state.hang_health.store(true, Ordering::Relaxed);
+    drop(handle.ensure(EnsureSource::UserRequest).await);
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while h.echo_state.requests_for("/health") == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the first run's probe asks for /health");
+
+    let (status, _) = post(&app, "/api/services/demo/stop").await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    h.echo_state.hang_health.store(false, Ordering::Relaxed);
+    let (status, _) = post(&app, "/api/services/demo/start").await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(handle.peek_state(), ServiceState::Running);
+
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(
+        h.echo_state.requests_for("/health"),
+        2,
+        "one request per run: the first run's probe is still polling"
+    );
 
     h.cleanup().await;
 }

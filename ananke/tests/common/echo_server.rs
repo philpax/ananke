@@ -54,6 +54,20 @@ pub struct EchoState {
     /// When set, `/health` answers 503, simulating a child that is still
     /// loading, so its supervisor stays in Starting.
     pub unhealthy: Arc<AtomicBool>,
+    /// When set, `/health` accepts the request and never answers it, leaving
+    /// the probe that sent it in flight.
+    pub hang_health: Arc<AtomicBool>,
+}
+
+impl EchoState {
+    /// How many requests for `path` have arrived, answered or not.
+    pub fn requests_for(&self, path: &str) -> usize {
+        self.requests
+            .lock()
+            .iter()
+            .filter(|r| r.path == path)
+            .count()
+    }
 }
 
 /// One request the echo server received, recorded for proxy assertions.
@@ -127,6 +141,7 @@ async fn handle(
     let path = parts.uri.path();
 
     match path {
+        "/health" if state.hang_health.load(Ordering::Relaxed) => std::future::pending().await,
         "/health" if state.unhealthy.load(Ordering::Relaxed) => {
             let body = Full::new(Bytes::from("{}")).map_err(|n| match n {}).boxed();
             Ok(Response::builder()

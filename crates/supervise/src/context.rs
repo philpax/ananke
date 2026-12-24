@@ -9,7 +9,7 @@ use ananke_api::events::Event;
 use ananke_config::validate::ServiceConfig;
 use ananke_db::Database;
 use parking_lot::Mutex as SyncMutex;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::{
@@ -41,14 +41,11 @@ impl RunLoop {
         // `MirroredState::default()` already seeds `Idle`; the explicit write
         // here is defensive in case the caller reused a handle's mirror.
         *mirror.lock() = MirroredState::default();
-        let (cancel_tx, cancel_rx) = watch::channel(false);
         Self {
             init,
             deps,
             rx,
             mirror,
-            cancel_tx,
-            cancel_rx,
             start_bus_carry: None,
             pending_ensure_bus: None,
             pending_ensure_source: EnsureSource::default(),
