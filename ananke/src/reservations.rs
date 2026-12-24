@@ -47,9 +47,11 @@ use crate::{
         drain::DrainReason,
         handle::DrainNotice,
         manual_reservation::{
-            ReservationPlanFailure, manual_reservation_id, manual_reservation_key, plan_evictions,
+            CandidateUse, ReservationPlanFailure, manual_reservation_id, manual_reservation_key,
+            plan_evictions,
         },
         preview::eviction_candidates,
+        state::ServiceState,
     },
 };
 
@@ -240,27 +242,23 @@ fn claim_memory(
 
     let mut table = state.allocations.lock();
     let candidates = eviction_candidates(&key, &deps, &table);
-    let stopping = |name: &str| {
-        state
-            .registry
-            .get(name)
-            .is_some_and(|handle| handle.is_draining())
+    let in_use = |name: &str| {
+        let handle = state.registry.get(name);
+        let name = SmolStr::new(name);
+        // Callers waiting on a start are not in flight until it succeeds.
+        let starting = handle
+            .as_ref()
+            .is_some_and(|handle| handle.peek_state() == ServiceState::Starting);
+        CandidateUse {
+            stopping: handle.is_some_and(|handle| handle.is_draining()),
+            in_flight: state.inflight.current(&name).max(u64::from(starting)),
+            last_used_age_ms: state
+                .activity
+                .last(&name)
+                .map(|t| now.saturating_duration_since(t).as_millis()),
+        }
     };
-    let last_used_age_ms = |name: &str| {
-        state
-            .activity
-            .last(&SmolStr::new(name))
-            .map(|t| now.saturating_duration_since(t).as_millis())
-    };
-    let victims = plan_evictions(
-        want,
-        &snapshot,
-        &table,
-        &candidates,
-        stopping,
-        last_used_age_ms,
-    )
-    .map_err(
+    let victims = plan_evictions(want, &snapshot, &table, &candidates, in_use).map_err(
         |ReservationPlanFailure::NoFit { reason }| ApiErrorCode::ReservationNoFit { reason },
     )?;
     table.insert(key, want.clone());

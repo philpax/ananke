@@ -535,3 +535,33 @@ async fn a_daemon_that_stops_while_victims_drain_restores_the_reservation() {
 
     h.cleanup().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dynamic_service_that_is_serving_outlasts_an_idle_one() {
+    let mut balloon = service("balloon", 10);
+    balloon.allocation_mode = AllocationMode::Dynamic {
+        min_mb: 2 * 1024,
+        max_mb: 10 * 1024,
+        min_borrower_runtime_ms: 60_000,
+    };
+    let h = build_harness(vec![balloon, service("quiet", 10)]).await;
+    *h.state.snapshot.write() = cpu_snapshot(25);
+    // `balloon` is used first, so recency alone would pick it.
+    for name in ["balloon", "quiet"] {
+        let (st, body) = chat(&h.state, name).await;
+        assert_eq!(st, StatusCode::OK, "{name}: {body}");
+    }
+
+    let guard = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("balloon")));
+    let (st, body) = reserve(
+        &h.state,
+        &format!(r#"{{"devices":{{"cpu":{}}},"wait":false}}"#, 15 * GIB),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{body}");
+    let created: CreateReservationResponse = serde_json::from_str(&body).unwrap();
+    assert_eq!(created.evicted, vec!["quiet".to_string()]);
+
+    drop(guard);
+    h.cleanup().await;
+}
