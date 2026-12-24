@@ -4,7 +4,8 @@
 //! fitted model in [`crate::compute_model`], whose design columns are
 //! dimensionally normalised so architectures of different width share
 //! coefficients. What this module adds is the head-card contract:
-//! `per_device_for` returns the *head* GPU's total, and the packer trims
+//! `per_device_for` returns the total of the *head* GPU, the first one the
+//! service can see, and the packer trims
 //! [`crate::compute_model::head_extra_mib`] back off every secondary.
 //!
 //! An architecture gets its own curve because the overhead scales with different
@@ -30,32 +31,6 @@ use crate::{
     },
     types::EstimatorInputs,
 };
-
-/// llama.cpp materialises the output logits (`n_vocab × n_tokens` floats)
-/// only on the device holding the output head — the packer's first GPU. This
-/// estimates that head-only buffer so the packer can leave it *off* every
-/// secondary GPU's reservation, freeing that VRAM for expert weight.
-///
-/// The reservation is deliberately conservative — modelled as `n_vocab ×
-/// ubatch × 2` bytes rather than the `× 4` (f32) upper bound. The packer
-/// *subtracts* this from the secondaries, so under-estimating the real logits
-/// buffer keeps them safe (they simply keep a little extra headroom), whereas
-/// over-estimating would under-reserve and OOM them. The head-only delta
-/// measured at a large ubatch sits comfortably above this `× 2` figure, which
-/// confirms the direction. `n_vocab` is read from the output head's shape,
-/// falling back to the token-embedding table for tied-embedding
-/// models that ship no separate `output.weight`.
-pub fn output_logits_bytes(summary: &GgufSummary, ubatch: Option<u32>) -> u64 {
-    let n_vocab = summary
-        .tensors
-        .get("output.weight")
-        .or_else(|| summary.tensors.get("token_embd.weight"))
-        .and_then(|t| t.shape.iter().max().copied())
-        .unwrap_or(0);
-    n_vocab
-        .saturating_mul(ubatch.unwrap_or(DEFAULT_UBATCH) as u64)
-        .saturating_mul(2)
-}
 
 /// Per-device compute buffer, choosing the model that matches how llama.cpp
 /// will split the model across devices.
