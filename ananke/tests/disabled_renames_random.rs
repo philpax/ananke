@@ -1,5 +1,6 @@
 //! Integration test: random edits of a config, with restarts and crashes, never
-//! bring a service that the operator disabled up enabled.
+//! bring a service that the operator disabled up enabled, nor give a service
+//! the logs and metrics of another.
 #![cfg(feature = "test-fakes")]
 
 mod common;
@@ -7,6 +8,7 @@ mod common;
 use std::{collections::BTreeMap, path::Path, time::Duration};
 
 use ananke::config::load_config_from_str;
+use ananke_db::Database;
 use ananke_placement::DrainReason;
 use common::{
     TestHarness, build_harness,
@@ -57,6 +59,8 @@ struct Truth {
     last_name: BTreeMap<&'static str, &'static str>,
     /// Each disabled service, with the number of processes spawned by then.
     disabled: BTreeMap<&'static str, usize>,
+    /// The service id of each name, under which its logs and metrics are.
+    histories: BTreeMap<&'static str, i64>,
     log: String,
 }
 
@@ -79,6 +83,51 @@ impl Truth {
             *command != enabled.command
                 && (configured || self.last_name.get(command) != Some(&enabled.name))
         });
+    }
+
+    /// What a boot does with the histories: each `migrate_from` takes the one of
+    /// the old name along, unless the new name has its own. They apply in order
+    /// of name, but one that takes a name's history away goes before one that
+    /// brings that name another.
+    fn rename_histories(&mut self) {
+        let mut renames: BTreeMap<_, _> = self
+            .config
+            .iter()
+            .filter_map(|e| Some((e.name, e.migrate_from?)))
+            .collect();
+        while let Some((&new, &old)) = renames
+            .iter()
+            .find(|(new, _)| renames.values().all(|old| old != *new))
+        {
+            renames.remove(new);
+            if !self.histories.contains_key(new)
+                && let Some(id) = self.histories.remove(old)
+            {
+                self.histories.insert(new, id);
+            }
+        }
+        assert!(renames.is_empty(), "a valid config has no cycles");
+    }
+
+    /// Compare the histories with those in the database. A name without one may
+    /// have been given a new one, but not another name's.
+    async fn check_histories(&mut self, db: &Database) {
+        let known: Vec<_> = self.histories.values().copied().collect();
+        for name in NAMES {
+            let id = db.resolve_service_id(name).await.unwrap();
+            let Some(want) = self.histories.get(name) else {
+                if let Some(id) = id {
+                    assert!(
+                        !known.contains(&id),
+                        "{}{name} has the history of another service",
+                        self.log
+                    );
+                    self.histories.insert(name, id);
+                }
+                continue;
+            };
+            assert_eq!(id, Some(*want), "{}history of {name}", self.log);
+        }
     }
 
     /// An edit that says where each service that changes its name came from.
@@ -204,11 +253,23 @@ fn says_nothing_new(config: &[Entry], next: &[Entry], name: &str) -> bool {
     }
 }
 
+/// Start the daemon with the config as it is, and check where the histories went.
+/// Whatever ran before may have added some, but cannot have moved any.
+async fn boot(h: &TestHarness, truth: &mut Truth) -> Daemon {
+    truth.check_histories(&h.state.db).await;
+    truth.rename_histories();
+    let daemon = Daemon::boot(h, &truth.services()).await;
+    truth.check_histories(&h.state.db).await;
+    truth.before = None;
+    daemon
+}
+
 /// Edit a config at random, with a running daemon or a stopped one, disable and
 /// enable services in between, and stop the daemon at bad moments. No service
-/// that is really disabled may come up.
+/// that is really disabled may come up, and every history has to stay with the
+/// service that `migrate_from` gives it to.
 #[test]
-fn random_edits_never_bring_a_disabled_service_up_enabled() {
+fn random_edits_keep_disables_and_histories_with_their_services() {
     for seed in 1..=SEQUENCES {
         // A runtime each, because a daemon that crashed leaves its tasks behind.
         tokio::runtime::Builder::new_current_thread()
@@ -227,11 +288,12 @@ async fn random_sequence(seed: u64) {
         before: None,
         last_name: BTreeMap::new(),
         disabled: BTreeMap::new(),
+        histories: BTreeMap::new(),
         log: format!("seed {seed}\n"),
     };
     truth.edit(truth.declared_edit(&mut r), "boot");
     let h = build_harness(vec![]).await;
-    let mut daemon = Daemon::boot(&h, &truth.services()).await;
+    let mut daemon = boot(&h, &mut truth).await;
     for _ in 0..2 + r.below(5) {
         operate_at_random(&h, &daemon, &mut truth, &mut r).await;
 
@@ -265,8 +327,7 @@ async fn random_sequence(seed: u64) {
             if r.percent(25) {
                 truth.log += "crash\n";
                 daemon.crash().await;
-                daemon = Daemon::boot(&h, &truth.services()).await;
-                truth.before = None;
+                daemon = boot(&h, &mut truth).await;
             }
         } else {
             truth.edit(next, "stopped");
@@ -276,8 +337,7 @@ async fn random_sequence(seed: u64) {
         if restart {
             truth.log += "restart\n";
             daemon.shut_down().await;
-            daemon = Daemon::boot(&h, &truth.services()).await;
-            truth.before = None;
+            daemon = boot(&h, &mut truth).await;
         }
         daemon.request_all().await;
         settle().await;
