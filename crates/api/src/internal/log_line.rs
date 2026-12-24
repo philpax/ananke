@@ -1,4 +1,4 @@
-//! One captured stdout/stderr/combined line.
+//! One line of a service's log.
 //!
 //! `LogLine` is both a wire type (returned by `GET /api/services/:name/logs`
 //! and followed over `/api/live`) and a database
@@ -9,12 +9,13 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-/// One captured stdout/stderr/combined line.
+/// One line of a service's log.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 pub struct LogLine {
     /// Millisecond UNIX timestamp the line was received.
     pub timestamp_ms: i64,
-    /// `"stdout"`, `"stderr"`, or `"combined"` (container merged output).
+    /// `"stdout"`, `"stderr"`, `"combined"` (container merged output), or
+    /// `"daemon"` (written by ananke about the run, such as why it failed).
     pub stream: String,
     /// The line content (sans trailing newline).
     pub line: String,
@@ -47,7 +48,7 @@ pub struct LogPosition {
     pub seq: i64,
 }
 
-/// Which output stream a line came from, as a filter.
+/// Which stream a line came from, as a filter.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LogStream {
@@ -57,6 +58,8 @@ pub enum LogStream {
     Stderr,
     /// Merged container output; see [`LogLine::stream`].
     Combined,
+    /// What the daemon itself wrote about the run.
+    Daemon,
 }
 
 impl LogStream {
@@ -66,6 +69,7 @@ impl LogStream {
             LogStream::Stdout => "stdout",
             LogStream::Stderr => "stderr",
             LogStream::Combined => "combined",
+            LogStream::Daemon => "daemon",
         }
     }
 }

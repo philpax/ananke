@@ -1,10 +1,10 @@
 // Pure filtering rules for the logs viewer, kept out of LogsViewer.tsx so
 // that file exports components only and its HMR boundary stays clean.
 
-import type { LogLine } from "../../api/client.ts";
+import type { LogLine, LogStream } from "../../api/client.ts";
 
 /** The stream vocabulary the viewer filters on. */
-export type StreamFilter = "all" | "stdout" | "stderr" | "combined";
+export type StreamFilter = "all" | LogStream;
 
 /**
  * Apply the viewer's three filters to a line buffer.

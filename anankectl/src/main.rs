@@ -159,7 +159,8 @@ enum Command {
         /// Cap on number of historical lines returned.
         #[arg(long, default_value_t = 200)]
         limit: u32,
-        /// Filter to one stream; `combined` is a container's merged output.
+        /// Filter to one stream; `combined` is a container's merged output, and
+        /// `daemon` is what ananke wrote about a run, such as why it failed.
         #[arg(long, value_enum)]
         stream: Option<StreamArg>,
     },
@@ -288,6 +289,7 @@ enum StreamArg {
     Stdout,
     Stderr,
     Combined,
+    Daemon,
 }
 
 impl From<StreamArg> for LogStream {
@@ -296,6 +298,7 @@ impl From<StreamArg> for LogStream {
             StreamArg::Stdout => LogStream::Stdout,
             StreamArg::Stderr => LogStream::Stderr,
             StreamArg::Combined => LogStream::Combined,
+            StreamArg::Daemon => LogStream::Daemon,
         }
     }
 }

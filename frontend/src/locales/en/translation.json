@@ -220,6 +220,7 @@
     "estimatorDriftCorrection": "{{class}} correction {{value}}",
     "autoRestarted": "auto-restarted ({{trigger}}): {{detail}}",
     "autoRestartedShort": "auto-restarted ({{trigger}})",
+    "startFailed": "failed to start: {{message}}",
     "reservedOn": "{{bytes}} on {{device}}",
     "allocationReleased": "released its reservations",
     "configReloadedChanged_one": "configuration reloaded from disk, changing {{services}}",
@@ -235,6 +236,7 @@
       "config_reloaded": "Config reloaded",
       "estimator_drift": "Estimate drift",
       "auto_restarted": "Auto-restarted",
+      "start_failed": "Start failed",
       "reservation_placed": "Reservation placed",
       "reservation_removed": "Reservation removed"
     },
@@ -433,6 +435,7 @@
     "stdout": "stdout",
     "stderr": "stderr",
     "combined": "combined",
+    "daemon": "daemon",
     "err": "err",
     "out": "out",
     "searchLabel": "Search log lines",

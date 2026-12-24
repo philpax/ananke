@@ -32,6 +32,7 @@ export type DeviceShortfall = Schemas["DeviceShortfall"];
 export type LogLine = Schemas["LogLine"];
 export type LogsResponse = Schemas["LogsResponse"];
 export type LogPosition = Schemas["LogPosition"];
+export type LogStream = Schemas["LogStream"];
 export type DeviceSummary = Schemas["DeviceSummary"];
 export type DeviceReservation = Schemas["DeviceReservation"];
 export type StartResponse = Schemas["StartResponse"];
@@ -66,7 +67,7 @@ export type LogsQuery = {
   since?: number;
   until?: number;
   run?: number;
-  stream?: "stdout" | "stderr" | "combined";
+  stream?: LogStream;
   limit?: number;
   before?: string;
 };

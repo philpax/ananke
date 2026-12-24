@@ -1,6 +1,6 @@
 // One log line: time, run, stream marker, and the text with search
-// matches highlighted. Only stderr reads as a problem; a container's
-// combined output carries ordinary lines too.
+// matches highlighted. Stderr and what the daemon says about a run read as
+// problems; a container's combined output carries ordinary lines too.
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,12 +17,7 @@ export function LogRow({
   readonly search: string;
 }) {
   const { t } = useTranslation();
-  const stream =
-    line.stream === "stderr"
-      ? t("logs.err")
-      : line.stream === "combined"
-        ? t("logs.combined")
-        : t("logs.out");
+  const problem = line.stream === "stderr" || line.stream === "daemon";
   return (
     <div className="py-0.5 hover:bg-hover">
       <div className="flex gap-2">
@@ -31,12 +26,9 @@ export function LogRow({
         </span>
         <span className="shrink-0 text-faint">r{line.run_id}</span>
         <span
-          className={cn(
-            "shrink-0",
-            line.stream === "stderr" ? "text-danger" : "text-faint",
-          )}
+          className={cn("shrink-0", problem ? "text-danger" : "text-faint")}
         >
-          {stream}
+          {t(streamMarkerKey(line.stream))}
         </span>
       </div>
       <span className="block min-w-0 break-all whitespace-pre-wrap text-ink">
@@ -44,6 +36,19 @@ export function LogRow({
       </span>
     </div>
   );
+}
+
+function streamMarkerKey(stream: string): string {
+  switch (stream) {
+    case "stderr":
+      return "logs.err";
+    case "combined":
+      return "logs.combined";
+    case "daemon":
+      return "logs.daemon";
+    default:
+      return "logs.out";
+  }
 }
 
 function highlightSearch(text: string, search: string): ReactNode[] {

@@ -96,6 +96,25 @@ impl Database {
             .map_err(|e| self.db_err(e))
     }
 
+    /// The last line of a run's log that is not blank.
+    pub async fn last_log_line(
+        &self,
+        service_id: i64,
+        run_id: i64,
+    ) -> Result<Option<String>, ExpectedError> {
+        self.conn
+            .lock()
+            .query_row(
+                "SELECT line FROM service_logs
+                 WHERE service_id = ?1 AND run_id = ?2 AND TRIM(line) <> ''
+                 ORDER BY seq DESC LIMIT 1",
+                params![service_id, run_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| self.db_err(e))
+    }
+
     /// Insert a batch of service_logs rows inside a single transaction.
     pub async fn insert_log_batch(&self, rows: &[ServiceLog]) -> Result<(), ExpectedError> {
         if rows.is_empty() {

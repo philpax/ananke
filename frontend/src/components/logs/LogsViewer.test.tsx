@@ -49,9 +49,19 @@ describe("logs_viewer_filters_and_labels_combined", () => {
     expect(screen.queryByText("err")).not.toBeInTheDocument();
   });
 
+  it("marks what the daemon said about a run, and says who said it", () => {
+    const verdict = line("daemon", "health_timeout: not healthy in 180s");
+    expect(filterLines([...buffer, verdict], "daemon", null, "")).toEqual([
+      verdict,
+    ]);
+    const { container } = render(<LogRow line={verdict} search="" />);
+    expect(screen.getByText("daemon")).toBeInTheDocument();
+    expect(container.querySelector(".text-danger")).not.toBeNull();
+  });
+
   it("keeps the neutral container marker away from the error styling", () => {
-    // stderr is the only stream that reads as a problem; a container's
-    // merged output carries ordinary informational lines too.
+    // A container's merged output carries ordinary informational lines, so
+    // it must not read as a problem the way stderr does.
     const { container: combined } = render(
       <LogRow line={line("combined", "loading")} search="" />,
     );

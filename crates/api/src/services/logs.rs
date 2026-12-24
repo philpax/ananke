@@ -30,7 +30,8 @@ pub struct LogsQuery {
     pub until: Option<i64>,
     /// Restrict to one run_id.
     pub run: Option<i64>,
-    /// `"stdout"`, `"stderr"`, or `"combined"` (container merged output).
+    /// `"stdout"`, `"stderr"`, `"combined"` (container merged output), or
+    /// `"daemon"` (written by ananke about the run).
     pub stream: Option<String>,
     /// Max rows to return (≤1000, default 200).
     pub limit: Option<u32>,
