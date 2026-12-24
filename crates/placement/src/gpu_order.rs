@@ -2,11 +2,7 @@
 //! them on. The packer ranks cards by headroom, while llama.cpp hands contiguous
 //! layer ranges to the visible devices in ascending id order.
 
-use std::collections::BTreeMap;
-
-use ananke_config::placement::{
-    DeviceSlot, OffloadMode, PlacementInputs, PlacementPolicy, SplitMode,
-};
+use ananke_config::placement::{OffloadMode, PlacementInputs, PlacementPolicy, SplitMode};
 use ananke_estimate::{Estimate, Mtp};
 
 use crate::{
@@ -282,27 +278,59 @@ fn a_model_on_the_last_card_is_not_split_by_free_memory() {
     assert!(homes.iter().flatten().all(|&gpu| gpu == 2), "{homes:?}");
 }
 
-/// The draft context lives with the trailing layer, which is on the highest id
-/// rather than on the least free card.
+/// The draft context lives with the trailing layer, so it is booked where that
+/// layer is, not on the least free card or on the highest id that is allowed.
 #[test]
 fn the_draft_context_follows_the_trailing_layer() {
+    let draft = |estimate: &mut Estimate| {
+        estimate.mtp = Mtp {
+            bytes: 3 * GIB,
+            ..Mtp::default()
+        }
+    };
+    let none = AllocationTable::new();
+
+    // The whole model fits on the first of three equal cards.
+    let mut small = trivial_estimate(8, 1024);
+    draft(&mut small);
+    let packed = pack(&small, &gpu_only("small"), &snapshot(&[24, 24, 24]), &none).unwrap();
+    assert_eq!(packed.allocation.gpu_ids(), [0]);
+    assert!(reserved_on(&packed, 0) >= 11 * GIB);
+
+    // The least free card comes first, and the model ends on the other.
     let mut snap = snapshot(&[8, 24]);
     snap.gpus[0].total_bytes = 8 * GIB;
-    let mut estimate = trivial_estimate(24, 1024);
+    let mut spans = trivial_estimate(24, 1024);
+    let plain = pack(&spans, &gpu_only("plain"), &snap, &none).unwrap();
+    draft(&mut spans);
+    let packed = pack(&spans, &gpu_only("spans"), &snap, &none).unwrap();
+    assert!(reserved_on(&packed, 0) <= 8 * GIB);
+    let on = |packed: &Packed, gpu: usize| {
+        u64::from(packed.args.tensor_split.as_ref().unwrap()[gpu]) * GIB
+    };
+    let fixed = reserved_on(&plain, 1) - on(&plain, 1);
+    assert_eq!(reserved_on(&packed, 1), on(&packed, 1) + fixed + 3 * GIB);
+}
+
+/// First-fit alone would leave no room for the draft context beside the trailing
+/// layer. The layers move over instead of the start being refused.
+#[test]
+fn layers_make_room_for_the_draft_context() {
+    let mut snap = snapshot(&[12, 14]);
+    for gpu in &mut snap.gpus {
+        gpu.total_bytes = gpu.free_bytes;
+    }
+    let mut estimate = trivial_estimate(18, 1024);
     estimate.mtp = Mtp {
         bytes: 3 * GIB,
         ..Mtp::default()
     };
-    let placement = gpu_only("draft");
-    let reserved = AllocationTable::new();
-    let mut packer = packer(&estimate, &placement, &snap, &reserved);
-    assert_eq!(packer.allowed_gpus, [1, 0]);
-    packer.seed_mtp_overhead();
-    assert_eq!(
-        packer.per_device,
-        BTreeMap::from([(DeviceSlot::Gpu(1), 3 * GIB)])
-    );
-    assert!(pack(&estimate, &placement, &snap, &reserved).is_ok());
+    let none = AllocationTable::new();
+    let packed = pack(&estimate, &gpu_only("room"), &snap, &none).unwrap();
+    assert_eq!(packed.args.tensor_split, Some(vec![10, 8]));
+    for gpu in 0..2 {
+        assert!(reserved_on(&packed, gpu) <= snap.gpus[gpu as usize].free_bytes);
+    }
 }
 
 /// The expert path replays llama.cpp's own arithmetic, so its reservation is

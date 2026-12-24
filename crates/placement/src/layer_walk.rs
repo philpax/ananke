@@ -44,10 +44,15 @@ impl<'a> Packer<'a> {
         // Corrected, since `gpu_remaining` is a corrected budget: the headroom
         // pre-reservation and every other charge are scaled, so a raw layer
         // cost would fit more layers than the reservation can pay for.
-        let costs: Vec<u64> = layers
+        let mut costs: Vec<u64> = layers
             .iter()
             .map(|&(_, bytes)| self.vram_cost(bytes.saturating_add(kv_per_layer)))
             .collect();
+        // The draft context joins the trailing layer, wherever that lands, so
+        // one GPU needs room for both.
+        if let Some(last) = costs.last_mut() {
+            *last = last.saturating_add(self.mtp_cost());
+        }
 
         let mut gpus = self.allowed_gpus.clone();
         gpus.sort_unstable();
@@ -97,6 +102,10 @@ impl<'a> Packer<'a> {
                 bytes,
                 shortfalls: self.gpu_shortfalls(costs[next]),
             });
+        }
+        if !self.per_layer.is_empty() {
+            let trailing = self.layer_home.last_key_value();
+            self.charge_mtp(trailing.map_or(DeviceSlot::Cpu, |(_, gpu)| DeviceSlot::Gpu(*gpu)));
         }
         Ok(())
     }
