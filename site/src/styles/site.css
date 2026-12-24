@@ -83,3 +83,21 @@ samp {
   background: var(--tone-selected);
   color: var(--accent-text);
 }
+
+/* The landing page's screenshots: side by side, and cut to the part that is
+ * readable at this size. */
+.screenshots {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
+}
+.screenshots > * {
+  margin: 0;
+}
+.screenshots img {
+  aspect-ratio: 4 / 3;
+  border: 1px solid var(--line);
+  object-fit: cover;
+  object-position: top;
+  width: 100%;
+}
