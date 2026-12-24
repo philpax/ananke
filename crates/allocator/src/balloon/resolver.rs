@@ -130,8 +130,13 @@ where
                 exceeded_since = None;
             }
 
-            let grew =
-                reconcile_pledge(&service_name, window.samples(), &cfg, &allocations, &events);
+            // A start that evicts this service has taken over its pledge, and
+            // raising it again would count the same memory twice.
+            let leaving = registry
+                .get(&service_name)
+                .is_some_and(|handle| handle.is_draining());
+            let grew = !leaving
+                && reconcile_pledge(&service_name, window.samples(), &cfg, &allocations, &events);
 
             // Only the service whose pledge just rose can be at fault.
             // Everything else that enters the table is checked against the

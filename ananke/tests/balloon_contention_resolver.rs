@@ -87,7 +87,7 @@ struct ContentionHarness {
     observation: ObservationTable,
     /// Holds the registry handles alive so the resolver's
     /// `registry.get(...)` lookups succeed for the duration of the test.
-    _registry_handles: Vec<Arc<SupervisorHandle>>,
+    registry_handles: Vec<Arc<SupervisorHandle>>,
     shutdown: watch::Sender<bool>,
     join: tokio::task::JoinHandle<()>,
 }
@@ -157,7 +157,7 @@ fn build_harness(
         svc,
         allocations,
         observation,
-        _registry_handles: registry_handles,
+        registry_handles,
         shutdown,
         join,
     }
@@ -512,7 +512,7 @@ async fn growth_into_a_reservation_stops_the_growing_service() {
 /// it is neither an overrun of the reservation it is leaving for nor
 /// contention with a peer that stays.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-async fn growth_beside_a_service_that_is_leaving_kills_nobody() {
+async fn growth_beside_a_reservations_victim_kills_nobody() {
     for reservation_gib in [14, 0] {
         let pledges = [("comfy", 4), ("bystander", 18)];
         let reservation = [("reservation:1", reservation_gib)];
@@ -526,4 +526,94 @@ async fn growth_beside_a_service_that_is_leaving_kills_nobody() {
         assert!(!was_killed(&mut d.comfy), "{pledges:?}");
         assert!(!was_killed(&mut d.bystander), "{pledges:?}");
     }
+}
+
+/// An evicted service keeps its pledge until it is gone, beside the pledge of
+/// the start it is making way for. Growth next to it is not contention with a
+/// peer that stays, so the resolver must not kill anyone over it.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn growth_beside_a_service_that_is_leaving_kills_nobody() {
+    let comfy = SmolStr::new("comfy");
+    let observation = ObservationTable::new();
+    observation.register(&comfy, 1000);
+    let registry = ServiceRegistry::new();
+    let (comfy_handle, mut comfy_mailbox) = SupervisorHandle::stub_with_mailbox();
+    let (qwen_handle, mut qwen_mailbox) = SupervisorHandle::stub_with_mailbox();
+    let qwen_handle = Arc::new(qwen_handle);
+    registry.insert(comfy.clone(), Arc::new(comfy_handle));
+    registry.insert("qwen".into(), qwen_handle.clone());
+    let table = [("comfy", 4), ("qwen", 20)]
+        .into_iter()
+        .map(|(name, gib)| {
+            (
+                SmolStr::new(name),
+                BTreeMap::from([(DeviceSlot::Gpu(1), gib * 1024)]),
+            )
+        })
+        .collect();
+    let events = EventBus::new();
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let resolver = spawn_resolver(
+        comfy.clone(),
+        BalloonConfig {
+            min_mb: 2 * 1024,
+            max_mb: 20 * 1024,
+            min_borrower_runtime: Duration::from_secs(60),
+            margin_bytes: 512 * 1024 * 1024,
+        },
+        50,
+        Lifecycle::OnDemand,
+        ResolverDeps {
+            observation: observation.clone(),
+            registry,
+            allocations: Arc::new(Mutex::new(table)),
+            config: config_with_comfy_and_qwen(events.clone()),
+            events,
+            snapshot: one_24g_gpu(mb(4 * 1024)),
+            shutdown: shutdown_rx,
+        },
+    );
+    let grow = async |samples: &[u64]| {
+        for gib in samples {
+            observation.record_sample(&comfy, mb(gib * 1024), ananke_system::Rss::default());
+            step().await;
+        }
+    };
+    let killed = |mailbox: &mut tokio::sync::mpsc::Receiver<SupervisorCommand>| {
+        matches!(mailbox.try_recv(), Ok(SupervisorCommand::FastKill { .. }))
+    };
+
+    let leaving = qwen_handle.announce_drain();
+    grow(&[4, 5, 6, 7, 8]).await;
+    assert!(!killed(&mut comfy_mailbox), "comfy was killed");
+    assert!(!killed(&mut qwen_mailbox), "qwen was killed again");
+
+    // The same growth beside a peer that stays is contention, which the
+    // on-demand service loses to the persistent one.
+    drop(leaving);
+    grow(&[9, 10, 11, 12, 13]).await;
+    assert!(killed(&mut comfy_mailbox), "comfy should yield to qwen");
+
+    let _ = shutdown.send(true);
+    resolver.abort();
+}
+
+/// The start that evicts a service takes over its pledge while it drains.
+/// Tracking the memory it still uses would pledge that memory twice.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_service_that_is_leaving_does_not_take_its_pledge_back() {
+    let h = build_harness(0, 12 * 1024, mb(2 * 1024));
+    let leaving = h.registry_handles[0].announce_drain();
+    for _ in 0..3 {
+        h.observation
+            .record_sample(&h.svc, mb(10 * 1024), ananke_system::Rss::default());
+        step().await;
+    }
+    assert_eq!(pledge_mb(&h.allocations, "comfy"), 0);
+
+    drop(leaving);
+    step().await;
+    assert_eq!(pledge_mb(&h.allocations, "comfy"), 10 * 1024);
+
+    let _ = h.shutdown.send(true);
 }

@@ -1,9 +1,8 @@
-//! Linux-only: 2-second-cadence device snapshotter.
+//! Linux-only: the device snapshotter, which samples every two seconds and
+//! whenever [`SharedSnapshot::refresh`] asks.
 //!
-//! Samples NVML (if available) and /proc/meminfo once per tick and writes
-//! into an `Arc<RwLock<DeviceSnapshot>>` shared with readers (allocator,
-//! management API). Readers never block the sampler; the sampler replaces
-//! the whole snapshot atomically.
+//! Each sample reads NVML (if available) and /proc/meminfo and replaces the
+//! whole [`SharedSnapshot`], which the allocator and the management API read.
 //!
 //! Also samples per-service observed memory: for each running service, sums
 //! NVML VRAM + /proc/<pid>/status VmRSS and calls `observation.record_sample`.
@@ -38,15 +37,24 @@ pub fn spawn<T: Send + Sync + 'static>(
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(SAMPLE_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // Besides the cadence, sample whenever a supervisor asks: one that
+        // has just reaped its child needs the freed memory visible before
+        // the next placement, not up to a tick later.
+        let sampler = snapshot.attach_sampler();
         loop {
             tokio::select! {
-                _ = shutdown.changed() => { if *shutdown.borrow() { return; } }
-                _ = interval.tick() => {
-                    let next = sample(&probe, proc.as_ref());
-                    *snapshot.write() = next;
-                    sample_observation(&probe, &observation, &registry, proc.as_ref());
+                _ = shutdown.changed() => {
+                    if *shutdown.borrow() { return; }
+                    continue;
                 }
+                _ = interval.tick() => {}
+                _ = sampler.requested() => {}
             }
+            let ticket = sampler.begin();
+            let next = sample(&probe, proc.as_ref());
+            *snapshot.write() = next;
+            sampler.served(ticket);
+            sample_observation(&probe, &observation, &registry, proc.as_ref());
         }
     })
 }
@@ -66,9 +74,8 @@ pub fn spawn<T: Send + Sync + 'static>(
 ///    workloads (Docker, etc.) where the actual workload is reparented
 ///    out of the daemon's process tree, so pid lineage breaks.
 ///
-/// The parent map is built once per tick and reused across services so
-/// the per-tick cost stays at one `/proc` walk regardless of service
-/// count.
+/// The parent map is built once per sample and reused across services so
+/// the cost stays at one `/proc` walk regardless of service count.
 fn sample_observation<T: Send + Sync + 'static>(
     probe: &Option<Arc<dyn GpuProbe>>,
     observation: &ObservationTable,
@@ -271,6 +278,33 @@ mod tests {
         let s = snapshot.read().clone();
         assert_eq!(s.gpus.len(), 1);
         assert_eq!(s.gpus[0].free_bytes, 20 * 1024 * 1024 * 1024);
+
+        tx.send(true).unwrap();
+        let _ = join.await;
+    }
+
+    /// The live API recomputes verdicts that change with time alone when the
+    /// sampler ticks, so a tick must notify even when it sampled nothing new.
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn every_tick_notifies_even_when_nothing_changed() {
+        let snapshot = new_shared();
+        let mut changes = snapshot.subscribe();
+        let (tx, rx) = watch::channel(false);
+        let join = spawn::<()>(
+            snapshot,
+            None,
+            ObservationTable::new(),
+            ServiceRegistry::new(),
+            Arc::new(InMemoryProcFs::new()),
+            rx,
+        );
+
+        for tick in 0..3 {
+            tokio::time::timeout(SAMPLE_INTERVAL * 2, changes.changed())
+                .await
+                .unwrap_or_else(|_| panic!("tick {tick} did not notify"))
+                .unwrap();
+        }
 
         tx.send(true).unwrap();
         let _ = join.await;

@@ -23,7 +23,7 @@
 //! beside a reservation. Its balloon resolver catches that at the next
 //! sample and stops the service; see [`ananke_allocator::balloon`].
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use ananke_allocator::AllocationTable;
 use ananke_api::{
@@ -241,7 +241,7 @@ fn claim_memory(
     let key = manual_reservation_key(UNSTORED_ID);
 
     let mut table = state.allocations.lock();
-    let candidates = eviction_candidates(&key, &deps, &table);
+    let candidates = eviction_candidates(&key, &deps, &table, Duration::ZERO);
     let in_use = |name: &str| {
         let handle = state.registry.get(name);
         let name = SmolStr::new(name);
