@@ -16,7 +16,7 @@ const MAX_ROWS_PER_SERVICE: usize = 50_000;
 
 /// Retention for request_metrics and rejected_requests rows (7 days, same as
 /// logs).
-const METRICS_RETENTION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+pub const METRICS_RETENTION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Retention for device_samples rows (24 hours).
 const DEVICE_SAMPLES_RETENTION: Duration = Duration::from_secs(24 * 60 * 60);

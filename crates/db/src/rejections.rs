@@ -46,20 +46,20 @@ impl Arrivals {
     }
 
     /// The buckets that they fall into, within `[since, until]`, as
-    /// `(bucket_start, count)`.
+    /// `(bucket_start, count)`. There are none for a step below 1, which would
+    /// never get past the last of them.
     fn buckets(self, since: i64, until: i64, bucket_ms: i64) -> impl Iterator<Item = (i64, i64)> {
         let end = until.saturating_add(1);
-        let first_bucket = self.first_ms.max(since) / bucket_ms * bucket_ms;
-        std::iter::successors(Some(first_bucket), move |start| {
-            start.checked_add(bucket_ms)
-        })
-        .take_while(move |start| *start < end && *start <= self.last_ms)
-        .map(move |start| {
-            let from = start.max(since);
-            let to = start.saturating_add(bucket_ms).min(end);
-            (start, self.before(to) - self.before(from))
-        })
-        .filter(|(_, count)| *count > 0)
+        let first_bucket =
+            (bucket_ms >= 1).then(|| self.first_ms.max(since) / bucket_ms * bucket_ms);
+        std::iter::successors(first_bucket, move |start| start.checked_add(bucket_ms))
+            .take_while(move |start| *start < end && *start <= self.last_ms)
+            .map(move |start| {
+                let from = start.max(since);
+                let to = start.saturating_add(bucket_ms).min(end);
+                (start, self.before(to) - self.before(from))
+            })
+            .filter(|(_, count)| *count > 0)
     }
 }
 
@@ -278,6 +278,20 @@ mod tests {
             [(61_000, 1, 1, 1)]
         );
         assert_eq!(query(&db, 0, i64::MAX, i64::MAX).await, [(0, 2, 2, 2)]);
+    }
+
+    /// Anything else would never reach the end, or divide by zero.
+    #[test]
+    fn a_step_below_one_yields_nothing() {
+        let arrivals = Arrivals {
+            count: 3,
+            first_ms: 1_000,
+            last_ms: 2_000,
+        };
+        for step in [0, -1, i64::MIN] {
+            assert_eq!(arrivals.buckets(0, 10_000, step).next(), None, "{step}");
+        }
+        assert_eq!(arrivals.buckets(0, 10_000, i64::MAX).count(), 1);
     }
 
     #[tokio::test]

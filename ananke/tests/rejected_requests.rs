@@ -13,6 +13,7 @@ use ananke::{
     config::{AliasConfig, EffectiveConfig},
     supervise::state::ServiceState,
 };
+use ananke_api::metrics::MetricsResponse;
 use ananke_db::{History, MetricBucket, Rename};
 use axum::{
     Router,
@@ -189,6 +190,61 @@ async fn a_rejection_does_not_bring_a_retired_name_back() {
     let rows = db.list_services_for_retention().await.unwrap();
     let demo = rows.iter().find(|s| s.name == "demo").unwrap();
     assert_eq!(demo.deleted_at, Some(5));
+    h.cleanup().await;
+}
+
+/// Whatever the query asks for, it must end. A bucket that did not fit an i64
+/// became negative, and the daemon stepped backwards through time for ever,
+/// with the database locked.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_query_without_bounds_is_answered_or_refused() {
+    let h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
+    h.supervisors[0].disable().await;
+    assert_eq!(chat(&h).await, StatusCode::SERVICE_UNAVAILABLE);
+    recorded(&h, 1).await;
+    let query = async |query: &str| {
+        let app = management::router(h.state.clone());
+        let (status, body) = send(app, "GET", &format!("/api/metrics?{query}"), "").await;
+        let count = serde_json::from_str::<MetricsResponse>(&body)
+            .map(|r| r.buckets.iter().map(|b| b.request_count).sum::<i64>());
+        (status, count.ok())
+    };
+
+    for refused in [
+        "bucket=18446744073709551615ms",
+        "bucket=9223372036854775808ms",
+        "bucket=18446744073709551615s",
+        "bucket=5124095576030431h",
+        "bucket=-1ms",
+        // More buckets than anyone can use, over all that is kept.
+        "bucket=1ms&since=0",
+        "bucket=1s&since=-9223372036854775808&until=9223372036854775807",
+    ] {
+        assert_eq!(
+            query(refused).await,
+            (StatusCode::BAD_REQUEST, None),
+            "{refused}"
+        );
+    }
+    for (answered, count) in [
+        ("bucket=9223372036854775807ms", 1),
+        ("bucket=0ms", 1),
+        ("bucket=1m&since=0", 1),
+        (
+            "bucket=1m&since=-9223372036854775808&until=9223372036854775807",
+            1,
+        ),
+        (
+            "bucket=1s&since=9223372036854775807&until=-9223372036854775808",
+            0,
+        ),
+    ] {
+        assert_eq!(
+            query(answered).await,
+            (StatusCode::OK, Some(count)),
+            "{answered}"
+        );
+    }
     h.cleanup().await;
 }
 

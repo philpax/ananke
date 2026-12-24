@@ -2491,11 +2491,11 @@ export interface operations {
       query?: {
         /** @description Filter to one service name */
         service?: string;
-        /** @description Earliest timestamp_ms, inclusive (default: 1h ago) */
+        /** @description Earliest timestamp_ms, inclusive (default: 1h ago). Metrics are kept for 7 days */
         since?: number;
         /** @description Latest timestamp_ms, inclusive (default: now) */
         until?: number;
-        /** @description Bucket size: "1m", "5m", "1h" (default: "5m") */
+        /** @description Bucket size: "1m", "5m", "1h" (default: "5m"). At least 1s, and large enough for the range to fit into 11000 buckets */
         bucket?: string;
       };
       header?: never;

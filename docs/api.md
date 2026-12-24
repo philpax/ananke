@@ -397,9 +397,9 @@ Get request metrics (time-bucketed)
 | Parameter | In | Required | Description |
 | --- | --- | --- | --- |
 | `service` | query | no | Filter to one service name |
-| `since` | query | no | Earliest timestamp_ms, inclusive (default: 1h ago) |
+| `since` | query | no | Earliest timestamp_ms, inclusive (default: 1h ago). Metrics are kept for 7 days |
 | `until` | query | no | Latest timestamp_ms, inclusive (default: now) |
-| `bucket` | query | no | Bucket size: "1m", "5m", "1h" (default: "5m") |
+| `bucket` | query | no | Bucket size: "1m", "5m", "1h" (default: "5m"). At least 1s, and large enough for the range to fit into 11000 buckets |
 
 | Status | Description | Body |
 | --- | --- | --- |
