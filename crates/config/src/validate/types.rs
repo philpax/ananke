@@ -90,7 +90,7 @@ pub struct ServiceConfig {
     pub placement_override: BTreeMap<DeviceSlot, u64>,
     /// Packing policy that decides which device the service lands on.
     pub placement_policy: PlacementPolicy,
-    /// GPU indices this service may be placed on.
+    /// GPU indices this service may be placed on, numbered as `nvidia-smi` does.
     pub gpu_allow: Vec<u32>,
     /// Inter-GPU split strategy for multi-GPU llama.cpp services. See
     /// [`SplitMode`]. Default [`SplitMode::Layer`] preserves the historical

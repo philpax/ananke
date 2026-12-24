@@ -190,7 +190,7 @@ placement_override = { "gpu:0" = 22000, "gpu:1" = 22000 } # Hand-pin per-slot VR
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `placement` | string | `"gpu-only"` | Placement policy (see below). |
-| `gpu_allow` | array of u32 | all `[devices]` GPUs | Restrict the service to these GPU ids. |
+| `gpu_allow` | array of u32 | all `[devices]` GPUs | Restrict the service to these GPU ids, numbered as `nvidia-smi` lists them. |
 | `placement_override` | map string → u64 | none | Hand-pin VRAM (MiB) per device slot. Keys: `"cpu"` or `"gpu:N"`. Overrides the estimator's per-slot distribution. Must be non-empty if present; zero values and `cpu` keys under `gpu-only` are rejected. |
 | `gpu_headroom_mb` | u64 | `0` | Extra per-GPU VRAM (MiB) to keep free when placing *this* service, added on top of the global `[devices]` reserve. Lets a single model be packed more conservatively without bypassing the estimator. |
 | `split` | string | `"layer"` | Multi-GPU split mode for llama.cpp services: `"layer"`, `"row"`, `"tensor"`. Maps to llama.cpp's `--split-mode`. See [Multi-GPU split modes](#multi-gpu-split-modes) for constraints. |

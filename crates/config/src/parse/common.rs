@@ -129,7 +129,7 @@ pub struct RawFilters {
 pub struct RawServiceDevices {
     /// Placement policy (see below).
     pub placement: Option<PlacementPolicy>,
-    /// Restrict the service to these GPU ids.
+    /// Restrict the service to these GPU ids, numbered as `nvidia-smi` lists them.
     #[config_schema(doc_default = "all `[devices]` GPUs")]
     pub gpu_allow: Option<Vec<u32>>,
     /// Hand-pin VRAM (MiB) per device slot. Keys: `"cpu"` or `"gpu:N"`. Overrides

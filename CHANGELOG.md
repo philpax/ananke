@@ -19,6 +19,9 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - A service's `lifecycle` is reported as `on_demand` on the management API (`GET /api/services`, `GET /api/services/{name}`, and the live `services` and `service` resources), the way a config file spells it, instead of `ondemand`. A client that compares against `"ondemand"` needs updating; `persistent` is unchanged.
 - `GET /api/services/{name}` no longer includes `recent_logs`. Building it read the service's whole retained log on every request and on every live update to the service, and the lines it carried went stale between log writes. Fetch `GET /api/services/{name}/logs?limit=N` for the newest lines instead.
 - `[devices.cpu] enabled` is removed, and a config that sets it is rejected. It never had an effect: a service opts in to host RAM with `devices.placement = "cpu-only"` or `"hybrid"`. Delete the key.
+- Every service is started with `CUDA_DEVICE_ORDER=PCI_BUS_ID`, so the GPU ids in a config are the ids that `nvidia-smi` shows. CUDA numbers GPUs fastest first by default, so on a machine with unlike GPUs a service could run on a different GPU than the one reserved for it. A container sees only the GPUs picked for it, but could apply a tensor split to them in the wrong order.
+
+  On such a machine, `gpu_allow = [0]` can now mean a different card than before. Compare `gpu_allow`, `placement_override`, and `tensor_split_weights` with the ids in `nvidia-smi`, and correct any that were chosen by CUDA's order. A `CUDA_DEVICE_ORDER` in a service's `env` or `container.env`, or named in `container.env_passthrough`, is left as it is, but reservations always follow the `nvidia-smi` ids.
 
 ### Added
 
@@ -42,7 +45,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - Heterogeneous GPU tensor-split. `devices.tensor_split_weights` balances layer-parallel work across unequal GPUs by weight, scaling each GPU's share and the emitted `--tensor-split` ratio.
 - Automatic expert offload for MoE models. `expert_offload = "auto"` offloads whole expert layers to host RAM through llama-server's `--n-cpu-moe`, keeping attention and the KV cache on the GPU, and balances the offload across GPUs with a room-based tensor split.
 - NUMA placement. The `numa` field (`distribute`, `interleave`, or `local`) passes `--numa` to llama-server for explicit thread and memory placement.
-- `env_inherit` (default on) copies the daemon's environment into a spawned host child; set it off to pass only the service's explicit `env` plus `CUDA_VISIBLE_DEVICES`. A container's environment is always explicit, regardless of this flag.
+- `env_inherit` (default on) copies the daemon's environment into a spawned host child; set it off to pass only the service's explicit `env` plus `CUDA_VISIBLE_DEVICES` and `CUDA_DEVICE_ORDER`. A container's environment is always explicit, regardless of this flag.
 - `cache_ram_mb` caps the host RAM llama-server may use for its prompt cache. The value is passed through explicitly so the packer's host reservation matches the runtime's cap; `0` disables the cache.
 - The VRAM estimator adds support for the laguna, glm-dsa, deepseek4, lfm2, and gemma4 architectures, and now models host RAM, quantised KV cache, sliding-window and recurrent (hybrid) KV, tensor-split compute buffers, and speculative-decoding overhead.
 - Token throughput is split into input (prompt processing) and output (decode) tokens per second, with an effective-generation figure (completion tokens over wall-clock) as the end-to-end fallback. The per-service reverse proxy records per-request token counts at the HTTP layer, and the web UI shows the split alongside the effective rate.
@@ -97,7 +100,6 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - On three or more GPUs, a model that left a lower-numbered GPU unused could load on the wrong cards. The `--tensor-split` entries now line up with the GPUs the service can see.
 - A model whose layers differ in size is reserved on the GPUs that llama.cpp loads them on, which it assigns in ascending id order. Before, ananke reserved them in order of free memory, so one GPU could be promised more than it could hold while another was over-reserved. A partial offload now counts the leading layers as the ones left in host RAM.
 - The draft context of a multi-token-prediction model is reserved on the GPU that holds the model's last layer, rather than on the GPU with the least free memory.
-- A native service is started with `CUDA_DEVICE_ORDER=PCI_BUS_ID`, unless its `env` sets that variable. ananke names GPUs by their PCI order, but CUDA numbers them fastest first by default, so on a machine with unlike GPUs a service could run on a different GPU than the one reserved for it.
 - A GPU that `gpu_allow` lists twice counts once.
 
 ### Notes
