@@ -80,7 +80,9 @@ export function ReservationsView() {
           )
         }
       />
-      <div className="min-h-0 flex-1 overflow-auto bg-canvas">
+      {/* Positioned, so that the hidden device names scroll with their rows
+          instead of stretching the page. */}
+      <div className="relative min-h-0 flex-1 overflow-auto bg-canvas">
         <div className="flex flex-col gap-4 p-4">
           {reservations.error && (
             <Message kind="error" text={reservations.error.message} />
