@@ -64,7 +64,8 @@ impl Database {
                                   THEN COALESCE(rm.completion_tokens, 0)
                                   ELSE 0 END), 0) AS effective_tokens,
                 COALESCE(SUM(CASE WHEN rm.duration_ms IS NOT NULL
-                                  THEN rm.duration_ms ELSE 0 END), 0) AS effective_ms
+                                  THEN rm.duration_ms ELSE 0 END), 0) AS effective_ms,
+                SUM(CASE WHEN rm.duration_ms IS NULL THEN 1 ELSE 0 END) AS rejected_count
              FROM request_metrics rm
              LEFT JOIN services s ON s.service_id = rm.service_id
              WHERE rm.timestamp_ms >= ?2 AND rm.timestamp_ms <= ?3
@@ -107,6 +108,7 @@ impl Database {
                     output_tps: tps(output_tokens, output_ms),
                     input_tps: tps(input_tokens, input_ms),
                     effective_tps: tps(effective_tokens, effective_ms),
+                    rejected_count: row.get(14)?,
                 })
             })
             .map_err(|e| self.db_err(e))?;
@@ -125,6 +127,10 @@ pub struct MetricBucket {
     pub completion_tokens: i64,
     pub avg_duration_ms: Option<f64>,
     pub error_count: i64,
+    /// How many of the requests the service never answered. They are errors
+    /// without a duration or tokens, so weight an average by the others, with
+    /// [`Self::answered_count`].
+    pub rejected_count: i64,
     /// Average time-to-first-token in milliseconds (streaming requests only).
     pub avg_ttft_ms: Option<f64>,
     /// Output tokens per second during decode: completion tokens divided
@@ -142,6 +148,13 @@ pub struct MetricBucket {
     /// that generated no tokens (e.g. only embeddings or stalled requests) is
     /// `None`, not zero.
     pub effective_tps: Option<f64>,
+}
+
+impl MetricBucket {
+    /// The requests that the averages and rates of the bucket are about.
+    pub fn answered_count(&self) -> i64 {
+        self.request_count - self.rejected_count
+    }
 }
 
 #[cfg(test)]

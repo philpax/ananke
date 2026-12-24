@@ -13,6 +13,7 @@ use ananke_api::{
     },
     shared::errors::ApiError,
 };
+use ananke_errors::ExpectedError;
 use ananke_proxy::{InflightGuard, errors::Subject};
 use ananke_tracking::progress::ProgressCell;
 use axum::{
@@ -34,7 +35,7 @@ use crate::{
     api::openai::{
         errors, filters,
         metrics::{MetricsBody, MetricsRecorder, RequestMetricsRecorder},
-        route::{self, Route},
+        route::{self, Route, Unroutable},
         stall::{self, StallDisarm},
         stream_options,
     },
@@ -255,7 +256,13 @@ async fn forward_json_post(
     let eff = state.config.effective();
     let Route { target, handle } = match route::resolve(&eff, &state, path, &model).await {
         Ok(route) => route,
-        Err(error) => return error.into_response(),
+        Err(Unroutable { error, service }) => {
+            let response = error.into_response();
+            if let Some(svc) = service {
+                record_rejection(&state, svc, &model, path, request_start, response.status()).await;
+            }
+            return response;
+        }
     };
     let ModelTarget {
         service: svc,
@@ -272,7 +279,9 @@ async fn forward_json_post(
     let max_request_duration = Duration::from_millis(svc.max_request_duration_ms);
     if let EnsureOutcome::Failed(failure) = await_ensure(&handle, max_request_duration).await {
         let error = ensure_failure_to_api_code(Subject::Model(model.as_str().into()), failure);
-        return route::rejected(path, &model, &svc.name, error).into_response();
+        let response = route::rejected(path, &model, &svc.name, error).into_response();
+        record_rejection(&state, svc, &model, path, request_start, response.status()).await;
+        return response;
     }
 
     // Apply filters, then the alias's fields, so that an alias can override a
@@ -325,7 +334,9 @@ async fn forward_json_post(
     let guard = InflightGuard::new(counter);
     let Some(port) = state.config.child_port(&svc.name) else {
         warn!(model = %model, service = %svc.name, "the service stopped before the request reached it");
-        return errors::start_failed(&model, "upstream unavailable");
+        let response = errors::start_failed(&model, "upstream unavailable");
+        record_rejection(&state, svc, &model, path, request_start, response.status()).await;
+        return response;
     };
 
     // Per-service last-frame stamp for the stall watchdog. Present whenever the
@@ -404,7 +415,9 @@ async fn forward_json_post(
                 s.disarm();
             }
             warn!(error = %e, model = %model, service = %svc.name, "upstream request failed");
-            return errors::start_failed(&model, "upstream unavailable");
+            let response = errors::start_failed(&model, "upstream unavailable");
+            record_rejection(&state, svc, &model, path, request_start, response.status()).await;
+            return response;
         }
     };
 
@@ -470,4 +483,34 @@ async fn forward_json_post(
     out.headers_mut().remove("transfer-encoding");
     out.headers_mut().remove("keep-alive");
     out
+}
+
+/// Record a request that `svc` never answered, whether `model` is its name or
+/// an alias.
+async fn record_rejection(
+    state: &AppState,
+    svc: &ServiceConfig,
+    model: &str,
+    endpoint: &'static str,
+    request_start: Instant,
+    status: StatusCode,
+) {
+    match rejected_service_id(state, &svc.name).await {
+        Ok(id) => MetricsRecorder::new(request_start, id, None, model.into(), endpoint, false)
+            .reject(state.db.clone(), status.as_u16()),
+        Err(e) => warn!(service = %svc.name, error = %e, "failed to count a rejected request"),
+    }
+}
+
+/// The row to count a rejection under. A service that a reload is still setting
+/// up can have none, so it gets one here. A row that exists stays as it is: a
+/// rename may have retired it, and must not find it in use again.
+async fn rejected_service_id(state: &AppState, service: &str) -> Result<i64, ExpectedError> {
+    match state.db.resolve_service_id(service).await? {
+        Some(id) => Ok(id),
+        None => {
+            let now = ananke_time::now_unix_ms();
+            state.db.upsert_service(service, now).await
+        }
+    }
 }

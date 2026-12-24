@@ -10,7 +10,7 @@ use crate::{Database, models::RequestMetric};
 
 impl Database {
     /// Load `(name, last_request_ms)` pairs for every service that has
-    /// at least one row in `request_metrics`. Used on boot to seed
+    /// answered at least one request in `request_metrics`. Used on boot to seed
     /// `ActivityTable::wall_ms` so `last_used_ms` survives restarts
     /// without a dedicated persistence column.
     pub async fn load_last_request_times(&self) -> Result<Vec<(String, i64)>, ExpectedError> {
@@ -20,7 +20,7 @@ impl Database {
                 "SELECT s.name, MAX(rm.timestamp_ms) AS last_used
                  FROM services s
                  JOIN request_metrics rm ON s.service_id = rm.service_id
-                 WHERE s.deleted_at IS NULL
+                 WHERE s.deleted_at IS NULL AND rm.duration_ms IS NOT NULL
                  GROUP BY s.name",
             )
             .map_err(|e| self.db_err(e))?;

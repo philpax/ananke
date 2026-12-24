@@ -41,6 +41,27 @@ fn metrics_endpoint(path: &str) -> Option<&'static str> {
     }
 }
 
+/// Record a request that the service never answered, if its `path` is one
+/// whose answers are recorded.
+pub(crate) fn record_rejection(
+    metrics: Option<&ProxyMetrics>,
+    path: &str,
+    request_start: Instant,
+    status: hyper::StatusCode,
+) {
+    if let (Some(metrics), Some(endpoint)) = (metrics, metrics_endpoint(path)) {
+        let recorder = (metrics.recorder_factory)(
+            request_start,
+            metrics.service_id,
+            None,
+            metrics.model.to_string(),
+            endpoint,
+            false,
+        );
+        recorder.reject(status.as_u16());
+    }
+}
+
 /// Build the standard JSON error response on the hyper proxy data
 /// plane. Pairs with `ApiErrorCode::into_response` on the axum side —
 /// both serialise the same `ApiError` body the typed code projects to,
@@ -123,7 +144,14 @@ async fn try_handle(
     let (parts, body) = req.into_parts();
     let body_bytes = body.collect().await?.to_bytes();
     let Some(port) = upstream_port() else {
-        return Ok(stopped());
+        let response = stopped();
+        record_rejection(
+            metrics.as_ref(),
+            parts.uri.path(),
+            request_start,
+            response.status(),
+        );
+        return Ok(response);
     };
     let path_and_query = parts
         .uri
@@ -148,9 +176,16 @@ async fn try_handle(
         Ok(r) => r,
         Err(e) => {
             warn!(error = %e, peer = %peer, "upstream request failed");
-            return Ok(error_response(ApiErrorCode::UpstreamUnavailable {
+            let response = error_response(ApiErrorCode::UpstreamUnavailable {
                 reason: e.to_string(),
-            }));
+            });
+            record_rejection(
+                metrics.as_ref(),
+                parts.uri.path(),
+                request_start,
+                response.status(),
+            );
+            return Ok(response);
         }
     };
 

@@ -162,6 +162,34 @@ impl MetricsRecorder {
         }
     }
 
+    /// Called instead of [`Self::finish`] for a request that the service never
+    /// answered. It counts as an error, and must not count towards anything
+    /// measured of the service: it has no duration or tokens, and no run, so
+    /// that a run is never restarted over requests that did not reach it.
+    pub fn reject(self, db: Database, status_code: u16) {
+        write_metric(
+            db,
+            RequestMetric {
+                metric_id: 0,
+                service_id: self.service_id,
+                run_id: None,
+                timestamp_ms: ananke_time::now_unix_ms() - self.start.elapsed().as_millis() as i64,
+                endpoint: self.endpoint.to_string(),
+                model: self.model,
+                prompt_tokens: None,
+                completion_tokens: None,
+                prompt_eval_tokens: None,
+                duration_ms: None,
+                ttft_ms: None,
+                prompt_ms: None,
+                predicted_ms: None,
+                draft_tokens: None,
+                draft_tokens_accepted: None,
+                status_code: status_code as i64,
+            },
+        );
+    }
+
     /// Called when the response stream ends. Extracts any remaining
     /// data (e.g. usage from a non-streaming JSON body) and spawns a
     /// task to write the metric to the database.
@@ -204,12 +232,17 @@ impl MetricsRecorder {
             status_code: status_code as i64,
         };
 
-        tokio::spawn(async move {
-            if let Err(e) = db.insert_request_metric(&metric).await {
-                warn!(error = %e, "failed to record request metric");
-            }
-        });
+        write_metric(db, metric);
     }
+}
+
+/// Write a metric without holding up the response it belongs to.
+fn write_metric(db: Database, metric: RequestMetric) {
+    tokio::spawn(async move {
+        if let Err(e) = db.insert_request_metric(&metric).await {
+            warn!(error = %e, "failed to record request metric");
+        }
+    });
 }
 
 /// Erased recorder for the proxy data plane: pairs the token-usage
@@ -226,6 +259,10 @@ impl ananke_proxy::ErasedRecorder for RequestMetricsRecorder {
 
     fn finish(self: Box<Self>, status_code: u16) {
         self.recorder.finish(self.db, status_code);
+    }
+
+    fn reject(self: Box<Self>, status_code: u16) {
+        self.recorder.reject(self.db, status_code);
     }
 }
 

@@ -133,7 +133,7 @@ async fn collect_metrics(state: &AppState) -> Vec<MetricFamily> {
                 .await
             {
                 Ok(buckets) => {
-                    let req: i64 = buckets.iter().map(|b| b.request_count).sum();
+                    let req: i64 = buckets.iter().map(|b| b.answered_count()).sum();
                     let prompt: i64 = buckets.iter().map(|b| b.prompt_tokens).sum();
                     let completion: i64 = buckets.iter().map(|b| b.completion_tokens).sum();
                     (req, prompt, completion)
@@ -226,30 +226,30 @@ async fn collect_metrics(state: &AppState) -> Vec<MetricFamily> {
                 Ok(buckets) => {
                     let weighted_out: f64 = buckets
                         .iter()
-                        .filter_map(|b| b.output_tps.map(|v| v * b.request_count as f64))
+                        .filter_map(|b| b.output_tps.map(|v| v * b.answered_count() as f64))
                         .sum();
                     let timed_out: i64 = buckets
                         .iter()
                         .filter(|b| b.output_tps.is_some())
-                        .map(|b| b.request_count)
+                        .map(|b| b.answered_count())
                         .sum();
                     let weighted_in: f64 = buckets
                         .iter()
-                        .filter_map(|b| b.input_tps.map(|v| v * b.request_count as f64))
+                        .filter_map(|b| b.input_tps.map(|v| v * b.answered_count() as f64))
                         .sum();
                     let timed_in: i64 = buckets
                         .iter()
                         .filter(|b| b.input_tps.is_some())
-                        .map(|b| b.request_count)
+                        .map(|b| b.answered_count())
                         .sum();
                     let weighted_eff: f64 = buckets
                         .iter()
-                        .filter_map(|b| b.effective_tps.map(|v| v * b.request_count as f64))
+                        .filter_map(|b| b.effective_tps.map(|v| v * b.answered_count() as f64))
                         .sum();
                     let timed_eff: i64 = buckets
                         .iter()
                         .filter(|b| b.effective_tps.is_some())
-                        .map(|b| b.request_count)
+                        .map(|b| b.answered_count())
                         .sum();
                     let avg = |weighted: f64, count: i64| {
                         if count > 0 {

@@ -31,6 +31,7 @@ function bucket(
     prompt_tokens: 10,
     completion_tokens: 20,
     error_count: 0,
+    rejected_count: 0,
     ...extra,
   };
 }

@@ -167,6 +167,9 @@ pub struct RequestMetric {
     /// the input/aggregate TPS numerator so prompt caching doesn't inflate
     /// prefill throughput.
     pub prompt_eval_tokens: Option<i64>,
+    /// `None` for a request that the service never answered, because it was
+    /// rejected first or the service could not be reached. Every other request
+    /// has one, so this is what tells the two apart.
     pub duration_ms: Option<i64>,
     pub ttft_ms: Option<i64>,
     /// Engine-reported prefill time (`timings.prompt_ms`), llama.cpp only.

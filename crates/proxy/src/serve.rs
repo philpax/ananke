@@ -3,7 +3,7 @@
 //! [`serve_with_activity`] loop, and the [`WebSocketLifecycle`] /
 //! [`ProxyMetrics`] contexts threaded through each connection.
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{net::SocketAddr, sync::Arc, time::Instant};
 
 use ananke_errors::ExpectedError;
 use futures::future::BoxFuture;
@@ -18,7 +18,7 @@ use tracing::{info, warn};
 
 use crate::{
     InflightGuard, ProxyBody, ProxyError, UpstreamPort, handle, inflight::InflightCounter,
-    metrics::RecorderFactory,
+    metrics::RecorderFactory, request::record_rejection,
 };
 
 /// Per-upgrade-session bookkeeping handed down from `serve_with_activity`
@@ -211,8 +211,11 @@ pub async fn serve_with_activity(
                         let upstream_port = upstream_port.clone();
                         let ws_lifecycle = ws_lifecycle.clone();
                         let metrics = metrics.clone();
+                        let request_start = Instant::now();
                         async move {
                             if let Some(short) = fut.await {
+                                let path = req.uri().path();
+                                record_rejection(metrics.as_ref(), path, request_start, short.status());
                                 return Ok(short);
                             }
                             // The closure-scoped guard covers the HTTP

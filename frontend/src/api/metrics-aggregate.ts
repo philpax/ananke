@@ -20,48 +20,43 @@ export type AggregatedBucket = {
 };
 
 function accumulate(ex: AggregatedBucket, b: MetricBucketResponse): void {
-  ex.requestCount += b.request_count;
-  ex.promptTokens += b.prompt_tokens;
-  ex.completionTokens += b.completion_tokens;
-  ex.errorCount += b.error_count;
-  if (b.avg_duration_ms != null) {
-    ex.totalDurationMs += b.avg_duration_ms * b.request_count;
-    ex.timedRequests += b.request_count;
-  }
-  if (b.output_tps != null) {
-    ex.totalWeightedOutputTps += b.output_tps * b.request_count;
-    ex.outputTpsRequests += b.request_count;
-  }
-  if (b.input_tps != null) {
-    ex.totalWeightedInputTps += b.input_tps * b.request_count;
-    ex.inputTpsRequests += b.request_count;
-  }
-  if (b.effective_tps != null) {
-    ex.totalWeightedEffectiveTps += b.effective_tps * b.request_count;
-    ex.effectiveTpsRequests += b.request_count;
-  }
+  const add = newBucket(b);
+  ex.requestCount += add.requestCount;
+  ex.promptTokens += add.promptTokens;
+  ex.completionTokens += add.completionTokens;
+  ex.errorCount += add.errorCount;
+  ex.totalDurationMs += add.totalDurationMs;
+  ex.timedRequests += add.timedRequests;
+  ex.totalWeightedOutputTps += add.totalWeightedOutputTps;
+  ex.outputTpsRequests += add.outputTpsRequests;
+  ex.totalWeightedInputTps += add.totalWeightedInputTps;
+  ex.inputTpsRequests += add.inputTpsRequests;
+  ex.totalWeightedEffectiveTps += add.totalWeightedEffectiveTps;
+  ex.effectiveTpsRequests += add.effectiveTpsRequests;
 }
 
+/// A rejected request has no latency and produced no tokens, so the averages
+/// are weighted by the requests that the service answered.
 function newBucket(b: MetricBucketResponse): AggregatedBucket {
-  const ts = Math.floor(b.bucket_start / 1000);
+  const answered = b.request_count - (b.rejected_count ?? 0);
+  const total = (average: number | null | undefined) =>
+    average != null ? average * answered : 0;
+  const counted = (average: number | null | undefined) =>
+    average != null ? answered : 0;
   return {
-    ts,
+    ts: Math.floor(b.bucket_start / 1000),
     requestCount: b.request_count,
     promptTokens: b.prompt_tokens,
     completionTokens: b.completion_tokens,
     errorCount: b.error_count,
-    totalDurationMs:
-      b.avg_duration_ms != null ? b.avg_duration_ms * b.request_count : 0,
-    timedRequests: b.avg_duration_ms != null ? b.request_count : 0,
-    totalWeightedOutputTps:
-      b.output_tps != null ? b.output_tps * b.request_count : 0,
-    outputTpsRequests: b.output_tps != null ? b.request_count : 0,
-    totalWeightedInputTps:
-      b.input_tps != null ? b.input_tps * b.request_count : 0,
-    inputTpsRequests: b.input_tps != null ? b.request_count : 0,
-    totalWeightedEffectiveTps:
-      b.effective_tps != null ? b.effective_tps * b.request_count : 0,
-    effectiveTpsRequests: b.effective_tps != null ? b.request_count : 0,
+    totalDurationMs: total(b.avg_duration_ms),
+    timedRequests: counted(b.avg_duration_ms),
+    totalWeightedOutputTps: total(b.output_tps),
+    outputTpsRequests: counted(b.output_tps),
+    totalWeightedInputTps: total(b.input_tps),
+    inputTpsRequests: counted(b.input_tps),
+    totalWeightedEffectiveTps: total(b.effective_tps),
+    effectiveTpsRequests: counted(b.effective_tps),
   };
 }
 
