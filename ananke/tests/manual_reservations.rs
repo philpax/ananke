@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 use ananke::{
     api::{management, openai},
-    config::{AllocationMode, DeviceSlot, PlacementPolicy},
+    config::{AllocationMode, DeviceSlot, Lifecycle, PlacementPolicy},
     supervise::{EnsureResponse, EnsureSource, StartOutcome, state::ServiceState},
 };
 use ananke_api::reservations::{CreateReservationResponse, ReservationsResponse};
@@ -75,6 +75,18 @@ fn drains_only_when_quiet(mut svc: ananke::config::ServiceConfig) -> ananke::con
     svc.max_request_duration_ms = 600_000;
     svc.drain_timeout_ms = 0;
     svc
+}
+
+/// The reservations and allocation table of a daemon that starts from
+/// `state`'s database. Both begin empty; boot loads them.
+async fn after_restart(
+    state: &ananke::daemon::app_state::AppState,
+) -> ananke::daemon::app_state::AppState {
+    let mut state = state.clone();
+    state.reservations = ananke::reservations::ReservationStore::default();
+    state.allocations = std::sync::Arc::new(parking_lot::Mutex::new(Default::default()));
+    ananke::reservations::load(&state).await.unwrap();
+    state
 }
 
 /// Wait for `condition`, which other tasks bring about.
@@ -306,12 +318,7 @@ async fn stored_reservations_are_restored_into_the_allocation_table() {
     assert_eq!(st, StatusCode::CREATED, "{body}");
     let created: CreateReservationResponse = serde_json::from_str(&body).unwrap();
 
-    // A daemon restart starts from an empty table and store; boot reloads
-    // both from the database.
-    let mut state = h.state.clone();
-    state.reservations = ananke::reservations::ReservationStore::default();
-    state.allocations = std::sync::Arc::new(parking_lot::Mutex::new(Default::default()));
-    ananke::reservations::load(&state).await.unwrap();
+    let state = after_restart(&h.state).await;
     assert_eq!(state.reservations.list(), vec![created.reservation.clone()]);
     let key = SmolStr::new(format!("reservation:{}", created.reservation.id));
     assert_eq!(
@@ -391,6 +398,90 @@ async fn a_start_that_waited_out_a_drain_does_not_overrun_a_reservation() {
         "starter must not run beside the reservation"
     );
     assert!(!holds(&h.state, "peer") && !holds(&h.state, "starter"));
+
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_start_takes_the_memory_released_between_victims() {
+    let mut watched = service("watched", 10);
+    watched.lifecycle = Lifecycle::Persistent;
+    let h = build_harness(vec![
+        watched,
+        drains_only_when_quiet(service("busy", 10)),
+        service("newcomer", 10),
+    ])
+    .await;
+    *h.state.snapshot.write() = cpu_snapshot(30);
+    for name in ["watched", "busy"] {
+        let (st, body) = chat(&h.state, name).await;
+        assert_eq!(st, StatusCode::OK, "{name}: {body}");
+    }
+
+    // The reservation needs both services gone. The guard keeps `busy`
+    // draining, so `watched` stops first and its 10 GiB are released alone.
+    let guard = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("busy")));
+    let placing = tokio::spawn({
+        let state = h.state.clone();
+        async move { reserve(&state, &format!(r#"{{"devices":{{"cpu":{}}}}}"#, 25 * GIB)).await }
+    });
+    until("one victim has stopped and the other is draining", || {
+        !holds(&h.state, "watched") && state_of(&h.state, "busy") == ServiceState::Draining
+    })
+    .await;
+
+    // The persistent watcher brings `watched` back as soon as it is dormant,
+    // and a request can start any other service.
+    let mut attempts = Vec::new();
+    for (name, source) in [
+        ("watched", EnsureSource::BackgroundWatcher),
+        ("newcomer", EnsureSource::UserRequest),
+    ] {
+        let handle = h.state.registry.get(name).unwrap();
+        attempts.push((name, handle.ensure(source).await.unwrap()));
+    }
+    for name in ["watched", "newcomer"] {
+        assert!(!holds(&h.state, name), "{name} took the released memory");
+    }
+
+    drop(guard);
+    let (st, body) = placing.await.unwrap();
+    assert_eq!(st, StatusCode::CREATED, "{body}");
+    for (name, response) in attempts {
+        assert!(!started(response).await, "{name} started");
+    }
+    let table = h.state.allocations.lock().clone();
+    assert_eq!(table.len(), 1, "only the reservation is pledged: {table:?}");
+    assert!(table.contains_key("reservation:1"), "{table:?}");
+
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daemon_that_stops_while_victims_drain_restores_the_reservation() {
+    let h = build_harness(vec![drains_only_when_quiet(service("alpha", 10))]).await;
+    *h.state.snapshot.write() = cpu_snapshot(15);
+    let (st, body) = chat(&h.state, "alpha").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+
+    let guard = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("alpha")));
+    let placing = tokio::spawn({
+        let state = h.state.clone();
+        async move { reserve(&state, &format!(r#"{{"devices":{{"cpu":{}}}}}"#, 8 * GIB)).await }
+    });
+    until("alpha is draining", || {
+        state_of(&h.state, "alpha") == ServiceState::Draining
+    })
+    .await;
+
+    // What the next daemon finds if this one stops now.
+    let restarted = after_restart(&h.state).await;
+    assert_eq!(restarted.reservations.list().len(), 1);
+    assert!(holds(&restarted, "reservation:1"));
+
+    drop(guard);
+    let (st, body) = placing.await.unwrap();
+    assert_eq!(st, StatusCode::CREATED, "{body}");
 
     h.cleanup().await;
 }

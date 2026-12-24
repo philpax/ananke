@@ -8,9 +8,20 @@
 //! supervisor owns the row, so nothing evicts it. A reservation outranks
 //! every service: placing one evicts whatever is in the way, busy and
 //! persistent services included; see [`crate::supervise::manual_reservation`].
+//!
+//! Placing one claims the memory before anything releases it. The row goes
+//! into the table under the same lock the evictions are planned under, the
+//! database stores it, and only then do the victims drain. Until the last
+//! one stops, the reservation and its victims are both pledged, so a device
+//! can be pledged past its total; a capacity check reads that as nothing
+//! free, and no start can take what a victim releases. Once stored, a
+//! reservation stands whatever becomes of the drains: a slow one only delays
+//! the memory, and a daemon that stops midway loads the reservation again at
+//! boot, before it starts any service.
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
+use ananke_allocator::AllocationTable;
 use ananke_api::{
     events::Event,
     reservations::{
@@ -42,6 +53,10 @@ const EVICTION_WAIT: Duration = Duration::from_secs(120);
 
 /// How often a placement re-checks whether its victims have stopped.
 const EVICTION_POLL: Duration = Duration::from_millis(100);
+
+/// The id a reservation is claimed under until the database assigns one.
+/// SQLite counts from 1, so no stored reservation has it.
+const UNSTORED_ID: i64 = 0;
 
 /// Longest label accepted, in bytes.
 const MAX_LABEL_BYTES: usize = 200;
@@ -136,27 +151,7 @@ pub async fn create(
     let want = requested_mb(state, &req.devices)?;
 
     let _serial = state.reservations.changes.lock().await;
-    let snapshot = state.snapshot.read().clone();
-    let table = state.allocations.lock().clone();
-    // No service places a reservation, so there is no name to exclude.
-    let candidates = eviction_candidates(&SmolStr::default(), &state.supervisor_deps(), &table);
-    let now = tokio::time::Instant::now();
-    let victims = plan_evictions(&want, &snapshot, &table, &candidates, |name| {
-        state
-            .activity
-            .last(&SmolStr::new(name))
-            .map(|t| now.saturating_duration_since(t).as_millis())
-    })
-    .map_err(
-        |ReservationPlanFailure::NoFit { reason }| ApiErrorCode::ReservationNoFit { reason },
-    )?;
-
-    for victim in &victims {
-        if let Some(handle) = state.registry.get(victim) {
-            info!(service = %victim, "evicting for manual reservation");
-            handle.begin_drain(DrainReason::Eviction).await;
-        }
-    }
+    let (claim, victims) = claim_memory(state, &want)?;
 
     let created_at_ms = ananke_tracking::now_unix_ms();
     let stored_mb: BTreeMap<String, i64> = want
@@ -170,12 +165,7 @@ pub async fn create(
         .map_err(|e| ApiErrorCode::PersistFailed {
             reason: e.to_string(),
         })?;
-    // The row goes in before the victims finish stopping, so nothing else
-    // can take the memory they free.
-    state
-        .allocations
-        .lock()
-        .insert(manual_reservation_key(id), want.clone());
+    claim.store(id);
     let reservation = ManualReservation {
         id,
         label,
@@ -195,6 +185,13 @@ pub async fn create(
         evicted: victims.clone(),
         at_ms: created_at_ms,
     });
+
+    for victim in &victims {
+        if let Some(handle) = state.registry.get(victim) {
+            info!(service = %victim, "evicting for manual reservation");
+            handle.begin_drain(DrainReason::Eviction).await;
+        }
+    }
 
     if req.wait.unwrap_or(true) {
         wait_for_release(state, &victims).await;
@@ -227,6 +224,60 @@ pub async fn remove(state: &AppState, id: i64) -> Result<(), ApiErrorCode> {
         at_ms: ananke_tracking::now_unix_ms(),
     });
     Ok(())
+}
+
+/// Plan which services to evict for `want` and claim its memory, under one
+/// hold of the table lock, so no start is admitted between the two.
+fn claim_memory(
+    state: &AppState,
+    want: &BTreeMap<DeviceSlot, u64>,
+) -> Result<(Claim, Vec<SmolStr>), ApiErrorCode> {
+    let snapshot = state.snapshot.read().clone();
+    let deps = state.supervisor_deps();
+    let now = tokio::time::Instant::now();
+    let key = manual_reservation_key(UNSTORED_ID);
+
+    let mut table = state.allocations.lock();
+    let candidates = eviction_candidates(&key, &deps, &table);
+    let victims = plan_evictions(want, &snapshot, &table, &candidates, |name| {
+        state
+            .activity
+            .last(&SmolStr::new(name))
+            .map(|t| now.saturating_duration_since(t).as_millis())
+    })
+    .map_err(
+        |ReservationPlanFailure::NoFit { reason }| ApiErrorCode::ReservationNoFit { reason },
+    )?;
+    table.insert(key, want.clone());
+    let claim = Claim {
+        allocations: state.allocations.clone(),
+    };
+    Ok((claim, victims))
+}
+
+/// A reservation's memory, held in the allocation table while the database
+/// stores the reservation. Dropping the claim releases the memory, so one
+/// that could not be stored leaves nothing behind.
+struct Claim {
+    allocations: Arc<Mutex<AllocationTable>>,
+}
+
+impl Claim {
+    /// Move the claimed row to the id the database assigned.
+    fn store(self, id: i64) {
+        let mut table = self.allocations.lock();
+        if let Some(row) = table.remove(&manual_reservation_key(UNSTORED_ID)) {
+            table.insert(manual_reservation_key(id), row);
+        }
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.allocations
+            .lock()
+            .remove(&manual_reservation_key(UNSTORED_ID));
+    }
 }
 
 /// Wait until every victim's pledge has left the allocation table, which
@@ -316,6 +367,37 @@ fn invalid(reason: String) -> ApiErrorCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn claimed() -> (Claim, Arc<Mutex<AllocationTable>>) {
+        let allocations = Arc::new(Mutex::new(AllocationTable::from([(
+            manual_reservation_key(UNSTORED_ID),
+            BTreeMap::from([(DeviceSlot::Cpu, 1024)]),
+        )])));
+        let claim = Claim {
+            allocations: allocations.clone(),
+        };
+        (claim, allocations)
+    }
+
+    #[test]
+    fn a_stored_claim_holds_its_memory_under_the_assigned_id() {
+        let (claim, allocations) = claimed();
+        claim.store(7);
+        assert_eq!(
+            *allocations.lock(),
+            AllocationTable::from([(
+                manual_reservation_key(7),
+                BTreeMap::from([(DeviceSlot::Cpu, 1024)]),
+            )])
+        );
+    }
+
+    #[test]
+    fn a_claim_that_was_not_stored_releases_its_memory() {
+        let (claim, allocations) = claimed();
+        drop(claim);
+        assert!(allocations.lock().is_empty());
+    }
 
     #[test]
     fn device_ids_parse() {
