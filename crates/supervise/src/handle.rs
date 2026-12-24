@@ -259,6 +259,12 @@ impl SupervisorHandle {
         )
     }
 
+    /// Give a stub a current run, as a service that is up has.
+    #[cfg(any(test, feature = "test-fakes"))]
+    pub fn set_run_for_test(&self, run_id: i64) {
+        self.mirror.lock().run_id = Some(run_id);
+    }
+
     pub async fn shutdown(&self) {
         let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();
         let _ = self

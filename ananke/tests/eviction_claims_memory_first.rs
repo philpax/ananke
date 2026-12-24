@@ -796,6 +796,52 @@ async fn a_victim_stays_covered_by_the_reservation_that_remains() {
     card.finish(&[]).await;
 }
 
+/// A start that is making room has no run yet, but its pledge stands for what
+/// its victim still uses. It keeps that pledge when a reservation evicts it, so
+/// removing the reservation leaves the victim's memory spoken for.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_evicted_while_making_room_keeps_its_victims_memory_pledged() {
+    let card = Card::new(vec![
+        service("victim", 14, 40),
+        service("starter", 14, 60),
+        service("newcomer", 20, 50),
+    ])
+    .await;
+    card.start("victim").await;
+    let busy = card.keep_busy("victim");
+    let starter = card.request("starter").await;
+    assert_eq!(
+        card.pledged_gib("victim"),
+        0,
+        "`starter` took all of it over"
+    );
+
+    let id = reserve(&card, 20).await;
+    assert_eq!(card.pledged_gib("starter"), 14);
+    ananke::reservations::remove(&card.h.state, id)
+        .await
+        .unwrap();
+    assert_eq!(card.pledged_gib("starter"), 14);
+
+    // The devices were last sampled before `victim` filled its memory, so
+    // only the pledges can show that `newcomer` does not fit.
+    *card.h.state.snapshot.write() = snapshot_with_used(0);
+    let newcomer = card.request("newcomer").await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_ne!(card.state_of("newcomer"), ServiceState::Running);
+
+    drop(busy);
+    starter.await.unwrap().unwrap_err();
+    wait_until("the evictions to end", || {
+        !card.holds("victim") && !card.holds("starter")
+    })
+    .await;
+    if newcomer.await.unwrap().is_err() {
+        card.start("newcomer").await;
+    }
+    card.finish(&["newcomer"]).await;
+}
+
 /// A queued start waits for an eviction only if it can help. A reservation
 /// placed meanwhile can take the memory that made the wait worthwhile.
 #[tokio::test(flavor = "current_thread", start_paused = true)]

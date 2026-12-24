@@ -334,7 +334,8 @@ impl Claim {
         let eviction = std::mem::take(&mut self.eviction);
         let mut table = self.allocations.lock();
         table.remove(&manual_reservation_key(UNSTORED_ID));
-        let takeover = eviction.take_over(&mut table, &manual_reservation_key(id), &self.want);
+        let key = manual_reservation_key(id);
+        let takeover = eviction.take_over_returnably(&mut table, &key, &self.want);
         (eviction, takeover)
     }
 }
@@ -452,6 +453,7 @@ mod tests {
         for (stored, left) in [(true, 1024), (false, 2048)] {
             let (mut handle, _mailbox) = SupervisorHandle::stub_with_mailbox();
             handle.name = "victim".into();
+            handle.set_run_for_test(1);
             let registry = SupervisorRegistry::new();
             registry.insert("victim".into(), Arc::new(handle));
             let (mut claim, allocations) = claimed();

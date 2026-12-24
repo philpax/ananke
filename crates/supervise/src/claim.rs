@@ -52,13 +52,43 @@ impl Eviction {
 
     /// Pledge `want` to `name`, out of the victims' pledges as far as they go,
     /// and note with each victim how much of its use the claim now covers.
-    pub fn take_over(
+    ///
+    /// This is for a start, which gives its claim up only once its victims are
+    /// gone. A claim that can go sooner needs [`Self::take_over_returnably`].
+    pub(crate) fn take_over(
+        &self,
+        table: &mut AllocationTable,
+        name: &SmolStr,
+        want: &BTreeMap<DeviceSlot, u64>,
+    ) {
+        self.hand_over_from(|_| true, table, name, want);
+    }
+
+    /// [`Self::take_over`] for a claim that may be given up while its victims
+    /// are still stopping, with what it takes to return their pledges.
+    ///
+    /// A victim without a run keeps its pledge, because there is no run to
+    /// return it to. The pledge can be in use all the same: a start that is
+    /// making room has taken it over from a victim of its own.
+    pub fn take_over_returnably(
         &self,
         table: &mut AllocationTable,
         name: &SmolStr,
         want: &BTreeMap<DeviceSlot, u64>,
     ) -> Takeover {
-        let names: Vec<_> = self.victims.iter().map(|(v, _)| v.name.clone()).collect();
+        let has_run = |victim: &SupervisorHandle| victim.peek().run_id.is_some();
+        self.hand_over_from(has_run, table, name, want)
+    }
+
+    fn hand_over_from(
+        &self,
+        gives: impl Fn(&SupervisorHandle) -> bool,
+        table: &mut AllocationTable,
+        name: &SmolStr,
+        want: &BTreeMap<DeviceSlot, u64>,
+    ) -> Takeover {
+        let givers = self.victims.iter().filter(|(victim, _)| gives(victim));
+        let names: Vec<_> = givers.map(|(victim, _)| victim.name.clone()).collect();
         let before = table.clone();
         let mut covered = hand_over(table, &names, name, want);
         let shares = self.victims.iter().filter_map(|(victim, _)| {
@@ -79,7 +109,7 @@ impl Eviction {
         Takeover(shares.collect())
     }
 
-    /// Announce the victims' pledges, which [`Self::take_over`] changed.
+    /// Announce the victims' pledges, which taking them over changed.
     pub fn publish_pledges(&self, deps: &SupervisorDeps) {
         for (victim, _) in &self.victims {
             publish_pledge(deps, &victim.name);
@@ -124,8 +154,7 @@ impl Takeover {
     ///
     /// A victim may have stopped and started again since, with a new pledge
     /// that owes nothing to this claim. Its run tells the two apart: a run is
-    /// over before its pledge is released, which takes the lock held here. A
-    /// victim that had no run yet is not recorded, and stops once it has one.
+    /// over before its pledge is released, which takes the lock held here.
     pub fn give_back(&self, table: &mut AllocationTable) {
         for share in &self.0 {
             if share.victim.peek().run_id != Some(share.run_id) {
@@ -146,6 +175,51 @@ impl Takeover {
     pub fn publish_pledges(&self, deps: &SupervisorDeps) {
         for share in &self.0 {
             publish_pledge(deps, &share.victim.name);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A victim that is still launching has no run. A start takes its pledge
+    /// even so, or the table would ask for both of them until it is gone. A
+    /// reservation could not return the pledge, and leaves it.
+    #[test]
+    fn only_a_start_takes_the_pledge_of_a_victim_without_a_run() {
+        let gpu = DeviceSlot::Gpu(0);
+        let want = BTreeMap::from([(gpu.clone(), 14)]);
+        // The victim's run, who claims the memory, and what the victim keeps.
+        for (run, returnable, left) in [
+            (None, false, 0),
+            (None, true, 14),
+            (Some(1), false, 0),
+            (Some(1), true, 0),
+        ] {
+            let (mut victim, _mailbox) = SupervisorHandle::stub_with_mailbox();
+            victim.name = "victim".into();
+            if let Some(run) = run {
+                victim.set_run_for_test(run);
+            }
+            let registry = SupervisorRegistry::new();
+            registry.insert("victim".into(), Arc::new(victim));
+            let mut table = AllocationTable::from([("victim".into(), want.clone())]);
+
+            let eviction = Eviction::announce(&registry, [&"victim".into()]).unwrap();
+            let claim = "claim".into();
+            if returnable {
+                eviction
+                    .take_over_returnably(&mut table, &claim, &want)
+                    .give_back(&mut table);
+                assert_eq!(table["victim"][&gpu], 14, "returned to run {run:?}");
+                eviction.take_over_returnably(&mut table, &claim, &want);
+            } else {
+                eviction.take_over(&mut table, &claim, &want);
+            }
+            let case = format!("run: {run:?}, returnable: {returnable}");
+            assert_eq!(table["victim"][&gpu], left, "{case}");
+            assert_eq!(table["claim"][&gpu], 14, "{case}");
         }
     }
 }
