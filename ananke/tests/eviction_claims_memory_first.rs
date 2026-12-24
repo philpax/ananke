@@ -97,7 +97,7 @@ impl Card {
     /// balloon resolver that tracks its pledge.
     async fn add_dynamic(&self, name: &str, min_gib: u64, max_gib: u64, priority: u8) {
         let mut svc = service(name, min_gib, priority);
-        svc.private_port = self.h.echo_port;
+        svc.private_port = self.h.new_echo_port();
         svc.allocation_mode = AllocationMode::Dynamic {
             min_mb: min_gib * 1024,
             max_mb: max_gib * 1024,

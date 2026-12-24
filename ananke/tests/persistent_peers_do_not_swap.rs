@@ -70,11 +70,11 @@ async fn start(h: &TestHarness, name: &str, source: EnsureSource) -> bool {
 }
 
 /// Replace the daemon's services, as a config reload does. A service that
-/// starts afterwards takes its port from here, so it has to be the echo
+/// starts afterwards takes its port from here, so it has to be one of the echo
 /// server's, as it is for the services that the harness started with.
 fn reload(h: &TestHarness, mut services: Vec<ServiceConfig>, changed: &[&str]) {
     for svc in &mut services {
-        svc.private_port = h.echo_port;
+        svc.private_port = h.new_echo_port();
     }
     let daemon = h.state.config.effective().daemon.clone();
     h.state

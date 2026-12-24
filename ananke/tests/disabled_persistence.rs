@@ -115,7 +115,7 @@ async fn stored_disable_keeps_a_provisioned_persistent_service_from_starting() {
 
     let mut beta = minimal_llama_service("beta", common::free_port());
     beta.lifecycle = Lifecycle::Persistent;
-    beta.private_port = alpha.private_port;
+    beta.private_port = h.echo_port;
     reload(&h, vec![alpha, beta], &["beta"]);
     wait_until("beta provisioned", || {
         h.state.registry.get("beta").is_some()

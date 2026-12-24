@@ -64,6 +64,8 @@ use smol_str::SmolStr;
 pub struct TestHarness {
     pub state: AppState,
     pub echo_state: echo_server::EchoState,
+    /// An echo port that none of the harness's services has, for one that a
+    /// test adds. See [`Self::new_echo_port`] for more.
     pub echo_port: u16,
     pub echo_shutdown: tokio::sync::watch::Sender<bool>,
     pub supervisors: Vec<Arc<SupervisorHandle>>,
@@ -83,9 +85,9 @@ pub struct TestHarness {
 
 /// Build a `TestHarness` from a list of service configs.
 ///
-/// Each service's `private_port` is rewritten to point at a single echo
-/// server so all proxy traffic is captured without spawning a real
-/// llama-server. Supervisors are registered in a `ServiceRegistry` and
+/// Each service's `private_port` is rewritten to one of its own on which the
+/// echo server listens, so all proxy traffic is captured without spawning a
+/// real llama-server. Supervisors are registered in a `ServiceRegistry` and
 /// placed in the returned `AppState`.
 pub async fn build_harness(services: Vec<ServiceConfig>) -> TestHarness {
     // Fully in-memory: DB, filesystem, and the synthetic data_dir path.
@@ -97,19 +99,14 @@ pub async fn build_harness(services: Vec<ServiceConfig>) -> TestHarness {
     let fake_spawner = fakes.process_spawner;
 
     let echo_state = echo_server::EchoState::default();
-    let (echo_listener, echo_port) = bind_ephemeral();
-    let (echo_shutdown, echo_rx) = tokio::sync::watch::channel(false);
-    tokio::spawn(echo_server::serve(
-        echo_listener,
-        echo_state.clone(),
-        echo_rx,
-    ));
+    let (echo_shutdown, _) = tokio::sync::watch::channel(false);
+    let echo_port = listen_echo(&echo_state, &echo_shutdown);
 
     // Rewrite private_port on each service to point at the echo server.
     let services_rewritten: Vec<ServiceConfig> = services
         .into_iter()
         .map(|mut s| {
-            s.private_port = echo_port;
+            s.private_port = listen_echo(&echo_state, &echo_shutdown);
             s
         })
         .collect();
@@ -240,6 +237,17 @@ pub async fn build_harness(services: Vec<ServiceConfig>) -> TestHarness {
     }
 }
 
+/// Have the echo server listen on one more port, and return it.
+fn listen_echo(state: &echo_server::EchoState, shutdown: &tokio::sync::watch::Sender<bool>) -> u16 {
+    let (listener, port) = bind_ephemeral();
+    tokio::spawn(echo_server::serve(
+        listener,
+        state.clone(),
+        shutdown.subscribe(),
+    ));
+    port
+}
+
 /// Set the llama-cpp service's model path. Tests that produce a synthetic
 /// GGUF under a specific path in `InMemoryFs` need the `ServiceConfig`'s
 /// `model` to point at that same path so `crate::config::estimator_inputs`
@@ -358,6 +366,12 @@ pub async fn build_harness_with_snapshot(
 }
 
 impl TestHarness {
+    /// Another private port that the echo server answers on. Two services
+    /// cannot run on one port at the same time.
+    pub fn new_echo_port(&self) -> u16 {
+        listen_echo(&self.echo_state, &self.echo_shutdown)
+    }
+
     /// Shut down the echo server and all supervisors.
     pub async fn cleanup(self) {
         let _ = self.echo_shutdown.send(true);
