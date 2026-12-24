@@ -6,20 +6,20 @@
 //! Planning and draining are separate steps. A plan is made against a copy of
 //! the table and drains nobody; [`RunLoop::claim_memory`] checks it again and
 //! pledges the memory under one hold of the table lock; only then do the
-//! victims drain. Until the last one stops, the claim and its victims are both
-//! pledged, so a device can be pledged past its total. A capacity check reads
-//! that as nothing free, which is what keeps a victim's own next start, or
-//! anyone else's, out of the memory it releases.
+//! victims drain. The claim takes over its victims' pledges, so what they
+//! release is spoken for, by a victim's own next start or anyone else's. The
+//! table asks for the larger of a claim and its victims, not for both, so a
+//! start that fits beside either need not wait; see [`hand_over`].
 //!
 //! A start with a claim is still `Idle`, and waits in place for its victims.
 //! No start may drain one: the two could each be waiting for the other, and
 //! neither reads its mailbox while it waits.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use ananke_allocator::{
     AllocationTable,
-    eviction::{EvictionCandidate, after_eviction, plan_eviction, plan_fixed_eviction},
+    eviction::{EvictionCandidate, after_eviction, hand_over, plan_eviction, plan_fixed_eviction},
 };
 use ananke_config::{
     DeviceSlot,
@@ -36,10 +36,13 @@ use crate::{
     state::ServiceState,
 };
 
+/// Every other service holding a reservation, least recently used first. A
+/// request keeps its service busy until `quiet_period` after it ends.
 pub fn eviction_candidates(
     exclude: &SmolStr,
     deps: &SupervisorDeps,
     table: &AllocationTable,
+    quiet_period: Duration,
 ) -> Vec<EvictionCandidate> {
     let effective = deps.config.effective();
     let now = tokio::time::Instant::now();
@@ -79,7 +82,7 @@ pub fn eviction_candidates(
             name: handle.name.clone(),
             priority,
             lifecycle,
-            idle: settled && (dynamic || deps.inflight.current(&handle.name) == 0),
+            idle: settled && (dynamic || deps.inflight.is_quiet(&handle.name, quiet_period, now)),
             allocation_bytes: bytes,
         });
     }
@@ -119,7 +122,7 @@ impl RunLoop {
         let name = &self.init.identity.name;
         let svc = self.current_svc();
         let mut table = self.deps.allocations.lock();
-        let candidates = eviction_candidates(name, &self.deps, &table);
+        let candidates = eviction_candidates(name, &self.deps, &table, Duration::ZERO);
         let mut leaving = Vec::new();
         for victim in victims.iter().filter(|victim| table.contains_key(*victim)) {
             let candidate = candidates.iter().find(|c| c.name == *victim)?;
@@ -132,7 +135,7 @@ impl RunLoop {
         }
         let (view, remaining) = after_eviction(snapshot, &table, victims);
         ananke_allocator::can_fit(want, &view, &remaining, Some(name)).ok()?;
-        table.insert(name.clone(), want.clone());
+        hand_over(&mut table, victims, name, want);
         Some(Claim { view, leaving })
     }
 
@@ -373,7 +376,7 @@ impl RunLoop {
     /// started yet.
     pub(crate) async fn collect_eviction_candidates(&self) -> Vec<EvictionCandidate> {
         let table = self.deps.allocations.lock().clone();
-        eviction_candidates(&self.init.identity.name, &self.deps, &table)
+        eviction_candidates(&self.init.identity.name, &self.deps, &table, Duration::ZERO)
     }
 
     /// The "persistent yields to active non-persistent" predicate: this
@@ -435,9 +438,15 @@ impl RunLoop {
         }
         match self.deps.registry.get(name).map(|h| h.peek_state()) {
             Some(ServiceState::Starting) => !self.outranks(name),
-            Some(ServiceState::Idle) => self.deps.allocations.lock().contains_key(name),
+            Some(ServiceState::Idle) => self.has_claim(name),
             _ => false,
         }
+    }
+
+    /// Whether `name` has pledged memory and waits for its victims to leave
+    /// it. Takes the table lock, unlike [`Self::is_making_room`].
+    pub(crate) fn has_claim(&self, name: &SmolStr) -> bool {
+        self.is_making_room(name) && self.deps.allocations.lock().contains_key(name)
     }
 
     /// Whether this service has a strictly higher priority than `peer`.

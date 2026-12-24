@@ -6,13 +6,13 @@
 //! [`ChangeSignal`], so a reader that renders all services can wait on a
 //! single receiver.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use ananke_events::ChangeSignal;
 use ananke_proxy::inflight::InflightCounter;
 use parking_lot::RwLock;
 use smol_str::SmolStr;
-use tokio::sync::watch;
+use tokio::{sync::watch, time::Instant};
 
 #[derive(Clone, Default)]
 pub struct InflightTable {
@@ -47,6 +47,15 @@ impl InflightTable {
             .get(service)
             .map(|c| c.current())
             .unwrap_or(0)
+    }
+
+    /// Whether the given service has been without requests for `period`; see
+    /// [`InflightCounter::is_quiet`].
+    pub fn is_quiet(&self, service: &SmolStr, period: Duration, now: Instant) -> bool {
+        self.inner
+            .read()
+            .get(service)
+            .is_none_or(|c| c.is_quiet(period, now))
     }
 
     /// Wakes whenever any service's count changes.

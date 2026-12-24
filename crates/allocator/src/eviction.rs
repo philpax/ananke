@@ -235,6 +235,35 @@ pub fn after_eviction(
     (post_snapshot, remaining)
 }
 
+/// Pledge `want` to `name`, taking over what it can of its `victims`' pledges.
+///
+/// `name` starts only when the last victim is gone, so an eviction needs room
+/// for its victims or for `want`, never for both: the larger of the two. Each
+/// victim is left with what it holds beyond the claim, which makes the table
+/// add up to exactly that until the victim's release takes the rest away.
+///
+/// Room is counted per eviction because evictions that overlap end one by one.
+/// Checking a start against all the victims, and then against all the claims,
+/// would miss the moment one claim is running beside another's victim.
+pub fn hand_over(
+    table: &mut AllocationTable,
+    victims: &[SmolStr],
+    name: &SmolStr,
+    want: &BTreeMap<DeviceSlot, u64>,
+) {
+    for (slot, mb) in want {
+        let mut wanted = *mb;
+        for victim in victims {
+            if let Some(held) = table.get_mut(victim).and_then(|row| row.get_mut(slot)) {
+                let taken = wanted.min(*held);
+                *held -= taken;
+                wanted -= taken;
+            }
+        }
+    }
+    table.insert(name.clone(), want.clone());
+}
+
 /// Summarise a running service into an `EvictionCandidate`. Used by the
 /// scheduler/allocator to construct the input list.
 pub fn summarise(svc: &ServiceConfig, idle: bool, allocation_bytes: u64) -> EvictionCandidate {
@@ -397,6 +426,64 @@ mod tests {
             BTreeMap::from([(DeviceSlot::Gpu(0), 20480)]),
         );
         assert!(crate::can_fit(&want, &credited, &current, None).is_err());
+    }
+
+    #[test]
+    fn a_claim_and_its_victims_pledge_the_larger_of_the_two() {
+        for (want, left) in [(16, [0, 0]), (7, [0, 3]), (3, [1, 6])] {
+            let mut table = res(&[("a", 4), ("b", 6), ("bystander", 5)]);
+            let want = BTreeMap::from([(DeviceSlot::Gpu(0), want)]);
+            hand_over(&mut table, &["a".into(), "b".into()], &"new".into(), &want);
+            let mut expected = res(&[("a", left[0]), ("b", left[1]), ("bystander", 5)]);
+            expected.insert("new".into(), want);
+            assert_eq!(table, expected);
+        }
+    }
+
+    /// Two evictions, of every small size, whose victims may be shared. A claim
+    /// runs once its own victims are gone, in whatever order they go, and the
+    /// pledges must cover what is on the device at every step.
+    #[test]
+    fn pledges_cover_every_step_of_overlapping_evictions() {
+        let sets: [&[&str]; 4] = [&[], &["v1"], &["v2"], &["v1", "v2"]];
+        for sizes in 0..5u64.pow(4) {
+            let [v1, v2, c1, c2] = [0, 1, 2, 3].map(|i| sizes / 5u64.pow(i) % 5);
+            for (first, second) in sets[1..]
+                .iter()
+                .flat_map(|a| sets[1..].iter().map(move |b| (a, b)))
+            {
+                let mut table = res(&[("v1", v1), ("v2", v2)]);
+                let claims = [("c1", c1, first), ("c2", c2, second)];
+                for (name, mb, victims) in claims {
+                    let victims: Vec<_> = victims.iter().map(SmolStr::new).collect();
+                    let want = BTreeMap::from([(DeviceSlot::Gpu(0), mb)]);
+                    hand_over(&mut table, &victims, &name.into(), &want);
+                }
+                for alive in sets {
+                    let pledged: u64 = table
+                        .iter()
+                        .filter(|(name, _)| name.starts_with('c') || alive.contains(&name.as_str()))
+                        .map(|(_, row)| row[&DeviceSlot::Gpu(0)])
+                        .sum();
+                    let victims = [("v1", v1), ("v2", v2)];
+                    let in_use = victims
+                        .iter()
+                        .filter(|(name, _)| alive.contains(name))
+                        .map(|(_, mb)| mb)
+                        .chain(
+                            claims
+                                .iter()
+                                .filter(|(_, _, own)| own.iter().all(|v| !alive.contains(v)))
+                                .map(|(_, mb, _)| mb),
+                        )
+                        .sum::<u64>();
+                    assert!(
+                        in_use <= pledged,
+                        "{in_use} in use of {pledged} pledged: {alive:?} alive of {v1} and {v2}, {claims:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

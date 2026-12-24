@@ -902,6 +902,10 @@ export interface components {
      *
      *     Serialised as a `kind`-tagged union so a failing verdict can carry the
      *     per-device numbers that explain it.
+     *
+     *     A peer counts as busy until 30 seconds after its last request, so that
+     *     the verdict does not change with each request the peer serves. A start
+     *     does not wait, and may evict a peer as soon as it is idle.
      */
     FitVerdict:
       | {

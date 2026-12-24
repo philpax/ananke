@@ -141,6 +141,28 @@ describe("ServiceList", () => {
     expect(cpuEntry).not.toHaveClass("text-danger");
   });
 
+  it("describes a row's verdict only when the service cannot start freely", () => {
+    renderLive(<ServiceList selected={undefined} />, {
+      route: "/",
+      services: [
+        service("fitting", "idle", { fit_verdict: { kind: "fits" } }),
+        service("evicting", "idle", {
+          fit_verdict: { kind: "needs_eviction", shortfalls: [] },
+        }),
+        service("blocked", "idle", {
+          fit_verdict: { kind: "does_not_fit", shortfalls: [] },
+        }),
+      ],
+    });
+    const row = (name: string) => screen.getByRole("link", { name });
+    expect(row("fitting")).not.toHaveAccessibleDescription();
+    expect(row("evicting")).toHaveAccessibleDescription("needs eviction");
+    expect(row("blocked")).toHaveAccessibleDescription(
+      "No placement is possible under current conditions.",
+    );
+    expect(screen.getAllByText("needs eviction")).toHaveLength(1);
+  });
+
   it("carries the time range into service links", () => {
     renderList("/?range=6h");
     expect(screen.getByRole("link", { name: "qwen" })).toHaveAttribute(

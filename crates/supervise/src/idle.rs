@@ -7,6 +7,7 @@ use std::{collections::BTreeMap, time::Duration};
 use ananke_config::DeviceSlot;
 use ananke_devices::DeviceSnapshot;
 use smol_str::SmolStr;
+use tokio::time::Instant;
 use tracing::{info, warn};
 
 use crate::{
@@ -48,7 +49,36 @@ const QUEUE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// higher — dynamic-allocation services are always evictable (see
 /// `collect_eviction_candidates`), so this timeout exists for the
 /// genuinely-stuck case where waiting longer would not help.
+///
+/// Evictions do not count towards it: see [`QueueWait`].
 const QUEUE_BLOCKED_GRACE: Duration = Duration::from_secs(10);
+
+/// How long a queued Ensure has waited, apart from the time evictions took. A
+/// victim may finish a long request first, but its drain does end, so neither
+/// this start's own evictions nor those of a peer it waits for mean that it is
+/// stuck.
+pub(crate) struct QueueWait {
+    waited: Duration,
+    counted_until: Instant,
+}
+
+impl QueueWait {
+    fn start() -> Self {
+        Self {
+            waited: Duration::ZERO,
+            counted_until: Instant::now(),
+        }
+    }
+
+    /// Account for the time since the last call, as waiting unless `evicting`.
+    fn advance(&mut self, evicting: bool) {
+        let now = Instant::now();
+        if !evicting {
+            self.waited += now - self.counted_until;
+        }
+        self.counted_until = now;
+    }
+}
 
 impl RunLoop {
     /// For on_demand services we wait here for an Ensure. Persistent services
@@ -297,6 +327,9 @@ impl RunLoop {
             return false;
         };
         self.emit_allocation_changed();
+        for (victim, _notice) in &leaving {
+            self.emit_allocation_changed_of(&victim.name);
+        }
         for (victim, _notice) in leaving {
             victim.begin_drain(DrainReason::Eviction).await;
         }
@@ -341,10 +374,10 @@ impl RunLoop {
         self.pending_ensure_bus = Some(sender);
         self.pending_ensure_source = source;
         self.queued_watch = busy_peers;
-        // Stamp the first time this Ensure parks in the queue so
+        // Count from the first time this Ensure parks in the queue so
         // QUEUE_BLOCKED_GRACE can fire even if `queued_watch` keeps
         // shifting across retry ticks.
-        self.queued_since = Some(tokio::time::Instant::now());
+        self.queue_wait = Some(QueueWait::start());
         false
     }
 
@@ -370,35 +403,16 @@ impl RunLoop {
         // a 503 + structured "blocked by peer X" within ~30 s. Dynamic
         // peers don't reach this branch because they are always
         // evictable (see `collect_eviction_candidates`).
-        if let Some(since) = self.queued_since
-            && since.elapsed() > QUEUE_BLOCKED_GRACE
-        {
-            let busy_peers = self.queued_watch.clone();
-            let log_summary = if busy_peers.is_empty() {
-                "unknown".to_string()
-            } else {
-                busy_peers
-                    .iter()
-                    .map(|s| s.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            info!(
-                service = %self.init.identity.name,
-                busy_peers = %log_summary,
-                grace_secs = QUEUE_BLOCKED_GRACE.as_secs(),
-                "queue grace exceeded; failing queued ensure"
-            );
-            // The `message` field on `StartFailure` is a human-readable
-            // log breadcrumb only; the wire layer renders
-            // off the structured `busy_peers` list inside the kind
-            // and ignores this string.
-            let log_message = format!(
-                "blocked by busy peer(s) for {:?}: {log_summary}",
-                QUEUE_BLOCKED_GRACE
-            );
-            self.fail_queue(StartFailureKind::Blocked { busy_peers }, log_message);
-            return false;
+        //
+        // Without a peer to name there is nothing to be blocked by: the start
+        // was about to be planned again, and the plan says what is wrong.
+        let evicting = self.queued_watch.iter().any(|peer| self.has_claim(peer));
+        if let Some(wait) = &mut self.queue_wait {
+            wait.advance(evicting);
+            if wait.waited > QUEUE_BLOCKED_GRACE && !self.queued_watch.is_empty() {
+                self.fail_blocked_queue();
+                return false;
+            }
         }
 
         // Same yield rule as `handle_idle_ensure`: a background-watcher-driven
@@ -484,16 +498,41 @@ impl RunLoop {
         // the ensure queued with nothing to watch, so the next tick replans.
         if !self.commit_reservation(want, &snap, &victims).await {
             self.queued_watch.clear();
+            if let Some(wait) = &mut self.queue_wait {
+                wait.advance(true);
+            }
             return false;
         }
         if let Some(sender) = self.pending_ensure_bus.take() {
             self.start_bus_carry = Some(sender);
         }
         self.queued_watch.clear();
-        self.queued_since = None;
+        self.queue_wait = None;
         let next = transition(&self.read_state(), StateEvent::SpawnRequested);
         self.set_state(next);
         true
+    }
+
+    /// Fail the queued Ensure because the peers it watches stayed busy for
+    /// longer than [`QUEUE_BLOCKED_GRACE`].
+    fn fail_blocked_queue(&mut self) {
+        let busy_peers = self.queued_watch.clone();
+        let log_summary = busy_peers.join(", ");
+        info!(
+            service = %self.init.identity.name,
+            busy_peers = %log_summary,
+            grace_secs = QUEUE_BLOCKED_GRACE.as_secs(),
+            "queue grace exceeded; failing queued ensure"
+        );
+        // The `message` field on `StartFailure` is a human-readable
+        // log breadcrumb only; the wire layer renders
+        // off the structured `busy_peers` list inside the kind
+        // and ignores this string.
+        let log_message = format!(
+            "blocked by busy peer(s) for {:?}: {log_summary}",
+            QUEUE_BLOCKED_GRACE
+        );
+        self.fail_queue(StartFailureKind::Blocked { busy_peers }, log_message);
     }
 
     /// Drain the queued Ensure bus with an error outcome and clear the
@@ -501,7 +540,7 @@ impl RunLoop {
     /// other terminal interrupt while queued.
     pub(crate) fn fail_queue(&mut self, kind: StartFailureKind, message: String) {
         self.queued_watch.clear();
-        self.queued_since = None;
+        self.queue_wait = None;
         if let Some(sender) = self.pending_ensure_bus.take() {
             let _ = sender.send(StartOutcome::Err(StartFailure { kind, message }));
         }
