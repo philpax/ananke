@@ -110,6 +110,48 @@ fn the_uneven_cards_are_ranked_out_of_id_order() {
     assert_eq!(packer.allowed_gpus, [2, 0, 1]);
 }
 
+#[test]
+fn default_walk_hands_contiguous_ranges_to_ascending_ids() {
+    let (snap, reserved) = uneven_cards();
+    let estimate = dense_then_heavy();
+    let placement = gpu_only("walk");
+    let homes = walked_homes(&estimate, &placement, &snap, &reserved);
+    assert!(homes.iter().all(Option::is_some));
+    assert!(homes.is_sorted(), "{homes:?}");
+
+    let packed = pack(&estimate, &placement, &snap, &reserved).unwrap();
+    let split = packed.args.tensor_split.as_ref().unwrap();
+    for (gpu, &share) in packed.allocation.gpu_ids().into_iter().zip(split) {
+        let count = homes.iter().filter(|home| **home == Some(gpu)).count();
+        assert_eq!(share as usize, count, "gpu {gpu} of {split:?}");
+    }
+}
+
+/// The reservation has to cover what the emitted command loads, card by card.
+#[test]
+fn default_reservation_covers_the_replayed_command() {
+    let (snap, reserved) = uneven_cards();
+    let mut estimate = dense_then_heavy();
+    estimate.kv_per_token = 64 * 1024;
+    let packed = pack(&estimate, &gpu_only("replay"), &snap, &reserved).unwrap();
+    let visible = packed.allocation.gpu_ids();
+    let layers = estimate.layout.per_layer_bytes.as_ref().unwrap();
+    let kv = estimate.kv_per_token * u64::from(estimate.context) / layers.len() as u64;
+    let homes = replay_mainline(&packed.args, &visible, layers.len());
+    for gpu in visible {
+        let loaded: u64 = homes
+            .iter()
+            .zip(layers)
+            .filter(|(home, _)| **home == Some(gpu))
+            .map(|(_, bytes)| bytes + kv)
+            .sum();
+        let held = loaded + u64::from(estimate.buffers.compute_mb) * MIB;
+        let booked = reserved_on(&packed, gpu);
+        assert!(held <= booked, "gpu {gpu} holds {held}, booked {booked}");
+        assert!(booked <= snap.gpus[gpu as usize].free_bytes);
+    }
+}
+
 /// With equal layers only the counts matter, and those stay driven by headroom:
 /// the freest card fills first, whatever its id.
 #[test]
@@ -119,6 +161,75 @@ fn equal_layers_still_fill_the_freest_card_first() {
     let packed = pack(&estimate, &gpu_only("equal"), &snap, &reserved).unwrap();
     assert_eq!(packed.allocation.gpu_ids(), [0, 2]);
     assert_eq!(packed.args.tensor_split, Some(vec![2, 18, 0]));
+}
+
+/// First-fit puts the heavy leading layer on the freest card and the rest around
+/// it, but the first card is the one that would load it.
+#[test]
+fn a_heavy_leading_layer_cannot_skip_the_first_card() {
+    let mut snap = snapshot(&[5, 14, 5]);
+    for gpu in &mut snap.gpus {
+        gpu.total_bytes = gpu.free_bytes;
+    }
+    let mut layers = vec![9 * 1024];
+    layers.extend([1024; 8]);
+    let mut estimate = uneven_estimate(&layers);
+    estimate.buffers.compute_mb = 0;
+    let reserved = AllocationTable::new();
+    let error = pack(&estimate, &gpu_only("heavy"), &snap, &reserved).unwrap_err();
+    assert!(
+        matches!(error, PackError::LayerDoesNotFit { layer_index: 7, .. }),
+        "{error:?}"
+    );
+    let short: Vec<_> = error.shortfalls().iter().map(|s| s.device).collect();
+    assert_eq!(short, [DeviceId::Gpu(1), DeviceId::Gpu(2)]);
+}
+
+/// The reverse: first-fit spends the freest card on the leading layers and
+/// strands the heavy one, though the ranges fit in id order.
+#[test]
+fn a_layout_that_only_fits_in_id_order_is_found() {
+    let mut snap = snapshot(&[5, 5, 14]);
+    for gpu in &mut snap.gpus {
+        gpu.total_bytes = gpu.free_bytes;
+    }
+    let mut layers = vec![1024; 4];
+    layers.push(10 * 1024);
+    let mut estimate = uneven_estimate(&layers);
+    estimate.buffers.compute_mb = 0;
+    let packed = pack(&estimate, &gpu_only("id"), &snap, &AllocationTable::new()).unwrap();
+    assert_eq!(packed.args.tensor_split, Some(vec![2, 2, 1]));
+}
+
+/// `gpu_allow` may name a card twice, which must not double its budget.
+#[test]
+fn a_card_allowed_twice_is_filled_once() {
+    let estimate = trivial_estimate(30, 1024);
+    let mut placement = gpu_only("twice");
+    placement.gpu_allow = vec![0, 0];
+    let snap = snapshot(&[24]);
+    let error = pack(&estimate, &placement, &snap, &AllocationTable::new()).unwrap_err();
+    assert!(matches!(error, PackError::LayerDoesNotFit { .. }));
+}
+
+/// `-ngl` counts from the end of the model, so a partial offload leaves the
+/// leading layers on the host.
+#[test]
+fn a_partial_offload_spills_the_leading_layers() {
+    let (snap, reserved) = uneven_cards();
+    let mut layers = vec![400; 8];
+    layers.extend([1200; 40]);
+    let estimate = uneven_estimate(&layers);
+    let homes = walked_homes(&estimate, &hybrid("spill"), &snap, &reserved);
+    let spilled = homes.iter().take_while(|home| home.is_none()).count();
+    assert!(spilled > 8, "{homes:?}");
+    assert!(homes[spilled..].iter().all(Option::is_some));
+    assert!(homes.is_sorted(), "{homes:?}");
+
+    let packed = pack(&estimate, &hybrid("spill"), &snap, &reserved).unwrap();
+    assert_eq!(packed.args.ngl, Some((homes.len() - spilled) as u32));
+    let host = packed.rolling.cpu_weight_bytes;
+    assert_eq!(host, (8 * 400 + (spilled as u64 - 8) * 1200) * MIB);
 }
 
 /// The child sees only the cards that hold bytes, and reads the split by

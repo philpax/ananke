@@ -95,6 +95,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - A service using `extends` can override its parent's `modality` and `tracking`. The child's value was dropped.
 - A type error or unknown key in a `[[service]]` names the service, rather than pointing at the first service in the file.
 - On three or more GPUs, a model that left a lower-numbered GPU unused could load on the wrong cards. The `--tensor-split` entries now line up with the GPUs the service can see.
+- A model whose layers differ in size is reserved on the GPUs that llama.cpp loads them on, which it assigns in ascending id order. Before, ananke reserved them in order of free memory, so one GPU could be promised more than it could hold while another was over-reserved. A partial offload now counts the leading layers as the ones left in host RAM.
 
 ### Notes
 

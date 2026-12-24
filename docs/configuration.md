@@ -212,7 +212,7 @@ placement = "gpu-only"
 split = "tensor"   # "layer" (default), "row", or "tensor"
 ```
 
-- `layer` (default): pipeline parallelism - each GPU holds a contiguous range of whole layers. ananke estimates each layer's footprint and packs them across the allowed GPUs first-fit, so the split ratio follows the per-GPU layer counts. Lowest interconnect demand; the right default when the cards have no fast peer link.
+- `layer` (default): pipeline parallelism - each GPU holds a contiguous range of whole layers. ananke estimates each layer's footprint and sizes each GPU's share first-fit, starting with the GPU that has the most room, so the split ratio follows the per-GPU layer counts. The ranges themselves run in ascending GPU id order, because that is how llama.cpp assigns them. Lowest interconnect demand; the right default when the cards have no fast peer link.
 - `row`: the older tensor-parallel mode (`--split-mode row`). Splits individual tensors by row. Without NVLink/P2P it is typically *slower* than `layer` because every token incurs cross-GPU traffic over PCIe; prefer `tensor` over `row` on such hosts.
 - `tensor`: the newer tensor-parallel mode (`--split-mode tensor`). Shards each tensor across the GPUs and emits a balanced `--tensor-split` with `--main-gpu` set to the lowest allowed GPU. On dual identical cards this measures meaningfully faster decode than `layer` even without P2P, at the cost of a larger compute buffer and constant cross-GPU communication.
 

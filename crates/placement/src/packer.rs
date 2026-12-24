@@ -81,7 +81,7 @@ pub(crate) struct Packer<'a> {
     pub(crate) expert_aware: bool,
     /// Per-layer expert byte totals (sum of the layer's fused expert tensors).
     pub(crate) expert_bytes_by_layer: BTreeMap<u32, u64>,
-    /// Layer → home GPU, set by the Phase-A non-expert walk. A layer absent
+    /// Layer → home GPU, in the order llama.cpp loads them. A layer absent
     /// here either has no weight or spilled wholly to CPU.
     pub(crate) layer_home: BTreeMap<u32, u32>,
     /// Layers whose whole weight (including experts) spilled to CPU in Phase A;
