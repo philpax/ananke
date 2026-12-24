@@ -54,6 +54,8 @@ export function ServiceListRow({
   const disabled = service.state === "disabled";
   const verdict = disabled ? undefined : service.fit_verdict?.kind;
   const verdictId = useId();
+  const describesVerdict =
+    verdict === "does_not_fit" || verdict === "needs_eviction";
   const shortfalls =
     service.fit_verdict?.kind === "does_not_fit"
       ? service.fit_verdict.shortfalls
@@ -111,7 +113,7 @@ export function ServiceListRow({
           to={href}
           tabIndex={tabIndex}
           aria-current={selected ? "page" : undefined}
-          aria-describedby={verdict ? verdictId : undefined}
+          aria-describedby={describesVerdict ? verdictId : undefined}
           data-service-link=""
           className={cn(
             "min-w-0 flex-1 font-mono text-sm wrap-anywhere",
@@ -204,7 +206,7 @@ export function ServiceListRow({
             </span>
           )}
         </span>
-        {verdict && (
+        {describesVerdict && (
           <span id={verdictId} className="sr-only">
             {verdict === "does_not_fit"
               ? `${t("serviceDetail.noPlacementFits")} ${shortfalls}`
