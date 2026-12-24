@@ -50,18 +50,23 @@ pub enum ReservationPlanFailure {
 /// Choose the services to evict so `want` (MiB per device) fits.
 ///
 /// Every candidate is eligible. They are taken in the order that disturbs
-/// the least: idle before busy, on-demand before persistent, lower
-/// priority first, then least recently used first. Each pick targets the
-/// device that is still short, so a service holding memory only on devices
-/// that already fit is never touched; a final pass drops any victim the
-/// rest already cover. `last_used_age_ms` gives each candidate's age since
-/// its last request, `None` for never used, which sorts as oldest. Returns
-/// the empty set when it already fits.
+/// the least: services already `stopping`, then idle before busy, on-demand
+/// before persistent, lower priority first, then least recently used first.
+/// A stopping service still holds its pledge, beside that of any reservation
+/// it is making way for, so passing it over would evict another service for
+/// memory that is about to be free.
+///
+/// Each pick targets the device that is still short, so a service holding
+/// memory only on devices that already fit is never touched; a final pass
+/// drops any victim the rest already cover. `last_used_age_ms` gives each
+/// candidate's age since its last request, `None` for never used, which
+/// sorts as oldest. Returns the empty set when it already fits.
 pub fn plan_evictions(
     want: &BTreeMap<DeviceSlot, u64>,
     snapshot: &DeviceSnapshot,
     table: &AllocationTable,
     candidates: &[EvictionCandidate],
+    stopping: impl Fn(&str) -> bool,
     last_used_age_ms: impl Fn(&str) -> Option<u128>,
 ) -> Result<Vec<SmolStr>, ReservationPlanFailure> {
     let book = pledge_book_view(snapshot);
@@ -77,6 +82,7 @@ pub fn plan_evictions(
     let mut ranked: Vec<&EvictionCandidate> = candidates.iter().collect();
     ranked.sort_by_key(|c| {
         (
+            !stopping(&c.name),
             !c.idle,
             matches!(c.lifecycle, Lifecycle::Persistent),
             c.priority,
@@ -182,9 +188,14 @@ mod tests {
     #[test]
     fn fits_without_evicting_anything() {
         let t = table(&[("a", 4)]);
-        let plan = plan_evictions(&want(18), &snapshot(24), &t, &[cand("a", 50, true)], |_| {
-            None
-        });
+        let plan = plan_evictions(
+            &want(18),
+            &snapshot(24),
+            &t,
+            &[cand("a", 50, true)],
+            |_| false,
+            |_| None,
+        );
         assert_eq!(plan, Ok(vec![]));
     }
 
@@ -195,9 +206,23 @@ mod tests {
         let t = table(&[("a", 6)]);
         let mut snap = snapshot(24);
         snap.gpus[0].free_bytes = 0;
-        let plan = plan_evictions(&want(18), &snap, &t, &[cand("a", 50, true)], |_| None);
+        let plan = plan_evictions(
+            &want(18),
+            &snap,
+            &t,
+            &[cand("a", 50, true)],
+            |_| false,
+            |_| None,
+        );
         assert_eq!(plan, Ok(vec![]));
-        let plan = plan_evictions(&want(20), &snap, &t, &[cand("a", 50, true)], |_| None);
+        let plan = plan_evictions(
+            &want(20),
+            &snap,
+            &t,
+            &[cand("a", 50, true)],
+            |_| false,
+            |_| None,
+        );
         assert_eq!(plan, Ok(vec![SmolStr::new("a")]));
     }
 
@@ -215,7 +240,7 @@ mod tests {
             _ => Some(500),
         };
         // 24 GiB with 18 pledged leaves 6; 12 needs one 6 GiB victim.
-        let plan = plan_evictions(&want(12), &snapshot(24), &t, &cands, age).unwrap();
+        let plan = plan_evictions(&want(12), &snapshot(24), &t, &cands, |_| false, age).unwrap();
         assert_eq!(plan, vec![SmolStr::new("old")]);
     }
 
@@ -225,13 +250,23 @@ mod tests {
         t.insert(manual_reservation_key(1), want(12));
         // 24 - 12 manual - 6 = 6 free; evicting `a` reaches 12, short of 14,
         // and the manual row is never offered as a victim.
-        let plan = plan_evictions(&want(14), &snapshot(24), &t, &[cand("a", 50, true)], |_| {
-            None
-        });
+        let plan = plan_evictions(
+            &want(14),
+            &snapshot(24),
+            &t,
+            &[cand("a", 50, true)],
+            |_| false,
+            |_| None,
+        );
         assert!(matches!(plan, Err(ReservationPlanFailure::NoFit { .. })));
-        let plan = plan_evictions(&want(6), &snapshot(24), &t, &[cand("a", 50, true)], |_| {
-            None
-        });
+        let plan = plan_evictions(
+            &want(6),
+            &snapshot(24),
+            &t,
+            &[cand("a", 50, true)],
+            |_| false,
+            |_| None,
+        );
         assert_eq!(plan, Ok(vec![]));
     }
 
@@ -243,6 +278,7 @@ mod tests {
             &snapshot(24),
             &t,
             &[cand("busy", 255, false)],
+            |_| false,
             |_| None,
         );
         assert_eq!(plan, Ok(vec![SmolStr::new("busy")]));
@@ -250,7 +286,7 @@ mod tests {
         let t = table(&[("p", 20)]);
         let mut c = cand("p", 255, true);
         c.lifecycle = Lifecycle::Persistent;
-        let plan = plan_evictions(&want(10), &snapshot(24), &t, &[c], |_| None);
+        let plan = plan_evictions(&want(10), &snapshot(24), &t, &[c], |_| false, |_| None);
         assert_eq!(plan, Ok(vec![SmolStr::new("p")]));
     }
 
@@ -269,11 +305,11 @@ mod tests {
         ];
         let age = |name: &str| if name == "high" { Some(9_000) } else { Some(1) };
         let snap = snapshot(48);
-        let plan = plan_evictions(&want(16), &snap, &t, &cands, age).unwrap();
+        let plan = plan_evictions(&want(16), &snap, &t, &cands, |_| false, age).unwrap();
         assert_eq!(plan, vec![SmolStr::new("low")]);
-        let plan = plan_evictions(&want(26), &snap, &t, &cands, age).unwrap();
+        let plan = plan_evictions(&want(26), &snap, &t, &cands, |_| false, age).unwrap();
         assert_eq!(plan, vec![SmolStr::new("low"), SmolStr::new("high")]);
-        let plan = plan_evictions(&want(36), &snap, &t, &cands, age).unwrap();
+        let plan = plan_evictions(&want(36), &snap, &t, &cands, |_| false, age).unwrap();
         assert_eq!(
             plan,
             vec![
@@ -285,6 +321,29 @@ mod tests {
     }
 
     #[test]
+    fn services_already_stopping_are_counted_on_first() {
+        // `gone` is draining for the 20 GiB reservation, which leaves the
+        // 40 GiB device over-pledged until it stops. After that, evicting
+        // one of the idle services makes room; before it, two look needed.
+        let mut t = table(&[("gone", 10), ("a", 10), ("b", 10)]);
+        t.insert(manual_reservation_key(1), want(20));
+        let cands = [
+            cand("gone", 50, false),
+            cand("a", 50, true),
+            cand("b", 50, true),
+        ];
+        let plan = plan_evictions(
+            &want(10),
+            &snapshot(40),
+            &t,
+            &cands,
+            |name| name == "gone",
+            |_| None,
+        );
+        assert_eq!(plan, Ok(vec![SmolStr::new("gone"), SmolStr::new("a")]));
+    }
+
+    #[test]
     fn services_on_other_devices_are_left_alone() {
         let mut t = table(&[("a", 20)]);
         t.insert(
@@ -292,7 +351,8 @@ mod tests {
             BTreeMap::from([(DeviceSlot::Cpu, 64 * GIB_MB)]),
         );
         let cands = [cand("cpu-only", 10, true), cand("a", 10, true)];
-        let plan = plan_evictions(&want(10), &snapshot(24), &t, &cands, |_| None).unwrap();
+        let plan =
+            plan_evictions(&want(10), &snapshot(24), &t, &cands, |_| false, |_| None).unwrap();
         assert_eq!(plan, vec![SmolStr::new("a")]);
     }
 
@@ -350,7 +410,7 @@ mod tests {
             "deepseek" => Some(90_000),
             _ => Some(10),
         };
-        let plan = plan_evictions(&want, &snap, &t, &cands, age).unwrap();
+        let plan = plan_evictions(&want, &snap, &t, &cands, |_| false, age).unwrap();
         assert_eq!(plan, vec![SmolStr::new("qwen")]);
     }
 
@@ -365,7 +425,7 @@ mod tests {
         );
         let cands = [cand("small", 10, true), cand("big", 10, true)];
         let age = |name: &str| if name == "small" { Some(900) } else { Some(1) };
-        let plan = plan_evictions(&want(20), &snapshot(24), &t, &cands, age).unwrap();
+        let plan = plan_evictions(&want(20), &snapshot(24), &t, &cands, |_| false, age).unwrap();
         assert_eq!(plan, vec![SmolStr::new("big")]);
     }
 

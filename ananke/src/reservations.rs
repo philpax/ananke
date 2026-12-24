@@ -44,6 +44,7 @@ use crate::{
             ReservationPlanFailure, manual_reservation_id, manual_reservation_key, plan_evictions,
         },
         preview::eviction_candidates,
+        state::ServiceState,
     },
 };
 
@@ -234,12 +235,26 @@ fn claim_memory(
 
     let mut table = state.allocations.lock();
     let candidates = eviction_candidates(&key, &deps, &table);
-    let victims = plan_evictions(want, &snapshot, &table, &candidates, |name| {
+    let stopping = |name: &str| {
+        state
+            .registry
+            .get(name)
+            .is_some_and(|handle| handle.peek_state() == ServiceState::Draining)
+    };
+    let last_used_age_ms = |name: &str| {
         state
             .activity
             .last(&SmolStr::new(name))
             .map(|t| now.saturating_duration_since(t).as_millis())
-    })
+    };
+    let victims = plan_evictions(
+        want,
+        &snapshot,
+        &table,
+        &candidates,
+        stopping,
+        last_used_age_ms,
+    )
     .map_err(
         |ReservationPlanFailure::NoFit { reason }| ApiErrorCode::ReservationNoFit { reason },
     )?;
