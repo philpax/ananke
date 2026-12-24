@@ -41,6 +41,23 @@ impl ServiceState {
         }
     }
 
+    /// Whether the service holds its memory: it is loading, loaded, or on its
+    /// way out. Ask this rather than whether a pid is recorded, which says
+    /// nothing about whether that process still exists.
+    ///
+    /// An `Idle` service can have a pledge too, while its start makes room. It
+    /// has nothing on the devices yet, so it does not count.
+    pub fn is_active(&self) -> bool {
+        match self {
+            ServiceState::Starting | ServiceState::Running | ServiceState::Draining => true,
+            ServiceState::Idle
+            | ServiceState::Stopped
+            | ServiceState::Evicted
+            | ServiceState::Failed { .. }
+            | ServiceState::Disabled { .. } => false,
+        }
+    }
+
     /// Why the service is disabled, when it is.
     pub fn disabled_reason(&self) -> Option<DisableReason> {
         match self {

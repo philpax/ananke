@@ -40,10 +40,10 @@ pub(crate) fn services_snapshot(state: &AppState) -> ServicesResponse {
         // are always populated for any service with a live child.
         let peek = handle.as_ref().map(|h| h.peek());
         let (state_kind, disabled_reason) = wire_state(peek.as_ref().map(|p| &p.state));
-        let running = peek.as_ref().and_then(|p| p.pid).is_some();
+        let active = peek.as_ref().is_some_and(|p| p.state.is_active());
 
         // Compute the fit verdict so the frontend can flag services
-        // that can't start under current device conditions. Running
+        // that can't start under current device conditions. Active
         // services short-circuit to `Fits` via the live pledge; the
         // estimate cache is usually warm after the first detail view
         // or service start.
@@ -52,7 +52,7 @@ pub(crate) fn services_snapshot(state: &AppState) -> ServicesResponse {
             state,
             svc_cfg,
             entry.as_ref().map(|e| &e.estimate_full),
-            running,
+            active,
         );
         let fit_verdict = placement.as_ref().map(|p| p.verdict.clone());
         // One computation, two fields: the total is the breakdown's sum, so a row

@@ -16,7 +16,7 @@ Each service is in exactly one state at any time. The state machine drives lifec
 
 ### Placement verdicts
 
-A service's placement preview reports `fits` when strict placement succeeds against observed free memory and the remaining reservations. A running service reports `fits` because its allocation is already held.
+A service's placement preview reports `fits` when strict placement succeeds against observed free memory and the remaining reservations. A service that is `starting`, `running`, or `draining` reports `fits` because its allocation is already held.
 
 `needs_eviction` means an eligible prefix of managed peers provides enough capacity for a strict placement after reclamation. Eligibility follows the supervisor's priority, lifecycle, startup, and dynamic-allocation rules. Each selected peer's per-device MiB pledge is added to observed free memory, capped at the device's total capacity, and only selected peers are removed from the reservation table. External pressure and protected peers remain constraints. Reclaim credit uses pledges rather than measured per-device residency, so an unmaterialized or oversized pledge can overstate physical reclamation. Its shortfalls name the devices where currently-free memory came up short, so a caller can colour-code them.
 

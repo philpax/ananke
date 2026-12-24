@@ -13,7 +13,10 @@ use std::sync::atomic::Ordering;
 
 use ananke::{
     config::ServiceConfig,
-    supervise::{EnsureSource, state::ServiceState},
+    supervise::{
+        EnsureSource, SupervisorHandle, SupervisorSnapshot,
+        state::{DisableReason, ServiceState},
+    },
 };
 use ananke_api::{
     internal::fit_verdict::{DeviceShortfall, FitVerdict},
@@ -176,4 +179,48 @@ async fn an_unconfirmed_exit_keeps_the_record_and_the_workload() {
         assert_eq!(container.operations, ["create", "start"]);
         h.cleanup().await;
     }
+}
+
+/// No supervisor should report a pid outside these states, but one did. The
+/// verdict follows the state whatever the pid says.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_leftover_pid_does_not_make_a_service_fit() {
+    let h = build_harness(vec![gpu_service("demo", SERVICE_GIB)]).await;
+    *h.state.snapshot.write() = snapshot_with_used(USED);
+    let report = |state: ServiceState, pid: Option<i32>| {
+        let stub = SupervisorHandle::stub_reporting(SupervisorSnapshot {
+            name: "demo".into(),
+            state,
+            run_id: pid.map(i64::from),
+            pid,
+        });
+        h.state.registry.insert("demo".into(), stub.into());
+    };
+
+    for state in [
+        ServiceState::Idle,
+        ServiceState::Stopped,
+        ServiceState::Evicted,
+        ServiceState::Failed { retry_count: 0 },
+        ServiceState::Disabled {
+            reason: DisableReason::LaunchFailed,
+        },
+    ] {
+        report(state.clone(), Some(1_866_675));
+        let detail = detail(&h).await;
+        assert_reported_as_not_loaded(&detail);
+        assert_eq!(detail.state, state.kind());
+    }
+
+    // The other way round: a start that has its memory but no child yet.
+    for state in [
+        ServiceState::Starting,
+        ServiceState::Running,
+        ServiceState::Draining,
+    ] {
+        report(state, None);
+        assert_eq!(verdict(&detail(&h).await), &FitVerdict::Fits);
+    }
+
+    h.cleanup().await;
 }
