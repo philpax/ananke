@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::{
     Database,
-    disabled::{clear_mark, mark, marked_at},
+    disabled::{mark, marked_at},
     models::Service,
 };
 
@@ -52,12 +52,12 @@ impl Database {
     /// lose none of their disables. Returns what became of each.
     ///
     /// Only a rename onto a name without a row moves the row, and with it the
-    /// history. An operator's disable follows every rename: a service is
-    /// disabled afterwards if either of its names was, and only an enable
-    /// clears a disable from a name that is still in use. A rename that has
-    /// been applied cannot be told from one that has not when both names have
-    /// rows, so it may disable a service that the operator has since enabled,
-    /// but never the reverse.
+    /// history. An operator's disable is copied across every rename: a service
+    /// is disabled afterwards if either of its names was, and each name keeps
+    /// its disable until it is enabled. A rename that has been applied cannot
+    /// be told from one that has not when both names have rows, so it may
+    /// disable a service that the operator has since enabled, but never the
+    /// reverse.
     pub async fn apply_renames(
         &self,
         renames: &[Rename<'_>],
@@ -135,24 +135,21 @@ fn apply_renames(
         outcomes.push(Renamed::Separate { disabled });
     }
 
-    // Last, because an earlier rename may still have needed these names.
+    // Last, because an earlier rename may still have needed these names. A name
+    // keeps its disable: a service can be added under it again, or never left.
     for r in renames {
-        if r.old_name_in_use {
-            // The name may be the same service still, unless a rename has
-            // moved another one's row into it.
-            if let Some(at) = moved.get(r.old_name)
-                && !has_row(&tx, r.old_name)?
-            {
-                mark(&tx, service_id_for(&tx, r.old_name, now_ms)?, *at)?;
-            }
-        } else if let Some(id) = live_service(&tx, r.old_name)? {
-            clear_mark(&tx, id)?;
-            if history == History::Moves {
-                tx.execute(
-                    "UPDATE services SET deleted_at = ?1 WHERE service_id = ?2",
-                    params![now_ms, id],
-                )?;
-            }
+        if let Some(at) = moved.get(r.old_name)
+            && !has_row(&tx, r.old_name)?
+        {
+            mark(&tx, service_id_for(&tx, r.old_name, now_ms)?, *at)?;
+        }
+        if !r.old_name_in_use
+            && let Some(id) = live_service(&tx, r.old_name)?
+        {
+            tx.execute(
+                "UPDATE services SET deleted_at = ?1 WHERE service_id = ?2",
+                params![now_ms, id],
+            )?;
         }
     }
     tx.commit()?;

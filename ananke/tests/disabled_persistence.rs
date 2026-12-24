@@ -172,7 +172,6 @@ async fn a_rename_by_reload_keeps_the_disable() {
     // Only the disable is carried: the history stays with the old name.
     assert_ne!(h.state.db.resolve_service_id("new").await.unwrap(), id);
     assert_eq!(h.state.db.resolve_service_id("old").await.unwrap(), id);
-    assert_eq!(disabled_at(&h, "old").await, None);
 
     post(&app, "/api/services/new/enable").await;
     assert_eq!(disabled_at(&h, "new").await, None);

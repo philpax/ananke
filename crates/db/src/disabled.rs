@@ -120,7 +120,8 @@ mod tests {
     }
 
     /// Renaming onto a name that already has a row tombstones the old row
-    /// and keeps the new id; an operator's disable of either name stays.
+    /// and keeps the new id; an operator's disable of either name stays, also
+    /// with the old name, in case a service is added under it again.
     #[tokio::test]
     async fn rename_onto_an_existing_name_moves_the_mark() {
         let db = Database::open_in_memory().await.unwrap();
@@ -129,7 +130,7 @@ mod tests {
         db.mark_service_disabled(old, 10).await.unwrap();
         rename(&db, &[("old", "new")], &[]).await;
         assert_eq!(db.service_disabled_at(new).await.unwrap(), Some(10));
-        assert_eq!(db.service_disabled_at(old).await.unwrap(), None);
+        assert_eq!(db.service_disabled_at(old).await.unwrap(), Some(10));
 
         // The mark on the new name may be newer than the rename, so a rename
         // from an enabled service does not clear it.
@@ -203,7 +204,6 @@ mod tests {
             apply(&db, &[("chat", "a"), ("chat", "b")], &[], history).await;
             assert_eq!(provisioned(&db, "a").await.1, Some(10));
             assert_eq!(provisioned(&db, "b").await.1, Some(10));
-            assert_eq!(provisioned(&db, "chat").await.1, None);
         }
     }
 
