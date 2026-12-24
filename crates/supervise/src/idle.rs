@@ -2,13 +2,19 @@
 //! reservation for the next spawn, and — when the fit is blocked by a busy
 //! peer — parking the caller on a queue that the poll-tick branch retries.
 
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
+use ananke_config::DeviceSlot;
+use ananke_devices::DeviceSnapshot;
+use smol_str::SmolStr;
+use tokio::time::Instant;
 use tracing::{info, warn};
 
 use crate::{
     RunLoop, Step,
+    drain::DrainReason,
     ensure::{EnsureFailure, ReservationFailure, RetryPackFailure},
+    eviction::Claim,
     handle::{
         DisableResult, EnableResult, EnsureResponse, EnsureSource, StartFailure, StartFailureKind,
         StartOutcome, SupervisorCommand,
@@ -43,7 +49,36 @@ const QUEUE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// higher — dynamic-allocation services are always evictable (see
 /// `collect_eviction_candidates`), so this timeout exists for the
 /// genuinely-stuck case where waiting longer would not help.
+///
+/// Evictions do not count towards it: see [`QueueWait`].
 const QUEUE_BLOCKED_GRACE: Duration = Duration::from_secs(10);
+
+/// How long a queued Ensure has waited, apart from the time evictions took. A
+/// victim may finish a long request first, but its drain does end, so neither
+/// this start's own evictions nor those of a peer it waits for mean that it is
+/// stuck.
+pub(crate) struct QueueWait {
+    waited: Duration,
+    counted_until: Instant,
+}
+
+impl QueueWait {
+    fn start() -> Self {
+        Self {
+            waited: Duration::ZERO,
+            counted_until: Instant::now(),
+        }
+    }
+
+    /// Account for the time since the last call, as waiting unless `evicting`.
+    fn advance(&mut self, evicting: bool) {
+        let now = Instant::now();
+        if !evicting {
+            self.waited += now - self.counted_until;
+        }
+        self.counted_until = now;
+    }
+}
 
 impl RunLoop {
     /// For on_demand services we wait here for an Ensure. Persistent services
@@ -145,17 +180,17 @@ impl RunLoop {
         ack: tokio::sync::oneshot::Sender<EnsureResponse>,
         source: EnsureSource,
     ) -> bool {
-        let snap = self.deps.snapshot.read().clone();
+        let mut snap = self.deps.snapshot.read().clone();
         let table = self.deps.allocations.lock().clone();
 
-        let (want, pre_evicted) = match self.compute_reservation_map(&snap, &table) {
+        let (want, mut victims) = match self.compute_reservation_map(&snap, &table) {
             Ok(w) => (w, Vec::new()),
             Err(ReservationFailure::PackFailed(msg)) => {
                 // Pack couldn't lay the model down given current reservations
                 // (e.g. an in-between layer didn't fit on any allowed GPU).
                 // Retry with lower-priority services treated as evicted; if
-                // pack succeeds, drain those victims and carry them through
-                // to the feasibility check.
+                // pack succeeds, carry those victims through to the
+                // feasibility check.
                 //
                 // Before attempting eviction, check the "persistent yields to
                 // active non-persistent" rule: a persistent service about to
@@ -218,33 +253,23 @@ impl RunLoop {
             }
         };
 
-        // Feasibility check. When we came through `retry_pack_with_eviction`,
-        // the victims it drained are still sitting in the allocation table
-        // (drains are in-flight) and their supervisors are blocked executing
-        // the drain — `try_eviction_to_fit` can't poll their state. Use
-        // `can_fit_after_eviction` with the already-committed victim list so
-        // we don't loop back through select_for_slot only to find zero
-        // candidates.
-        let fit_result = if pre_evicted.is_empty() {
-            ananke_allocator::can_fit(&want, &snap, &table, Some(&self.init.identity.name))
-        } else {
-            ananke_allocator::can_fit_after_eviction(
-                &want,
-                &snap,
-                &table,
-                Some(&self.init.identity.name),
-                &pre_evicted,
-            )
-        };
+        // Feasibility check, as if the victims picked so far were gone.
+        let fit_result = ananke_allocator::can_fit_after_eviction(
+            &want,
+            &snap,
+            &table,
+            Some(&self.init.identity.name),
+            &victims,
+        );
         info!(
             service = %self.init.identity.name,
             fit_ok = fit_result.is_ok(),
-            pre_evicted = ?pre_evicted,
+            ?victims,
             "fit_result computed"
         );
         if let Err(nofit) = fit_result {
             match self.try_eviction_to_fit(&want, &nofit, source).await {
-                Ok(()) => {}
+                Ok(plan) => (victims, snap) = plan,
                 Err(RetryPackFailure::NotPossible(reason)) => {
                     let _ = ack.send(EnsureResponse::Unavailable(
                         EnsureFailure::InsufficientCapacity(reason),
@@ -257,14 +282,12 @@ impl RunLoop {
             }
         }
 
-        // Reserve in the allocation table before spawning, capturing what the
-        // rolling update will need when the service later drains back to Idle.
-        self.capture_rolling_base();
-        self.deps
-            .allocations
-            .lock()
-            .insert(self.init.identity.name.clone(), want);
-        self.emit_allocation_changed();
+        // Reserve in the allocation table before spawning. A start that lost
+        // its memory while planning goes to the queue, whose next tick plans
+        // it again as if it had only just arrived.
+        if !self.commit_reservation(want, &snap, &victims).await {
+            return self.enter_queue(ack, Vec::new(), source);
+        }
 
         // Create broadcast channel and subscribe the caller.
         let sender = tokio::sync::broadcast::channel::<StartOutcome>(16).0;
@@ -274,6 +297,55 @@ impl RunLoop {
 
         let next = transition(&self.read_state(), StateEvent::SpawnRequested);
         self.set_state(next);
+        true
+    }
+
+    /// Pledge `want` in the allocation table, then drain the `victims` it was
+    /// planned around, and return whether this start now has its memory.
+    /// `snapshot` is the devices as it planned them. On `false` nothing stays
+    /// pledged, though victims may have drained.
+    ///
+    /// Claiming first is what keeps the memory: a victim acks its drain and
+    /// may go straight on to its own next start before this task runs again.
+    async fn commit_reservation(
+        &mut self,
+        want: BTreeMap<DeviceSlot, u64>,
+        snapshot: &DeviceSnapshot,
+        victims: &[SmolStr],
+    ) -> bool {
+        let name = self.init.identity.name.clone();
+        let Some(Claim { view, leaving }) = self.claim_memory(&want, snapshot, victims) else {
+            info!(service = %name, "the plan went stale before it was carried out; planning again");
+            self.packed_for_spawn = None;
+            return false;
+        };
+        self.emit_allocation_changed();
+        for (victim, _notice) in &leaving {
+            self.emit_allocation_changed_of(&victim.name);
+        }
+        for (victim, _notice) in leaving {
+            victim.begin_drain(DrainReason::Eviction).await;
+        }
+
+        // A pledge that grew during the drains was not checked against the
+        // claim, and a victim's supervisor can be gone without its pledge.
+        let kept = {
+            let mut table = self.deps.allocations.lock();
+            let fit = ananke_allocator::can_fit(&want, &view, &table, Some(&name));
+            if fit.is_err() {
+                table.remove(&name);
+            }
+            fit
+        };
+        if let Err(nofit) = kept {
+            info!(service = %name, reason = %nofit, "memory was taken during the eviction; planning again");
+            self.packed_for_spawn = None;
+            self.emit_allocation_changed();
+            return false;
+        }
+        // Capture what the rolling update will need when the service later
+        // drains back to Idle.
+        self.capture_rolling_base();
         true
     }
 
@@ -295,10 +367,10 @@ impl RunLoop {
         self.pending_ensure_bus = Some(sender);
         self.pending_ensure_source = source;
         self.queued_watch = busy_peers;
-        // Stamp the first time this Ensure parks in the queue so
+        // Count from the first time this Ensure parks in the queue so
         // QUEUE_BLOCKED_GRACE can fire even if `queued_watch` keeps
         // shifting across retry ticks.
-        self.queued_since = Some(tokio::time::Instant::now());
+        self.queue_wait = Some(QueueWait::start());
         false
     }
 
@@ -324,35 +396,16 @@ impl RunLoop {
         // a 503 + structured "blocked by peer X" within ~30 s. Dynamic
         // peers don't reach this branch because they are always
         // evictable (see `collect_eviction_candidates`).
-        if let Some(since) = self.queued_since
-            && since.elapsed() > QUEUE_BLOCKED_GRACE
-        {
-            let busy_peers = self.queued_watch.clone();
-            let log_summary = if busy_peers.is_empty() {
-                "unknown".to_string()
-            } else {
-                busy_peers
-                    .iter()
-                    .map(|s| s.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            info!(
-                service = %self.init.identity.name,
-                busy_peers = %log_summary,
-                grace_secs = QUEUE_BLOCKED_GRACE.as_secs(),
-                "queue grace exceeded; failing queued ensure"
-            );
-            // The `message` field on `StartFailure` is a human-readable
-            // log breadcrumb only; the wire layer renders
-            // off the structured `busy_peers` list inside the kind
-            // and ignores this string.
-            let log_message = format!(
-                "blocked by busy peer(s) for {:?}: {log_summary}",
-                QUEUE_BLOCKED_GRACE
-            );
-            self.fail_queue(StartFailureKind::Blocked { busy_peers }, log_message);
-            return false;
+        //
+        // Without a peer to name there is nothing to be blocked by: the start
+        // was about to be planned again, and the plan says what is wrong.
+        let evicting = self.waits_only_for_evictions();
+        if let Some(wait) = &mut self.queue_wait {
+            wait.advance(evicting);
+            if wait.waited > QUEUE_BLOCKED_GRACE && !self.queued_watch.is_empty() {
+                self.fail_blocked_queue();
+                return false;
+            }
         }
 
         // Same yield rule as `handle_idle_ensure`: a background-watcher-driven
@@ -383,10 +436,10 @@ impl RunLoop {
             return false;
         }
 
-        let snap = self.deps.snapshot.read().clone();
+        let mut snap = self.deps.snapshot.read().clone();
         let table = self.deps.allocations.lock().clone();
 
-        let (want, pre_evicted) = match self.compute_reservation_map(&snap, &table) {
+        let (want, mut victims) = match self.compute_reservation_map(&snap, &table) {
             Ok(w) => (w, Vec::new()),
             Err(ReservationFailure::PackFailed(_)) => {
                 match self.retry_pack_with_eviction(&snap, &table).await {
@@ -409,20 +462,16 @@ impl RunLoop {
 
         // Feasibility re-check on the post-eviction table, mirroring the
         // shape of `handle_idle_ensure`'s fit branch.
-        let fit_result = if pre_evicted.is_empty() {
-            ananke_allocator::can_fit(&want, &snap, &table, Some(&self.init.identity.name))
-        } else {
-            ananke_allocator::can_fit_after_eviction(
-                &want,
-                &snap,
-                &table,
-                Some(&self.init.identity.name),
-                &pre_evicted,
-            )
-        };
+        let fit_result = ananke_allocator::can_fit_after_eviction(
+            &want,
+            &snap,
+            &table,
+            Some(&self.init.identity.name),
+            &victims,
+        );
         if let Err(nofit) = fit_result {
             match self.try_eviction_to_fit(&want, &nofit, source).await {
-                Ok(()) => {}
+                Ok(plan) => (victims, snap) = plan,
                 Err(RetryPackFailure::NotPossible(reason)) => {
                     self.fail_queue(StartFailureKind::LaunchFailed, reason);
                     return false;
@@ -438,21 +487,54 @@ impl RunLoop {
 
         // Commit the reservation + promote the queued bus to the start
         // carry, then transition to Starting. `handle_active_lifecycle`
-        // will pick it up from here.
-        self.capture_rolling_base();
-        self.deps
-            .allocations
-            .lock()
-            .insert(self.init.identity.name.clone(), want);
-        self.emit_allocation_changed();
+        // will pick it up from here. Losing the memory while planning leaves
+        // the ensure queued with nothing to watch, so the next tick replans.
+        if !self.commit_reservation(want, &snap, &victims).await {
+            self.queued_watch.clear();
+            if let Some(wait) = &mut self.queue_wait {
+                wait.advance(true);
+            }
+            return false;
+        }
         if let Some(sender) = self.pending_ensure_bus.take() {
             self.start_bus_carry = Some(sender);
         }
         self.queued_watch.clear();
-        self.queued_since = None;
+        self.queue_wait = None;
         let next = transition(&self.read_state(), StateEvent::SpawnRequested);
         self.set_state(next);
         true
+    }
+
+    /// Whether evictions are all that the queued Ensure waits for: every peer
+    /// it watches is making room, or is on its way out beside one that is. Any
+    /// other peer is what really blocks it, and keeps the clock running.
+    fn waits_only_for_evictions(&self) -> bool {
+        let mut watched = self.queued_watch.iter();
+        watched.clone().any(|peer| self.has_claim(peer))
+            && watched.all(|peer| self.has_claim(peer) || self.is_leaving(peer))
+    }
+
+    /// Fail the queued Ensure because the peers it watches stayed busy for
+    /// longer than [`QUEUE_BLOCKED_GRACE`].
+    fn fail_blocked_queue(&mut self) {
+        let busy_peers = self.queued_watch.clone();
+        let log_summary = busy_peers.join(", ");
+        info!(
+            service = %self.init.identity.name,
+            busy_peers = %log_summary,
+            grace_secs = QUEUE_BLOCKED_GRACE.as_secs(),
+            "queue grace exceeded; failing queued ensure"
+        );
+        // The `message` field on `StartFailure` is a human-readable
+        // log breadcrumb only; the wire layer renders
+        // off the structured `busy_peers` list inside the kind
+        // and ignores this string.
+        let log_message = format!(
+            "blocked by busy peer(s) for {:?}: {log_summary}",
+            QUEUE_BLOCKED_GRACE
+        );
+        self.fail_queue(StartFailureKind::Blocked { busy_peers }, log_message);
     }
 
     /// Drain the queued Ensure bus with an error outcome and clear the
@@ -460,7 +542,7 @@ impl RunLoop {
     /// other terminal interrupt while queued.
     pub(crate) fn fail_queue(&mut self, kind: StartFailureKind, message: String) {
         self.queued_watch.clear();
-        self.queued_since = None;
+        self.queue_wait = None;
         if let Some(sender) = self.pending_ensure_bus.take() {
             let _ = sender.send(StartOutcome::Err(StartFailure { kind, message }));
         }
