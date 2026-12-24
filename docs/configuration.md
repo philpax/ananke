@@ -1054,4 +1054,13 @@ port = 8200
 model = "/models/gemma-4-31B.gguf"
 ```
 
-The logs, the metrics, and an operator's disable follow the service to its new name. Set `migrate_from` in the same edit as the new name: the rename happens when the daemon first sees that name, at boot or on a config reload. The setting can stay in the config afterwards.
+The logs and metrics move when the daemon starts, provided that the new name has none of its own. If a running daemon picks up the rename from the config, the new name starts a new history and a later restart does not merge the two, so stop the daemon before renaming a service whose history you want to keep.
+
+An operator's disable follows the service in both cases. When a name changes hands, it can also reach a service that it was not meant for, which then has to be enabled:
+
+- A service that takes over the old name in the same edit can start disabled too.
+- While `migrate_from` stays in the config, disabling the service that now has the old name also disables the renamed one at the next start.
+
+Remove `migrate_from` once the rename has been applied. The daemon logs a warning when it matches no service.
+
+To rename a service back, or to correct its new name, set `migrate_from` to the name that it has now. A running daemon also recognises a rename that is simply undone. If the config is edited while the daemon is stopped, it cannot tell, and treats the service as a new one that is enabled.
