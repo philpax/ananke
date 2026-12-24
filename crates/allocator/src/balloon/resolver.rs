@@ -10,7 +10,7 @@ use ananke_observation::{ObservationTable, SharedSnapshot};
 use ananke_placement::{DrainReason, ServiceRegistry};
 use parking_lot::Mutex;
 use smol_str::SmolStr;
-use tokio::sync::watch;
+use tokio::{sync::watch, task::JoinHandle};
 use tracing::{debug, info, warn};
 
 use crate::{
@@ -19,8 +19,8 @@ use crate::{
         BalloonConfig,
         ceiling::{CeilingAction, ceiling_action, ceiling_bytes},
         contention::{
-            ContentionAction, overcommitted_gpus_for, overruns_reservation, resolve_contention,
-            standing_pledges,
+            ContentionAction, is_reserved, overcommitted_gpus_for, overruns_reservation,
+            resolve_contention, standing_pledges,
         },
         growth::detect_growth,
         pledge::{pledged_slot, reconcile_pledge},
@@ -70,7 +70,7 @@ pub fn spawn_resolver<T>(
     svc_priority: u8,
     svc_lifecycle: Lifecycle,
     deps: ResolverDeps<T>,
-) -> tokio::task::JoinHandle<()>
+) -> JoinHandle<()>
 where
     T: Send + Sync + 'static + ananke_placement::KillHandle,
 {
@@ -89,6 +89,8 @@ where
         // has to advance with the same clock as `tick`, or it is unreachable
         // under `start_paused = true` and the whole watchdog goes untested.
         let mut exceeded_since: Option<tokio::time::Instant> = None;
+        // The kill of a peer that this service displaces, while it lasts.
+        let mut peer_kill: Option<JoinHandle<()>> = None;
         let ceiling = ceiling_bytes(cfg.max_mb);
         let mut tick = tokio::time::interval(SAMPLE_INTERVAL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -101,6 +103,12 @@ where
                     }
                 }
                 _ = tick.tick() => {}
+            }
+
+            // The samples from before the peer left say nothing about what is
+            // still in the way.
+            if peer_kill.take_if(|kill| kill.is_finished()).is_some() {
+                window.clear();
             }
 
             // Sample the single component the reservation actually consumes,
@@ -116,6 +124,17 @@ where
             // service can land on a GPU one run and the CPU the next. The
             // window resets itself when that happens.
             let (slot, pledged_mb) = pledge_of(&allocations, &service_name).unzip();
+            // A peer that is making room for its own start answers only once
+            // its victims are gone, which can take as long as their requests
+            // do. Meanwhile this service is still held out of a manual
+            // reservation. If there is none, there is nothing to do but wait.
+            if peer_kill.is_some()
+                && !slot
+                    .as_ref()
+                    .is_some_and(|slot| is_reserved(&allocations.lock(), slot))
+            {
+                continue;
+            }
             let observed = match slot {
                 Some(DeviceSlot::Cpu) => observation.read_current_rss(&service_name),
                 // No row yet (idle/draining) reads VRAM, the default for a
@@ -219,6 +238,11 @@ where
                 }
             }
 
+            // One peer at a time: the kill under way may be all it takes.
+            if peer_kill.is_some() {
+                continue;
+            }
+
             // Contention resolver. Pre-condition for firing:
             // 1. Growth detected in the recent sample window.
             // 2. A GPU the service holds is OOM-pressured — physical
@@ -266,7 +290,9 @@ where
                                 "balloon: over-committed GPU; evicting lower-ranked peer",
                             );
                             if let Some(handle) = registry.get(&peer) {
-                                handle.fast_kill(DrainReason::Eviction).await;
+                                peer_kill = Some(tokio::spawn(async move {
+                                    handle.fast_kill(DrainReason::Eviction).await;
+                                }));
                             }
                             window.clear();
                         }

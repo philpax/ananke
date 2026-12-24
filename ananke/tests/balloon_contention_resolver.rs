@@ -31,7 +31,7 @@ use ananke_observation::{ObservationTable, SharedSnapshot};
 use ananke_placement::devices::{CpuSnapshot, DeviceSnapshot, GpuSnapshot};
 use parking_lot::Mutex;
 use smol_str::SmolStr;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -465,6 +465,10 @@ fn reserved_device(slot: DeviceSlot, pledges_gib: &[(&str, u64)]) -> ReservedDev
 }
 
 impl ReservedDevice {
+    fn pledged_gib(&self, name: &str) -> u64 {
+        self.allocations.lock()[name][&self.slot] / 1024
+    }
+
     /// Let the resolver take one sample per entry, reading `comfy`'s memory
     /// on the reserved device.
     async fn observe(&self, gib: &[u64]) {
@@ -556,6 +560,64 @@ async fn use_beyond_the_pledge_is_checked_again_when_a_reservation_arrives() {
         .insert("reservation:1".into(), reservation);
     d.observe_mib(16 * 1024 + 700).await;
     assert!(was_killed(&mut d.comfy));
+}
+
+/// Let `comfy` grow until the resolver kills the lower-ranked bystander, and
+/// return the kill, which lasts until it is acknowledged. A peer that is making
+/// room for its own start does not answer before its victims are gone.
+async fn kill_of_the_bystander(d: &mut ReservedDevice) -> oneshot::Sender<()> {
+    d.observe(&[5, 6, 7, 8, 9]).await;
+    d.observe_mib(9 * 1024 + 600).await;
+    match d.bystander.try_recv() {
+        Ok(SupervisorCommand::FastKill { ack, .. }) => ack,
+        other => panic!("expected a kill of the bystander, not {other:?}"),
+    }
+}
+
+/// The resolver must not lose sight of its own service while it waits for a
+/// peer to stop. It must not tell the peer to stop a second time either.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_reservation_is_guarded_while_a_peer_is_being_killed() {
+    let mut d = reserved_device(
+        DeviceSlot::Gpu(1),
+        &[("comfy", 4), ("bystander", 4), ("reservation:1", 10)],
+    );
+    d.observe(&[4]).await;
+    let _kill = kill_of_the_bystander(&mut d).await;
+
+    // 10 GiB are left beside the two, and `comfy` goes on growing up to that.
+    for mib in [9_900, 9_950, 10_000, 10_050, 10_100, 10_150, 10_200, 10_240] {
+        d.observe_mib(mib).await;
+    }
+    assert!(!was_killed(&mut d.comfy), "10 GiB fit");
+    d.observe(&[15]).await;
+    assert!(was_killed(&mut d.comfy), "15 GiB do not");
+    assert!(!was_killed(&mut d.bystander), "killed twice");
+}
+
+/// Without a reservation the resolver waits for the kill before it does
+/// anything else, and then judges the growth afresh.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn without_a_reservation_nothing_happens_while_a_peer_is_being_killed() {
+    let mut d = reserved_device(DeviceSlot::Gpu(1), &[("comfy", 4), ("bystander", 15)]);
+    let kill = kill_of_the_bystander(&mut d).await;
+    let pledged = d.pledged_gib("comfy");
+
+    // This would be a second kill, and more than the maximum of 20 GiB allows
+    // for 30 seconds.
+    d.observe(&[14, 16, 18, 20]).await;
+    d.observe(&[23; 20]).await;
+    assert!(!was_killed(&mut d.bystander), "killed twice");
+    assert!(!was_killed(&mut d.comfy));
+    assert_eq!(d.pledged_gib("comfy"), pledged);
+
+    // The bystander is still there, as if it had started again at once.
+    kill.send(()).unwrap();
+    d.observe(&[10]).await;
+    assert_eq!(d.pledged_gib("comfy"), 10);
+    assert!(!was_killed(&mut d.bystander), "one sample shows no growth");
+    d.observe(&[11, 12, 13, 14, 15]).await;
+    assert!(was_killed(&mut d.bystander));
 }
 
 /// A service on its way out keeps its pledge until it is gone. Growth beside
