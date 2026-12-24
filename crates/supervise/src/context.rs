@@ -142,15 +142,15 @@ impl RunLoop {
     /// failure leaves both unchanged.
     pub(crate) async fn persist_operator_disable(&self, disabled: bool) -> Result<(), String> {
         let db = &self.deps.db;
-        let id = self.init.service_id;
+        let name = &self.init.identity.name;
         let result = if disabled {
-            db.mark_service_disabled(id, ananke_time::now_unix_ms())
+            db.mark_service_disabled(name, ananke_time::now_unix_ms())
                 .await
         } else {
-            db.clear_service_disabled(id).await.map(|_| ())
+            db.clear_service_disabled(name).await.map(|_| ())
         };
         result.map_err(|e| {
-            warn!(service = %self.init.identity.name, error = %e, disabled, "storing the operator disable failed");
+            warn!(service = %name, error = %e, disabled, "storing the operator disable failed");
             e.to_string()
         })
     }

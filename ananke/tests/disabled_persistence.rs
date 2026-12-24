@@ -7,6 +7,7 @@
 mod common;
 
 use std::{
+    path::Path,
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
@@ -20,6 +21,7 @@ use ananke::{
         state::{DisableReason, ServiceState},
     },
 };
+use ananke_db::Database;
 use ananke_devices::Allocation;
 use ananke_system::FakeProcessState;
 use axum::{body::to_bytes, http::StatusCode};
@@ -39,8 +41,7 @@ async fn post(app: &axum::Router, uri: &str) -> String {
 }
 
 async fn disabled_at(h: &common::TestHarness, name: &str) -> Option<i64> {
-    let id = h.state.db.resolve_service_id(name).await.unwrap().unwrap();
-    h.state.db.service_disabled_at(id).await.unwrap()
+    h.state.db.service_disabled_at(name).await.unwrap()
 }
 
 /// Config text for on-demand services, each with the name it is renamed from.
@@ -96,14 +97,7 @@ async fn enable_clears_a_stale_mark_on_a_service_that_is_not_disabled() {
     let h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
     let app = router(h.state.clone());
 
-    let id = h
-        .state
-        .db
-        .resolve_service_id("demo")
-        .await
-        .unwrap()
-        .unwrap();
-    h.state.db.mark_service_disabled(id, 0).await.unwrap();
+    h.state.db.mark_service_disabled("demo", 0).await.unwrap();
     let body = post(&app, "/api/services/demo/enable").await;
     assert!(body.contains("already_enabled"), "{body}");
     assert_eq!(disabled_at(&h, "demo").await, None);
@@ -117,8 +111,7 @@ async fn stored_disable_keeps_a_provisioned_persistent_service_from_starting() {
     let alpha = h.state.config.effective().services[0].clone();
 
     // An earlier run disabled `beta`; this daemon has not provisioned it.
-    let beta_id = h.state.db.upsert_service("beta", 0).await.unwrap();
-    h.state.db.mark_service_disabled(beta_id, 0).await.unwrap();
+    h.state.db.mark_service_disabled("beta", 0).await.unwrap();
 
     let mut beta = minimal_llama_service("beta", common::free_port());
     beta.lifecycle = Lifecycle::Persistent;
@@ -361,15 +354,23 @@ async fn a_health_timeout_is_not_stored() {
     h.cleanup().await;
 }
 
-/// A service id without a row makes the write fail on its foreign key.
+/// Writes fail while a second connection has the table under another name.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_disable_that_cannot_be_stored_changes_nothing() {
-    let h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("refused_disable.sqlite");
+    _ = std::fs::remove_file(&path);
+    let mut h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
+    h.state.db = Database::open(&path).await.unwrap();
+    let sql = rusqlite::Connection::open(&path).unwrap();
+    let break_writes = "ALTER TABLE disabled_services RENAME TO away";
+    let mend_writes = "ALTER TABLE away RENAME TO disabled_services";
+    sql.execute_batch(break_writes).unwrap();
+
     let svc = h.state.config.effective().services[0].clone();
     let init = SupervisorInit {
         identity: ServiceIdentity::from_service(&svc),
         allocation: Allocation::from_override(&svc.placement_override),
-        service_id: 9999,
+        service_id: h.state.db.upsert_service("demo", 0).await.unwrap(),
         last_activity: h.state.activity.get_or_init(&svc.name),
         inflight: h.state.inflight.counter(&svc.name),
         disabled: false,
@@ -399,9 +400,16 @@ async fn a_disable_that_cannot_be_stored_changes_nothing() {
         handle.peek_state() == timed_out
     })
     .await;
-    assert_refused_in(timed_out).await;
+    assert_refused_in(timed_out.clone()).await;
+    assert!(matches!(
+        handle.enable().await,
+        EnableResult::PersistFailed(_)
+    ));
+    assert_eq!(handle.peek_state(), timed_out);
 
+    sql.execute_batch(mend_writes).unwrap();
     assert_eq!(handle.enable().await, EnableResult::Enabled);
+    sql.execute_batch(break_writes).unwrap();
     h.echo_state.unhealthy.store(false, Ordering::Relaxed);
     drop(handle.ensure(EnsureSource::UserRequest).await);
     wait_until("the service to run", || {
