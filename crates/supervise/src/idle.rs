@@ -12,7 +12,6 @@ use tracing::{info, warn};
 
 use crate::{
     RunLoop, Step,
-    drain::DrainReason,
     ensure::{EnsureFailure, ReservationFailure, RetryPackFailure},
     eviction::Claim,
     handle::{
@@ -294,7 +293,7 @@ impl RunLoop {
         // Reserve in the allocation table before spawning. A start that lost
         // its memory while planning goes to the queue, whose next tick plans
         // it again as if it had only just arrived.
-        if !self.commit_reservation(want, &snap, &victims, source).await {
+        if !self.make_room(want, &snap, &victims, source).await {
             return self.enter_queue(ack, Vec::new(), source);
         }
 
@@ -316,7 +315,7 @@ impl RunLoop {
     ///
     /// Claiming first is what keeps the memory: a victim acks its drain and
     /// may go straight on to its own next start before this task runs again.
-    async fn commit_reservation(
+    async fn make_room(
         &mut self,
         want: BTreeMap<DeviceSlot, u64>,
         snapshot: &DeviceSnapshot,
@@ -324,19 +323,15 @@ impl RunLoop {
         source: EnsureSource,
     ) -> bool {
         let name = self.init.identity.name.clone();
-        let Some(Claim { view, leaving }) = self.claim_memory(&want, snapshot, victims, source)
+        let Some(Claim { view, eviction }) = self.claim_memory(&want, snapshot, victims, source)
         else {
             info!(service = %name, "the plan went stale before it was carried out; planning again");
             self.packed_for_spawn = None;
             return false;
         };
         self.emit_allocation_changed();
-        for (victim, _notice) in &leaving {
-            self.emit_allocation_changed_of(&victim.name);
-        }
-        for (victim, _notice) in leaving {
-            victim.begin_drain(DrainReason::Eviction).await;
-        }
+        eviction.publish_pledges(&self.deps);
+        eviction.drain().await;
 
         // A pledge that grew during the drains was not checked against the
         // claim, and a victim's supervisor can be gone without its pledge.
@@ -500,7 +495,7 @@ impl RunLoop {
         // carry, then transition to Starting. `handle_active_lifecycle`
         // will pick it up from here. Losing the memory while planning leaves
         // the ensure queued with nothing to watch, so the next tick replans.
-        if !self.commit_reservation(want, &snap, &victims, source).await {
+        if !self.make_room(want, &snap, &victims, source).await {
             self.queued_watch.clear();
             if let Some(wait) = &mut self.queue_wait {
                 wait.advance(true);

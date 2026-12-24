@@ -156,27 +156,7 @@ impl RunLoop {
     /// this service's entry in the allocation table. Called after every
     /// reserve, drain, or eviction that touches our row.
     pub(crate) fn emit_allocation_changed(&self) {
-        self.emit_allocation_changed_of(&self.init.identity.name);
-    }
-
-    /// As [`Self::emit_allocation_changed`], for a victim whose pledge this
-    /// service took over.
-    pub(crate) fn emit_allocation_changed_of(&self, name: &SmolStr) {
-        let reservations: std::collections::BTreeMap<String, u64> = self
-            .deps
-            .allocations
-            .lock()
-            .get(name)
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(slot, mb)| (slot_to_key(&slot), mb * 1024 * 1024))
-            .collect();
-        self.deps.events.publish(Event::AllocationChanged {
-            service: name.clone(),
-            reservations,
-            at_ms: ananke_tracking::now_unix_ms(),
-        });
+        publish_pledge(&self.deps, &self.init.identity.name);
     }
 
     /// Run a command-template service's `shutdown_command`, if any, after
@@ -258,6 +238,24 @@ impl RunLoop {
 }
 
 pub use ananke_placement::slot_to_key;
+
+/// Publish an `AllocationChanged` event with what `name` has pledged now.
+pub(crate) fn publish_pledge(deps: &SupervisorDeps, name: &SmolStr) {
+    let reservations: std::collections::BTreeMap<String, u64> = deps
+        .allocations
+        .lock()
+        .get(name)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(slot, mb)| (slot_to_key(&slot), mb * 1024 * 1024))
+        .collect();
+    deps.events.publish(Event::AllocationChanged {
+        service: name.clone(),
+        reservations,
+        at_ms: ananke_tracking::now_unix_ms(),
+    });
+}
 
 /// Delete the `running_services` row for `(service_id, run_id)` if present.
 async fn delete_running_row(db: &Database, service_id: i64, run_id: i64) {

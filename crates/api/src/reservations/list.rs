@@ -35,10 +35,13 @@ pub struct ManualReservation {
 pub struct ServiceReservation {
     /// The service's name.
     pub service: String,
-    /// The service's current state.
+    /// The service's current state: `draining` from the moment it is told to
+    /// stop until it has released its memory.
     pub state: ServiceStateKind,
     /// Requests in flight through the service's proxy.
     pub inflight_count: u64,
-    /// Pledged bytes per device id (`"cpu"` or `"gpu:N"`).
+    /// Pledged bytes per device id (`"cpu"` or `"gpu:N"`). A service that is
+    /// being evicted has passed on what the evictor needs, so this can be
+    /// less than it uses, or empty.
     pub devices: BTreeMap<String, u64>,
 }

@@ -12,7 +12,10 @@ use ananke::{
     config::{AllocationMode, DeviceSlot, Lifecycle, PlacementPolicy},
     supervise::{EnsureResponse, EnsureSource, StartOutcome, state::ServiceState},
 };
-use ananke_api::reservations::{CreateReservationResponse, ReservationsResponse};
+use ananke_api::{
+    reservations::{CreateReservationResponse, ReservationsResponse},
+    shared::ServiceStateKind,
+};
 use ananke_placement::devices::{CpuSnapshot, DeviceSnapshot, GpuSnapshot};
 use ananke_proxy::InflightGuard;
 use axum::{
@@ -601,6 +604,162 @@ async fn a_whole_device_can_be_reserved() {
     assert_eq!(st, StatusCode::CREATED, "{body}");
     let created: CreateReservationResponse = serde_json::from_str(&body).unwrap();
     assert_eq!(created.reservation.devices["cpu"], 15 * GIB);
+
+    h.cleanup().await;
+}
+
+/// Place a reservation of `gib` GiB of host RAM without waiting.
+async fn reserve_now(state: &ananke::daemon::app_state::AppState, gib: u64) -> Vec<String> {
+    let body = format!(r#"{{"devices":{{"cpu":{}}},"wait":false}}"#, gib * GIB);
+    let (st, body) = reserve(state, &body).await;
+    assert_eq!(st, StatusCode::CREATED, "{body}");
+    let created: CreateReservationResponse = serde_json::from_str(&body).unwrap();
+    created.evicted
+}
+
+async fn listed(state: &ananke::daemon::app_state::AppState) -> ReservationsResponse {
+    let app = management::router(state.clone());
+    let (st, body) = send(app, "GET", "/api/reservations", None).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    serde_json::from_str(&body).unwrap()
+}
+
+async fn ensure(h: &common::TestHarness, name: &str) -> EnsureResponse {
+    let handle = h.state.registry.get(name).unwrap();
+    handle.ensure(EnsureSource::UserRequest).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_that_fits_beside_a_reservation_does_not_wait_for_its_evictions() {
+    let h = build_harness(vec![
+        drains_only_when_quiet(service("victim", 10)),
+        service("idle", 2),
+        service("small", 5),
+    ])
+    .await;
+    *h.state.snapshot.write() = cpu_snapshot(24);
+    for name in ["victim", "idle"] {
+        let (st, body) = chat(&h.state, name).await;
+        assert_eq!(st, StatusCode::OK, "{name}: {body}");
+    }
+    let guard = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("victim")));
+    assert_eq!(reserve_now(&h.state, 16).await, vec!["victim"]);
+
+    // 16 GiB are reserved, 10 of them still in the victim's hands, and 2 are
+    // with `idle`. The rest is free, so nobody has to make room for `small`.
+    assert!(started(ensure(&h, "small").await).await);
+    assert_eq!(state_of(&h.state, "victim"), ServiceState::Draining);
+    assert_eq!(state_of(&h.state, "idle"), ServiceState::Running);
+
+    drop(guard);
+    until("victim is gone", || !holds(&h.state, "victim")).await;
+    h.cleanup().await;
+}
+
+/// `anankectl reserve` waits for as long as an evicted service is listed as
+/// draining, though the reservation has taken its pledge over.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_evicted_service_is_listed_as_draining_until_it_is_gone() {
+    let h = build_harness(vec![drains_only_when_quiet(service("alpha", 10))]).await;
+    *h.state.snapshot.write() = cpu_snapshot(15);
+    let (st, body) = chat(&h.state, "alpha").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let guard = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("alpha")));
+
+    reserve_now(&h.state, 12).await;
+    let now = listed(&h.state).await;
+    assert_eq!(now.services.len(), 1);
+    assert_eq!(now.services[0].service, "alpha");
+    assert_eq!(now.services[0].state, ServiceStateKind::Draining);
+    assert_eq!(now.services[0].devices, BTreeMap::new());
+
+    drop(guard);
+    until("alpha is gone", || !holds(&h.state, "alpha")).await;
+    assert_eq!(listed(&h.state).await.services, vec![]);
+    h.cleanup().await;
+}
+
+/// A drain cannot be called back, so a victim outlives a reservation that is
+/// removed at once, and needs its pledge again until it has stopped.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_reservation_returns_the_pledges_of_services_still_stopping() {
+    let h = build_harness(vec![
+        drains_only_when_quiet(service("busy", 10)),
+        service("quiet", 4),
+        service("newcomer", 10),
+    ])
+    .await;
+    *h.state.snapshot.write() = cpu_snapshot(15);
+    for name in ["busy", "quiet"] {
+        let (st, body) = chat(&h.state, name).await;
+        assert_eq!(st, StatusCode::OK, "{name}: {body}");
+    }
+    let pledged = |name: &str| {
+        let table = h.state.allocations.lock();
+        table.get(name).map(|row| row[&DeviceSlot::Cpu] / 1024)
+    };
+    let guard = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("busy")));
+    reserve_now(&h.state, 12).await;
+    until("quiet is gone", || !holds(&h.state, "quiet")).await;
+    assert_eq!(
+        pledged("busy"),
+        Some(2),
+        "4 GiB came from quiet, 8 from busy"
+    );
+
+    // `quiet` has stopped and is up again, on a pledge of its own.
+    h.state.allocations.lock().remove("reservation:1");
+    assert!(started(ensure(&h, "quiet").await).await);
+    let app = management::router(h.state.clone());
+    let (st, _) = send(app, "DELETE", "/api/reservations/1", None).await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+    assert_eq!(pledged("busy"), Some(10));
+    assert_eq!(pledged("quiet"), Some(4));
+
+    let refused = ensure(&h, "newcomer").await;
+    assert!(
+        !holds(&h.state, "newcomer"),
+        "took memory `busy` still uses"
+    );
+    drop(guard);
+    drop(refused);
+    until("busy is gone", || !holds(&h.state, "busy")).await;
+    h.cleanup().await;
+}
+
+/// The reservation's own drain waits for the start it evicts, and that start
+/// for its victim, so the reply still means that the memory is free.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_that_is_making_room_gives_it_up_to_a_reservation() {
+    let mut victim = drains_only_when_quiet(service("victim", 10));
+    let mut starter = service("starter", 10);
+    (victim.priority, starter.priority) = (10, 90);
+    let h = build_harness(vec![victim, starter]).await;
+    *h.state.snapshot.write() = cpu_snapshot(15);
+    let (st, body) = chat(&h.state, "victim").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let guard = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("victim")));
+    let handle = h.state.registry.get("starter").unwrap();
+    let start = tokio::spawn(async move { handle.ensure(EnsureSource::UserRequest).await });
+    until("starter is making room", || holds(&h.state, "starter")).await;
+
+    let placing = tokio::spawn({
+        let state = h.state.clone();
+        async move { reserve(&state, &format!(r#"{{"devices":{{"cpu":{}}}}}"#, 12 * GIB)).await }
+    });
+    until("the reservation is in place", || {
+        holds(&h.state, "reservation:1")
+    })
+    .await;
+    assert!(!placing.is_finished(), "the victim still has the memory");
+
+    drop(guard);
+    let (st, body) = placing.await.unwrap();
+    assert_eq!(st, StatusCode::CREATED, "{body}");
+    assert!(!holds(&h.state, "victim"));
+    assert!(!started(start.await.unwrap().unwrap()).await);
+    let table = h.state.allocations.lock().clone();
+    assert_eq!(table.len(), 1, "only the reservation is pledged: {table:?}");
 
     h.cleanup().await;
 }

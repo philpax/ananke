@@ -50,8 +50,8 @@ pub enum ReservationPlanFailure {
 /// What a candidate is doing while the evictions are planned.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CandidateUse {
-    /// It has been told to stop. It still holds its pledge, beside that of
-    /// any reservation it is making way for, so passing it over would evict
+    /// It has been told to stop. It keeps whatever its evictor did not take
+    /// over of its pledge until it has, so passing it over would evict
     /// another service for memory that is about to be free.
     pub stopping: bool,
     /// Requests it is serving. [`EvictionCandidate::idle`] does not answer

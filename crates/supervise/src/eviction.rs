@@ -9,17 +9,18 @@
 //! victims drain. The claim takes over its victims' pledges, so what they
 //! release is spoken for, by a victim's own next start or anyone else's. The
 //! table asks for the larger of a claim and its victims, not for both, so a
-//! start that fits beside either need not wait; see [`hand_over`].
+//! start that fits beside either need not wait. Manual reservations evict the
+//! same way; [`crate::claim`] is the part they share.
 //!
 //! A start with a claim is still `Idle`, and waits in place for its victims.
 //! No start may drain one: the two could each be waiting for the other, and
 //! neither reads its mailbox while it waits.
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, time::Duration};
 
 use ananke_allocator::{
     AllocationTable,
-    eviction::{EvictionCandidate, after_eviction, hand_over, plan_eviction, plan_fixed_eviction},
+    eviction::{EvictionCandidate, after_eviction, plan_eviction, plan_fixed_eviction},
 };
 use ananke_config::{
     DeviceSlot,
@@ -31,8 +32,9 @@ use tracing::{info, warn};
 
 use crate::{
     RunLoop, SupervisorDeps,
+    claim::Eviction,
     ensure::{ReservationFailure, RetryPackFailure},
-    handle::{DrainNotice, EnsureSource, SupervisorHandle},
+    handle::EnsureSource,
     state::ServiceState,
 };
 
@@ -101,8 +103,7 @@ pub fn eviction_candidates(
 pub(crate) struct Claim {
     /// The devices as they will be once the victims are gone.
     pub(crate) view: DeviceSnapshot,
-    /// The victims, each marked as leaving until it has stopped.
-    pub(crate) leaving: Vec<(Arc<SupervisorHandle>, DrainNotice)>,
+    pub(crate) eviction: Eviction,
 }
 
 impl RunLoop {
@@ -124,20 +125,19 @@ impl RunLoop {
         let svc = self.current_svc();
         let mut table = self.deps.allocations.lock();
         let candidates = self.candidates_in(&table, source);
-        let mut leaving = Vec::new();
-        for victim in victims.iter().filter(|victim| table.contains_key(*victim)) {
+        // A victim may have left on its own since the plan was made.
+        let standing = victims.iter().filter(|victim| table.contains_key(*victim));
+        for victim in standing.clone() {
             let candidate = candidates.iter().find(|c| c.name == *victim)?;
             if !self.may_evict(candidate, &svc) {
                 return None;
             }
-            let handle = self.deps.registry.get(victim)?;
-            let notice = handle.announce_drain();
-            leaving.push((handle, notice));
         }
         let (view, remaining) = after_eviction(snapshot, &table, victims);
         ananke_allocator::can_fit(want, &view, &remaining, Some(name)).ok()?;
-        hand_over(&mut table, victims, name, want);
-        Some(Claim { view, leaving })
+        let eviction = Eviction::announce(&self.deps.registry, standing)?;
+        eviction.take_over(&mut table, name, want);
+        Some(Claim { view, eviction })
     }
 
     /// Whether this start may drain `candidate`; see the module docs for why

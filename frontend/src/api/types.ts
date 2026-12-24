@@ -1809,7 +1809,11 @@ export interface components {
     };
     /** @description The memory a service ananke runs has pledged. */
     ServiceReservation: {
-      /** @description Pledged bytes per device id (`"cpu"` or `"gpu:N"`). */
+      /**
+       * @description Pledged bytes per device id (`"cpu"` or `"gpu:N"`). A service that is
+       *     being evicted has passed on what the evictor needs, so this can be
+       *     less than it uses, or empty.
+       */
       devices: {
         [key: string]: number;
       };
@@ -1820,7 +1824,10 @@ export interface components {
       inflight_count: number;
       /** @description The service's name. */
       service: string;
-      /** @description The service's current state. */
+      /**
+       * @description The service's current state: `draining` from the moment it is told to
+       *     stop until it has released its memory.
+       */
       state: components["schemas"]["ServiceStateKind"];
     };
     /**

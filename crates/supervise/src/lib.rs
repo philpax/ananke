@@ -10,6 +10,7 @@
 //! [`terminal`]) plus the supporting [`context`], [`reservation`],
 //! [`eviction`], [`ensure`], [`watchdogs`], and [`auto_restart`] modules.
 
+pub mod claim;
 pub mod drain;
 pub mod ensure;
 pub mod estimate_cache;

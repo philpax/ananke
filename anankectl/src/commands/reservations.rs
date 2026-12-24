@@ -3,8 +3,8 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use ananke_api::{
-    devices::list::DeviceSummary,
     reservations::{CreateReservationRequest, CreateReservationResponse, ReservationsResponse},
+    shared::ServiceStateKind,
 };
 use ananke_config::units::{GIB, MIB};
 
@@ -60,7 +60,7 @@ pub async fn reserve(
     if no_wait || evicted.is_empty() {
         return Ok(());
     }
-    wait_until_free(&placed, || client.get_json("/api/devices")).await?;
+    wait_until_free(&placed, || client.get_json("/api/reservations")).await?;
     if !json {
         println!("evicted: {evicted}");
     }
@@ -78,17 +78,17 @@ fn placement_request(
     }
 }
 
-/// Poll `devices` until the services evicted for `placed` have released its
-/// memory.
+/// Poll `reservations` until the services evicted for `placed` have released
+/// their memory.
 async fn wait_until_free<F>(
     placed: &CreateReservationResponse,
-    mut devices: impl FnMut() -> F,
+    mut reservations: impl FnMut() -> F,
 ) -> Result<(), ApiClientError>
 where
-    F: Future<Output = Result<Vec<DeviceSummary>, ApiClientError>>,
+    F: Future<Output = Result<ReservationsResponse, ApiClientError>>,
 {
     loop {
-        match progress(placed, &devices().await?) {
+        match progress(placed, &reservations().await?) {
             Progress::Free => return Ok(()),
             Progress::Waiting => tokio::time::sleep(POLL_INTERVAL).await,
             Progress::Removed => {
@@ -108,34 +108,21 @@ enum Progress {
     Removed,
 }
 
-/// Whether `placed` has its memory yet. An evicted service that still holds
-/// a pledge is in the way only while the device is pledged past its total:
-/// one that fits beside the reservation may already have started again.
-fn progress(placed: &CreateReservationResponse, devices: &[DeviceSummary]) -> Progress {
-    let id = placed.reservation.id;
-    let mut held = false;
-    for device in devices {
-        if !device
-            .reservations
-            .iter()
-            .any(|r| r.reservation == Some(id))
-        {
-            continue;
-        }
-        held = true;
-        let pledged: u64 = device.reservations.iter().map(|r| r.bytes).sum();
-        let evicted_remain = device
-            .reservations
-            .iter()
-            .any(|r| placed.evicted.contains(&r.service));
-        if pledged > device.total_bytes && evicted_remain {
-            return Progress::Waiting;
-        }
+/// Whether `placed` has its memory yet, which is once none of the services
+/// evicted for it is stopping. The pledges do not tell: the reservation took
+/// them over. A service that is up again has started beside the reservation.
+fn progress(placed: &CreateReservationResponse, now: &ReservationsResponse) -> Progress {
+    if !now.manual.iter().any(|r| r.id == placed.reservation.id) {
+        return Progress::Removed;
     }
-    if held {
-        Progress::Free
+    let stopping = now
+        .services
+        .iter()
+        .any(|s| s.state == ServiceStateKind::Draining && placed.evicted.contains(&s.service));
+    if stopping {
+        Progress::Waiting
     } else {
-        Progress::Removed
+        Progress::Free
     }
 }
 
@@ -200,7 +187,7 @@ fn parse_device_amount(arg: &str) -> Result<(String, u64), String> {
 
 #[cfg(test)]
 mod tests {
-    use ananke_api::{devices::list::DeviceReservation, reservations::ManualReservation};
+    use ananke_api::reservations::{ManualReservation, ServiceReservation};
 
     use super::*;
 
@@ -217,24 +204,26 @@ mod tests {
         }
     }
 
-    /// `gpu:0`, 24 GiB, with the given GiB pledged on it.
-    fn gpu(pledges: &[(&str, Option<i64>, u64)]) -> Vec<DeviceSummary> {
-        let reservations = pledges
-            .iter()
-            .map(|(service, reservation, gib)| DeviceReservation {
-                service: service.to_string(),
-                reservation: *reservation,
-                bytes: gib * GIB,
-                elastic: false,
-            })
-            .collect();
-        vec![DeviceSummary {
-            id: "gpu:0".into(),
-            name: "test".into(),
-            total_bytes: 24 * GIB,
-            free_bytes: 0,
-            reservations,
-        }]
+    /// The daemon's reservations: `manual` by id, and each service's state.
+    fn reservations(manual: &[i64], services: &[(&str, ServiceStateKind)]) -> ReservationsResponse {
+        ReservationsResponse {
+            manual: manual
+                .iter()
+                .map(|id| ManualReservation {
+                    id: *id,
+                    ..placed().reservation
+                })
+                .collect(),
+            services: services
+                .iter()
+                .map(|(service, state)| ServiceReservation {
+                    service: service.to_string(),
+                    state: *state,
+                    inflight_count: 0,
+                    devices: BTreeMap::new(),
+                })
+                .collect(),
+        }
     }
 
     #[test]
@@ -247,15 +236,15 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_wait_ends_when_the_evicted_service_is_gone() {
-        let held = ("reservation:3", Some(3), 18);
+        let draining = [("alpha", ServiceStateKind::Draining)];
         let mut polls = vec![
-            gpu(&[held]),
-            gpu(&[held, ("alpha", None, 10)]),
-            gpu(&[held, ("alpha", None, 10)]),
+            reservations(&[3], &[]),
+            reservations(&[3], &draining),
+            reservations(&[3], &draining),
         ];
         let result = wait_until_free(&placed(), || {
-            let devices = polls.pop().expect("polled after the memory was free");
-            async move { Ok(devices) }
+            let now = polls.pop().expect("polled after the memory was free");
+            async move { Ok(now) }
         })
         .await;
         assert!(result.is_ok());
@@ -264,22 +253,24 @@ mod tests {
 
     #[test]
     fn an_evicted_service_that_fits_again_is_not_waited_for() {
-        let held = ("reservation:3", Some(3), 18);
+        let up = [("alpha", ServiceStateKind::Starting)];
         assert_eq!(
-            progress(&placed(), &gpu(&[held, ("alpha", None, 2)])),
+            progress(&placed(), &reservations(&[3], &up)),
             Progress::Free
         );
         // Another reservation's evictions are not this one's concern.
+        let other = [("beta", ServiceStateKind::Draining)];
         assert_eq!(
-            progress(&placed(), &gpu(&[held, ("beta", None, 10)])),
+            progress(&placed(), &reservations(&[3], &other)),
             Progress::Free
         );
     }
 
     #[test]
     fn a_reservation_removed_meanwhile_ends_the_wait() {
+        let draining = [("alpha", ServiceStateKind::Draining)];
         assert_eq!(
-            progress(&placed(), &gpu(&[("alpha", None, 10)])),
+            progress(&placed(), &reservations(&[4], &draining)),
             Progress::Removed
         );
     }

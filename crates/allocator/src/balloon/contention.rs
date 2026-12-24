@@ -34,9 +34,9 @@ const OVERCOMMIT_MARGIN_BYTES: u64 = 512 * 1024 * 1024;
 /// out.
 ///
 /// A service that is leaving stays in the table until its process is gone,
-/// beside the pledge it is making way for. Counting both would find
-/// contention in memory that is about to be free, and kill a second service
-/// over it. A service without a registry entry was removed from the config
+/// with what its evictor did not take over of its pledge. Counting that would
+/// find contention in memory that is about to be free, and kill a second
+/// service over it. A service without a registry entry was removed from the config
 /// and is being shut down.
 pub(crate) fn standing_pledges<T: KillHandle>(
     table: &AllocationTable,

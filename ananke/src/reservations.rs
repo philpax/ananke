@@ -9,15 +9,19 @@
 //! every service: placing one evicts whatever is in the way, busy and
 //! persistent services included; see [`crate::supervise::manual_reservation`].
 //!
-//! Placing one claims the memory before anything releases it. The row goes
-//! into the table under the same lock the evictions are planned under, the
-//! database stores it, and only then do the victims drain. Until the last
-//! one stops, the reservation and its victims are both pledged, so a device
-//! can be pledged past its total; a capacity check reads that as nothing
-//! free, and no start can take what a victim releases. Once stored, a
-//! reservation stands whatever becomes of the drains: a slow one only delays
-//! the memory, and a daemon that stops midway loads the reservation again at
-//! boot, before it starts any service.
+//! Placing one claims the memory before anything releases it, the way a
+//! start that evicts does; see [`crate::supervise::claim`]. The row goes into
+//! the table under the same lock the evictions are planned under, the
+//! database stores it, and only then do the victims drain. A stored
+//! reservation takes over its victims' pledges, so no start can take what a
+//! victim releases, while one that fits beside the reservation need not wait
+//! for the drains. Until the last victim stops, part of the reserved memory
+//! is still in its hands.
+//!
+//! Once stored, a reservation stands whatever becomes of the drains: a slow
+//! one only delays the memory, and a daemon that stops midway loads the
+//! reservation again at boot, before it starts any service. Removing it
+//! midway returns the pledges to the victims that are still stopping.
 //!
 //! A dynamic service that is already running can still allocate past the room
 //! beside a reservation. Its balloon resolver catches that at the next
@@ -32,20 +36,18 @@ use ananke_api::{
         CreateReservationRequest, CreateReservationResponse, ManualReservation,
         ReservationsResponse, ServiceReservation,
     },
+    shared::ServiceStateKind,
 };
 use ananke_config::DeviceSlot;
 use parking_lot::Mutex;
 use smol_str::SmolStr;
-use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
 use crate::{
     api::errors::ApiErrorCode,
     daemon::app_state::AppState,
     supervise::{
-        SupervisorHandle,
-        drain::DrainReason,
-        handle::DrainNotice,
+        claim::{Eviction, Takeover},
         manual_reservation::{
             CandidateUse, ReservationPlanFailure, manual_reservation_id, manual_reservation_key,
             plan_evictions,
@@ -66,14 +68,23 @@ const MAX_LABEL_BYTES: usize = 200;
 /// serialises placing and removing them.
 #[derive(Clone, Default)]
 pub struct ReservationStore {
-    entries: Arc<Mutex<BTreeMap<i64, ManualReservation>>>,
+    entries: Arc<Mutex<BTreeMap<i64, Entry>>>,
     changes: Arc<tokio::sync::Mutex<()>>,
+}
+
+#[derive(Clone)]
+struct Entry {
+    reservation: ManualReservation,
+    /// What it took over from the services it evicted, in case it is removed
+    /// before they have stopped.
+    takeover: Takeover,
 }
 
 impl ReservationStore {
     /// The stored reservations, oldest first.
     pub fn list(&self) -> Vec<ManualReservation> {
-        self.entries.lock().values().cloned().collect()
+        let entries = self.entries.lock();
+        entries.values().map(|e| e.reservation.clone()).collect()
     }
 }
 
@@ -103,28 +114,38 @@ pub async fn load(state: &AppState) -> Result<(), ananke_errors::ExpectedError> 
             devices,
         };
         info!(id = reservation.id, label = ?reservation.label, devices = ?reservation.devices, "manual reservation restored");
-        entries.insert(reservation.id, reservation);
+        let entry = Entry {
+            reservation,
+            takeover: Takeover::default(),
+        };
+        entries.insert(row.reservation_id, entry);
     }
     Ok(())
 }
 
 /// The `GET /api/reservations` body; the live `reservations` resource
-/// shares it.
+/// shares it. A service that is stopping is listed until it has, even once an
+/// evictor has taken over its whole pledge: it still has the memory.
 pub fn reservations_snapshot(state: &AppState) -> ReservationsResponse {
     let table = state.allocations.lock().clone();
     let config = state.config.effective();
     let services = table
         .iter()
         .filter(|(key, _)| manual_reservation_id(key).is_none())
-        .filter(|(_, row)| row.values().any(|mb| *mb > 0))
         .filter_map(|(name, row)| {
             let handle = state.registry.get(name)?;
             config.services.iter().find(|s| &s.name == name)?;
-            Some(ServiceReservation {
+            let devices = device_bytes(row);
+            let stopping = handle.is_draining();
+            (stopping || !devices.is_empty()).then(|| ServiceReservation {
                 service: name.to_string(),
-                state: handle.peek_state().kind(),
+                state: if stopping {
+                    ServiceStateKind::Draining
+                } else {
+                    handle.peek_state().kind()
+                },
                 inflight_count: state.inflight.current(name),
-                devices: device_bytes(row),
+                devices,
             })
         })
         .collect();
@@ -166,18 +187,18 @@ pub async fn create(
         .map_err(|e| ApiErrorCode::PersistFailed {
             reason: e.to_string(),
         })?;
-    let departures = claim.store(id);
+    let (eviction, takeover) = claim.store(id);
     let reservation = ManualReservation {
         id,
         label,
         created_at_ms,
         devices: device_bytes(&want),
     };
-    state
-        .reservations
-        .entries
-        .lock()
-        .insert(id, reservation.clone());
+    let entry = Entry {
+        reservation: reservation.clone(),
+        takeover,
+    };
+    state.reservations.entries.lock().insert(id, entry);
     info!(id, label = ?reservation.label, devices = ?reservation.devices, evicted = ?victims, "manual reservation placed");
     state.events.publish(Event::ReservationPlaced {
         id,
@@ -186,18 +207,19 @@ pub async fn create(
         evicted: victims.clone(),
         at_ms: created_at_ms,
     });
+    eviction.publish_pledges(&state.supervisor_deps());
 
-    let drains = start_drains(departures);
+    // In a task of its own, so that every victim is stopped whether or not
+    // the request is still there to wait for it.
+    let drained = tokio::spawn(eviction.drain());
     // The memory is claimed, so another placement or a removal need not wait
     // for these drains.
     drop(serial);
 
-    if req.wait.unwrap_or(true) {
-        for drain in drains {
-            if let Err(e) = drain.await {
-                warn!(id, error = %e, "eviction task failed");
-            }
-        }
+    if req.wait.unwrap_or(true)
+        && let Err(e) = drained.await
+    {
+        warn!(id, error = %e, "eviction task failed");
     }
     Ok(CreateReservationResponse {
         reservation,
@@ -208,7 +230,12 @@ pub async fn create(
 /// Remove a manual reservation, releasing its memory to placement.
 pub async fn remove(state: &AppState, id: i64) -> Result<(), ApiErrorCode> {
     let _serial = state.reservations.changes.lock().await;
-    let Some(reservation) = state.reservations.entries.lock().get(&id).cloned() else {
+    let entry = state.reservations.entries.lock().get(&id).cloned();
+    let Some(Entry {
+        reservation,
+        takeover,
+    }) = entry
+    else {
         return Err(ApiErrorCode::ReservationNotFound { id });
     };
     state
@@ -218,8 +245,13 @@ pub async fn remove(state: &AppState, id: i64) -> Result<(), ApiErrorCode> {
         .map_err(|e| ApiErrorCode::PersistFailed {
             reason: e.to_string(),
         })?;
-    state.allocations.lock().remove(&manual_reservation_key(id));
+    {
+        let mut table = state.allocations.lock();
+        table.remove(&manual_reservation_key(id));
+        takeover.give_back(&mut table);
+    }
     state.reservations.entries.lock().remove(&id);
+    takeover.publish_pledges(&state.supervisor_deps());
     info!(id, label = ?reservation.label, "manual reservation removed");
     state.events.publish(Event::ReservationRemoved {
         id,
@@ -240,8 +272,6 @@ fn claim_memory(
     let now = tokio::time::Instant::now();
     let key = manual_reservation_key(UNSTORED_ID);
 
-    let mut table = state.allocations.lock();
-    let candidates = eviction_candidates(&key, &deps, &table, Duration::ZERO);
     let in_use = |name: &str| {
         let handle = state.registry.get(name);
         let name = SmolStr::new(name);
@@ -258,48 +288,48 @@ fn claim_memory(
                 .map(|t| now.saturating_duration_since(t).as_millis()),
         }
     };
-    let victims = plan_evictions(want, &snapshot, &table, &candidates, in_use).map_err(
-        |ReservationPlanFailure::NoFit { reason }| ApiErrorCode::ReservationNoFit { reason },
-    )?;
+
+    let mut table = state.allocations.lock();
+    let (eviction, victims) = loop {
+        let candidates = eviction_candidates(&key, &deps, &table, Duration::ZERO);
+        let victims = plan_evictions(want, &snapshot, &table, &candidates, in_use).map_err(
+            |ReservationPlanFailure::NoFit { reason }| ApiErrorCode::ReservationNoFit { reason },
+        )?;
+        // A reload can take a victim out of the registry in between. The next
+        // plan does without it.
+        if let Some(eviction) = Eviction::announce(&state.registry, &victims) {
+            break (eviction, victims);
+        }
+    };
     table.insert(key, want.clone());
-    // Announced under the same lock, so nobody sees the reservation beside
-    // victims that look set to stay.
-    let departures = victims
-        .iter()
-        .filter_map(|victim| state.registry.get(victim))
-        .map(|handle| {
-            let notice = handle.announce_drain();
-            (handle, notice)
-        })
-        .collect();
     let claim = Claim {
         allocations: state.allocations.clone(),
-        departures,
+        want: want.clone(),
+        eviction,
     };
     Ok((claim, victims))
 }
 
-/// A service to evict, marked as leaving until its notice is dropped.
-type Departure = (Arc<SupervisorHandle>, DrainNotice);
-
 /// A reservation's memory, held in the allocation table while the database
 /// stores the reservation. Dropping the claim releases the memory, so one
-/// that could not be stored leaves nothing behind.
+/// that could not be stored leaves nothing behind. For the same reason it
+/// takes nothing over from its victims until then: they are still running,
+/// and would be left with less than they use.
 struct Claim {
     allocations: Arc<Mutex<AllocationTable>>,
-    departures: Vec<Departure>,
+    want: BTreeMap<DeviceSlot, u64>,
+    eviction: Eviction,
 }
 
 impl Claim {
-    /// Move the claimed row to the id the database assigned, and hand over
-    /// the services to evict.
-    fn store(mut self, id: i64) -> Vec<Departure> {
-        let departures = std::mem::take(&mut self.departures);
+    /// Pledge the memory to the id the database assigned, taking over the
+    /// victims' pledges. Returns the services to stop and what they gave up.
+    fn store(mut self, id: i64) -> (Eviction, Takeover) {
+        let eviction = std::mem::take(&mut self.eviction);
         let mut table = self.allocations.lock();
-        if let Some(row) = table.remove(&manual_reservation_key(UNSTORED_ID)) {
-            table.insert(manual_reservation_key(id), row);
-        }
-        departures
+        table.remove(&manual_reservation_key(UNSTORED_ID));
+        let takeover = eviction.take_over(&mut table, &manual_reservation_key(id), &self.want);
+        (eviction, takeover)
     }
 }
 
@@ -309,22 +339,6 @@ impl Drop for Claim {
             .lock()
             .remove(&manual_reservation_key(UNSTORED_ID));
     }
-}
-
-/// Drain every victim, each in a task of its own. Dropping the handles
-/// detaches the tasks, so the drains finish whether or not the request that
-/// started them is still there to wait.
-fn start_drains(departures: Vec<Departure>) -> Vec<JoinHandle<()>> {
-    departures
-        .into_iter()
-        .map(|(handle, notice)| {
-            info!(service = %handle.name, "evicting for manual reservation");
-            tokio::spawn(async move {
-                handle.begin_drain(DrainReason::Eviction).await;
-                drop(notice);
-            })
-        })
-        .collect()
 }
 
 /// Validate the requested devices against the current snapshot and convert
@@ -372,8 +386,10 @@ fn parse_device(key: &str) -> Option<DeviceSlot> {
     (ananke_supervise::slot_to_key(&slot) == key).then_some(slot)
 }
 
+/// The devices `row` pledges memory on, in bytes.
 fn device_bytes(row: &BTreeMap<DeviceSlot, u64>) -> BTreeMap<String, u64> {
     row.iter()
+        .filter(|(_, mb)| **mb > 0)
         .map(|(slot, mb)| (ananke_supervise::slot_to_key(slot), mb * 1024 * 1024))
         .collect()
 }
@@ -385,15 +401,19 @@ fn invalid(reason: String) -> ApiErrorCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "test-fakes")]
+    use crate::supervise::{SupervisorHandle, registry::SupervisorRegistry};
 
     fn claimed() -> (Claim, Arc<Mutex<AllocationTable>>) {
+        let want = BTreeMap::from([(DeviceSlot::Cpu, 1024)]);
         let allocations = Arc::new(Mutex::new(AllocationTable::from([(
             manual_reservation_key(UNSTORED_ID),
-            BTreeMap::from([(DeviceSlot::Cpu, 1024)]),
+            want.clone(),
         )])));
         let claim = Claim {
             allocations: allocations.clone(),
-            departures: Vec::new(),
+            want,
+            eviction: Eviction::default(),
         };
         (claim, allocations)
     }
@@ -416,6 +436,30 @@ mod tests {
         let (claim, allocations) = claimed();
         drop(claim);
         assert!(allocations.lock().is_empty());
+    }
+
+    /// The victims of a claim that fails are never told to stop, so they must
+    /// still have all of their pledges.
+    #[cfg(feature = "test-fakes")]
+    #[test]
+    fn victims_keep_their_pledges_until_the_claim_is_stored() {
+        for (stored, left) in [(true, 1024), (false, 2048)] {
+            let (mut handle, _mailbox) = SupervisorHandle::stub_with_mailbox();
+            handle.name = "victim".into();
+            let registry = SupervisorRegistry::new();
+            registry.insert("victim".into(), Arc::new(handle));
+            let (mut claim, allocations) = claimed();
+            let pledge = BTreeMap::from([(DeviceSlot::Cpu, 2048)]);
+            allocations.lock().insert("victim".into(), pledge);
+            claim.eviction = Eviction::announce(&registry, [&"victim".into()]).unwrap();
+
+            if stored {
+                claim.store(7);
+            } else {
+                drop(claim);
+            }
+            assert_eq!(allocations.lock()["victim"][&DeviceSlot::Cpu], left);
+        }
     }
 
     #[test]
