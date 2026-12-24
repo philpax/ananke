@@ -1,11 +1,15 @@
-//! Fill in the field tables of `docs/configuration.md`.
+//! Fill in the config field tables in the pages under `docs/`.
 //!
-//! The guide is hand-written except for its tables. A `<!-- fields: A B -->`
-//! marker names the config types whose fields the table below it lists, and
-//! everything else is left alone. Every type in the format must be named by a
-//! marker, so a new one cannot go undocumented.
+//! The pages are hand-written except for these tables. A
+//! `<!-- fields: A B -->` marker names the config types whose fields the table
+//! below it lists, and everything else is left alone. Every type in the format
+//! must be named by exactly one marker, so a new one cannot go undocumented and
+//! no field is described in two places.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 use ananke_config::docs::fmt_duration_ms;
 use ananke_config_schema::{ConfigDefault, ConfigField, ConfigStruct, ConfigType};
@@ -14,14 +18,41 @@ use crate::gen_config::one_line;
 
 const MARKER: &str = "<!-- fields: ";
 
-/// Rewrite the table under each marker in `guide`.
-pub fn render(guide: &str, root: &'static ConfigStruct) -> Result<String, String> {
+/// A page's path and its text.
+pub type Page = (PathBuf, String);
+
+/// Rewrite the table under each marker in `pages`, and return the pages that
+/// have one.
+pub fn render(pages: Vec<Page>, root: &'static ConfigStruct) -> Result<Vec<Page>, String> {
     let mut tables = BTreeMap::new();
     collect_tables(root, &mut tables);
 
-    let mut out = String::with_capacity(guide.len());
     let mut documented = BTreeSet::new();
-    let mut lines = guide.lines().peekable();
+    let mut rendered = Vec::new();
+    for (path, text) in pages {
+        if text.lines().any(|line| line.starts_with(MARKER)) {
+            let text = render_page(&text, &tables, &mut documented)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            rendered.push((path, text));
+        }
+    }
+
+    match tables.keys().find(|name| !documented.contains(*name)) {
+        Some(name) => Err(format!(
+            "no page under docs/ has a `{MARKER}{name} -->` marker"
+        )),
+        None => Ok(rendered),
+    }
+}
+
+/// Rewrite the tables of one page, adding the types it names to `documented`.
+fn render_page(
+    page: &str,
+    tables: &BTreeMap<&'static str, String>,
+    documented: &mut BTreeSet<&'static str>,
+) -> Result<String, String> {
+    let mut out = String::with_capacity(page.len());
+    let mut lines = page.lines().peekable();
     while let Some(line) = lines.next() {
         out.push_str(line);
         out.push('\n');
@@ -30,11 +61,13 @@ pub fn render(guide: &str, root: &'static ConfigStruct) -> Result<String, String
         };
         out.push_str("\n| Field | Type | Default | Description |\n| --- | --- | --- | --- |\n");
         for name in names.trim_end_matches("-->").split_whitespace() {
-            let rows = tables
-                .get(name)
-                .ok_or_else(|| format!("the guide names `{name}`, which is not a config type"))?;
+            let (name, rows) = tables
+                .get_key_value(name)
+                .ok_or_else(|| format!("a marker names `{name}`, which is not a config type"))?;
+            if !documented.insert(name) {
+                return Err(format!("a second marker names `{name}`"));
+            }
             out.push_str(rows);
-            documented.insert(name);
         }
         while lines
             .next_if(|line| line.is_empty() || line.starts_with('|'))
@@ -44,13 +77,7 @@ pub fn render(guide: &str, root: &'static ConfigStruct) -> Result<String, String
             out.push('\n');
         }
     }
-
-    match tables.keys().find(|name| !documented.contains(*name)) {
-        Some(name) => Err(format!(
-            "docs/configuration.md needs a `{MARKER}{name} -->` marker"
-        )),
-        None => Ok(out),
-    }
+    Ok(out)
 }
 
 /// Render the rows of every type below `table`, by type name.
@@ -141,5 +168,80 @@ fn default_cell(field: &ConfigField) -> String {
     match field.inherits_defaults {
         true => format!("{cell} (or `[defaults]` value)"),
         false => cell,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INNER: ConfigStruct = ConfigStruct {
+        name: "Inner",
+        fields: &[],
+    };
+    const ROOT: ConfigStruct = ConfigStruct {
+        name: "Root",
+        fields: &[field("outer", ConfigType::Struct(&OUTER))],
+    };
+    const OUTER: ConfigStruct = ConfigStruct {
+        name: "Outer",
+        fields: &[field("inner", ConfigType::Struct(&INNER))],
+    };
+
+    fn pages(texts: &[&str]) -> Vec<Page> {
+        let name = |i| PathBuf::from(format!("{i}.md"));
+        let page = |(i, text): (usize, &&str)| (name(i), text.to_string());
+        texts.iter().enumerate().map(page).collect()
+    }
+
+    #[test]
+    fn tables_are_filled_in_on_every_page_that_has_a_marker() {
+        let source = pages(&[
+            "# A\n\n<!-- fields: Outer -->\n\n| stale |\n\nText.\n",
+            "# No tables here\n",
+            "<!-- fields: Inner -->\n",
+        ]);
+        let rendered = render(source, &ROOT).unwrap();
+        let paths: Vec<_> = rendered.iter().map(|(path, _)| path.clone()).collect();
+        assert_eq!(paths, [PathBuf::from("0.md"), PathBuf::from("2.md")]);
+        assert!(rendered[0].1.contains("| `inner` | table |"));
+        assert!(!rendered[0].1.contains("stale"));
+        assert!(rendered[0].1.ends_with("|\n\nText.\n"));
+    }
+
+    #[test]
+    fn a_type_without_a_marker_is_an_error() {
+        let error = render(pages(&["<!-- fields: Outer -->\n"]), &ROOT).unwrap_err();
+        assert!(error.contains("`<!-- fields: Inner -->`"), "{error}");
+    }
+
+    #[test]
+    fn a_type_with_two_markers_is_an_error() {
+        let source = pages(&["<!-- fields: Outer Inner -->\n", "<!-- fields: Inner -->\n"]);
+        let error = render(source, &ROOT).unwrap_err();
+        assert!(
+            error.contains("1.md") && error.contains("`Inner`"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_marker_for_an_unknown_type_is_an_error() {
+        let error = render(pages(&["<!-- fields: Gone -->\n"]), &ROOT).unwrap_err();
+        assert!(error.contains("`Gone`"), "{error}");
+    }
+
+    const fn field(name: &'static str, ty: ConfigType) -> ConfigField {
+        ConfigField {
+            name,
+            aliases: &[],
+            ty,
+            docs: "",
+            serde_default: false,
+            flatten: false,
+            duration: false,
+            inherits_defaults: false,
+            default: ConfigDefault::None,
+        }
     }
 }

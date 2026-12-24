@@ -1,5 +1,5 @@
 //! Generate the configuration artifacts from the config wire format: the field
-//! tables in `docs/configuration.md`, and the `services.ananke.settings` option
+//! tables in the pages under `docs/`, and the `services.ananke.settings` option
 //! tree in `nix/config-options.nix`.
 //!
 //! Both are projections of `<RawConfig as ConfigSchema>::TYPE`, which the
@@ -8,7 +8,7 @@
 mod docs;
 mod nix;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ananke_config::parse::RawConfig;
 use ananke_config_schema::ConfigSchema;
@@ -25,15 +25,12 @@ pub struct GenConfigArgs {
 pub fn run(args: GenConfigArgs) -> Result<(), Box<dyn std::error::Error>> {
     let repo = repo_root()?;
     let config = RawConfig::TYPE.expect_struct();
-    let guide_path = repo.join("docs/configuration.md");
-    let guide = std::fs::read_to_string(&guide_path)
-        .map_err(|source| format!("failed to read {}: {source}", guide_path.display()))?;
-    let artifacts = [
-        (docs::render(&guide, config)?, guide_path),
-        (nix::render(config)?, repo.join("nix/config-options.nix")),
-    ];
+    let mut pages = Vec::new();
+    read_pages(&repo.join("docs"), &mut pages)?;
+    let mut artifacts = docs::render(pages, config)?;
+    artifacts.push((repo.join("nix/config-options.nix"), nix::render(config)?));
 
-    for (generated, path) in &artifacts {
+    for (path, generated) in &artifacts {
         if !args.check {
             std::fs::write(path, generated)
                 .map_err(|source| format!("failed to write {}: {source}", path.display()))?;
@@ -42,6 +39,23 @@ pub fn run(args: GenConfigArgs) -> Result<(), Box<dyn std::error::Error>> {
             return Err(
                 format!("{} is stale; run `cargo xtask gen-config`", path.display()).into(),
             );
+        }
+    }
+    Ok(())
+}
+
+/// Read every Markdown file below `dir`.
+fn read_pages(dir: &Path, pages: &mut Vec<docs::Page>) -> Result<(), String> {
+    let read_error = |path: &Path, source| format!("failed to read {}: {source}", path.display());
+    let entries = std::fs::read_dir(dir).map_err(|source| read_error(dir, source))?;
+    for entry in entries {
+        let path = entry.map_err(|source| read_error(dir, source))?.path();
+        if path.is_dir() {
+            read_pages(&path, pages)?;
+        } else if path.extension().is_some_and(|extension| extension == "md") {
+            let text =
+                std::fs::read_to_string(&path).map_err(|source| read_error(&path, source))?;
+            pages.push((path, text));
         }
     }
     Ok(())

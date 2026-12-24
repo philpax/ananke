@@ -29,8 +29,8 @@ enum Command {
     GenApiDocs(gen_api_docs::GenApiDocsArgs),
     /// Generate `frontend/src/api/types.ts` from the OpenAPI spec.
     GenApiTypes(gen_api_types::GenApiTypesArgs),
-    /// Generate `docs/configuration.md` and `nix/config-options.nix` from the
-    /// config wire format.
+    /// Generate the config field tables under `docs/` and
+    /// `nix/config-options.nix` from the config wire format.
     GenConfig(gen_config::GenConfigArgs),
     /// Regenerate the frontend's Iosevka web fonts from the pinned release.
     SubsetFonts(subset_fonts::SubsetFontsArgs),
