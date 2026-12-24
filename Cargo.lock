@@ -346,6 +346,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "parking_lot",
  "serde",
  "serde_json",
  "smol_str",
