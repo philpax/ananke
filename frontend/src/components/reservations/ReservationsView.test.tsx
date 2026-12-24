@@ -105,7 +105,7 @@ describe("ReservationsView", () => {
     await renderView();
     expect(
       screen.getByText(
-        "12.00 GiB reserved · 4.00 GiB services · 8.00 GiB free of 24.00 GiB",
+        "12.00 GiB reserved · 4.00 GiB services · 8.00 GiB unreserved of 24.00 GiB",
       ),
     ).toBeInTheDocument();
     const manual = panel("Manual reservations");
@@ -210,5 +210,15 @@ describe("ReservationsView", () => {
       expect(amount).toBeInvalid();
       expect(amount).toHaveAccessibleDescription(problem);
     }
+  });
+
+  it("gives the id of a reservation once", async () => {
+    await renderView({
+      manual: [{ id: 5, created_at_ms: 0, devices: { "gpu:0": GIB } }],
+      services: [],
+    });
+    expect(
+      within(panel("Manual reservations")).getAllByText(/#5/),
+    ).toHaveLength(1);
   });
 });

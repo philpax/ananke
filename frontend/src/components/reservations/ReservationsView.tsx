@@ -173,8 +173,8 @@ function DeviceRow({ budget }: { readonly budget: DeviceBudget }) {
       t("reservations.reserved", { bytes: formatBytes(budget.manual) }),
     budget.services > 0 &&
       t("reservations.servicesBytes", { bytes: formatBytes(budget.services) }),
-    t("reservations.freeOf", {
-      free: formatBytes(budget.unpledged),
+    t("reservations.unreservedOf", {
+      bytes: formatBytes(budget.unpledged),
       total: formatBytes(budget.total),
     }),
   ]
@@ -208,14 +208,14 @@ function DeviceAmounts({
 }) {
   const deviceName = useDeviceName();
   return (
-    <span className="flex flex-wrap items-center gap-x-2 font-mono text-xs text-soft">
+    <span className="flex flex-wrap items-center gap-x-4 font-mono text-xs text-soft">
       {deviceEntries(devices).map(([device, bytes]) => (
         <span
           key={device}
           className="inline-flex shrink-0 items-center gap-1.5"
         >
           <DeviceLabel device={{ id: device, name: deviceName(device) }} />
-          {formatBytes(bytes)}
+          <span className="min-w-[9ch] text-right">{formatBytes(bytes)}</span>
         </span>
       ))}
     </span>
@@ -232,17 +232,20 @@ function ManualRow({
   const { t } = useTranslation();
   const remove = useRemoveReservation();
   const name = reservationName(reservation.id, reservation.label, t);
+  const placedAt = formatTimestamp(reservation.created_at_ms);
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5">
-      <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex w-full min-w-0 flex-col gap-1 md:w-1/3">
         <span className="text-sm font-semibold wrap-anywhere text-ink">
           {name}
         </span>
         <span className="text-xs text-muted">
-          {t("reservations.manualMeta", {
-            id: reservation.id,
-            time: formatTimestamp(reservation.created_at_ms),
-          })}
+          {reservation.label
+            ? t("reservations.manualMeta", {
+                id: reservation.id,
+                time: placedAt,
+              })
+            : placedAt}
         </span>
       </div>
       <DeviceAmounts devices={reservation.devices} />
@@ -277,7 +280,7 @@ function ServiceRow({
     reservation.state === "running" || reservation.state === "starting";
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5">
-      <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex w-full min-w-0 flex-col gap-1 md:w-1/3">
         <Link
           to={`/services/${encodeURIComponent(reservation.service)}`}
           className="font-mono text-sm font-semibold wrap-anywhere text-ink hover:text-accent hover:underline"
@@ -409,7 +412,7 @@ function NewReservation({
               />
               <span className="text-xs text-muted">
                 {t("reservations.amountHint", {
-                  free: formatBytes(b.unpledged),
+                  bytes: formatBytes(b.unpledged),
                 })}
               </span>
             </label>
