@@ -109,11 +109,15 @@ function panel(heading: string): HTMLElement {
 describe("ReservationsView", () => {
   it("shows each device's split and both kinds of reservation", async () => {
     await renderView();
-    expect(
-      screen.getByText(
-        "12.00 GiB reserved · 4.00 GiB services · 8.00 GiB unreserved of 24.00 GiB",
-      ),
-    ).toBeInTheDocument();
+    const split =
+      "4.00 GiB services · 12.00 GiB reserved · 8.00 GiB unreserved of 24.00 GiB";
+    expect(panel("Devices")).toHaveTextContent(split);
+    const bar = screen.getByRole("img", { name: `gpu:0: ${split}` });
+    // Each swatch has the colour of its part of the bar, in the same order.
+    const colour = (el: Element) => /\bbg-\S+/.exec(el.className)?.[0];
+    const swatches = panel("Devices").querySelectorAll("[aria-hidden]");
+    expect([...swatches].map(colour)).toEqual([...bar.children].map(colour));
+    expect(new Set([...swatches].map(colour)).size).toBe(2);
     const manual = panel("Manual reservations");
     expect(within(manual).getByText("train")).toBeInTheDocument();
     expect(

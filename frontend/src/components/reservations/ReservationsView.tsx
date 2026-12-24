@@ -5,7 +5,7 @@
 // service's row offers a stop as a shortcut, while its page stays the place
 // to manage it.
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
@@ -23,7 +23,7 @@ import type {
 import { formatBytes, formatTimestamp } from "../../util.ts";
 import { reservationName } from "../events/eventSummary.ts";
 import { Button } from "../ui/button/Button.tsx";
-import { MemoryBar } from "../ui/data/MemoryBar.tsx";
+import { MemoryBar, MemorySwatch } from "../ui/data/MemoryBar.tsx";
 import { DeviceLabel } from "../ui/device/DeviceLabel.tsx";
 import { EmptyState } from "../ui/feedback/EmptyState.tsx";
 import { Message } from "../ui/feedback/Message.tsx";
@@ -142,18 +142,27 @@ export function ReservationsView() {
 
 function DeviceRow({ budget }: { readonly budget: DeviceBudget }) {
   const { t } = useTranslation();
-  const summary = [
-    budget.manual > 0 &&
-      t("reservations.reserved", { bytes: formatBytes(budget.manual) }),
-    budget.services > 0 &&
-      t("reservations.servicesBytes", { bytes: formatBytes(budget.services) }),
-    t("reservations.unreservedOf", {
-      bytes: formatBytes(budget.unpledged),
-      total: formatBytes(budget.total),
-    }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  // In the order the bar draws them.
+  const held = [
+    {
+      kind: "others",
+      bytes: budget.services,
+      text: t("reservations.servicesBytes", {
+        bytes: formatBytes(budget.services),
+      }),
+    },
+    {
+      kind: "self",
+      bytes: budget.manual,
+      text: t("reservations.reserved", { bytes: formatBytes(budget.manual) }),
+    },
+  ] as const;
+  const shown = held.filter((part) => part.bytes > 0);
+  const unreserved = t("reservations.unreservedOf", {
+    bytes: formatBytes(budget.unpledged),
+    total: formatBytes(budget.total),
+  });
+  const summary = [...shown.map((part) => part.text), unreserved].join(" · ");
   return (
     <li className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-baseline gap-x-2">
@@ -170,7 +179,18 @@ function DeviceRow({ budget }: { readonly budget: DeviceBudget }) {
         size="md"
         label={`${budget.id}: ${summary}`}
       />
-      <span className="text-xs text-muted">{summary}</span>
+      <span className="text-xs text-muted">
+        {shown.map((part) => (
+          <Fragment key={part.kind}>
+            <span className="inline-flex items-center gap-1.5">
+              <MemorySwatch kind={part.kind} />
+              {part.text}
+            </span>
+            {" · "}
+          </Fragment>
+        ))}
+        {unreserved}
+      </span>
     </li>
   );
 }

@@ -51,6 +51,16 @@ export function MemoryBar({
   );
 }
 
+/// The colour of one kind of segment, to put before the text that names it.
+export function MemorySwatch({ kind }: { readonly kind: MemorySegmentKind }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn("inline-block size-2 shrink-0", SEGMENT_CLASSES[kind])}
+    />
+  );
+}
+
 const SEGMENT_CLASSES: Readonly<Record<MemorySegmentKind, string>> = {
   used: "bg-accent-data",
   pledged: "bg-line-strong",
