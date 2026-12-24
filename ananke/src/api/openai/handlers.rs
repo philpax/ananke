@@ -2,6 +2,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 use std::{
+    num::NonZeroU32,
     task::Poll,
     time::{Duration, Instant},
 };
@@ -138,8 +139,8 @@ pub async fn list_models(State(state): State<AppState>) -> Response {
 fn model_listing(id: &str, svc: &ServiceConfig) -> ModelListing {
     let limits = svc.context_limits();
     ModelListing {
-        max_input_tokens: limits.max_input_tokens,
-        max_tokens: limits.max_tokens,
+        max_input_tokens: limits.max_input_tokens.map(NonZeroU32::get),
+        max_tokens: limits.max_tokens.map(NonZeroU32::get),
         ..ModelListing::new(id.to_string(), svc.modality, svc.metadata.clone())
     }
 }

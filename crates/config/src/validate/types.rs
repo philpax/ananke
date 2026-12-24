@@ -1,7 +1,7 @@
 //! The validated configuration tree: the daemon-global settings and the
 //! per-service config each supervisor is built from.
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, num::NonZeroU32, path::PathBuf, sync::Arc};
 
 use ananke_api::shared::{metadata::AnankeMetadata, modality::Modality};
 use smol_str::SmolStr;
@@ -330,13 +330,13 @@ pub struct CommandConfig {
 }
 
 /// Token limits declared for a runtime that ananke cannot inspect. Each is
-/// `None` when undeclared, and never zero.
+/// `None` when undeclared.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ContextLimits {
     /// The largest prompt the runtime accepts.
-    pub max_input_tokens: Option<u32>,
+    pub max_input_tokens: Option<NonZeroU32>,
     /// The largest completion the runtime generates.
-    pub max_tokens: Option<u32>,
+    pub max_tokens: Option<NonZeroU32>,
 }
 
 /// OpenAI-proxy settings for a command service fronted by the multiplexer.

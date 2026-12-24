@@ -1,6 +1,6 @@
 //! `GET /api/services/{name}` and the live `service` resource.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::NonZeroU32};
 
 use ananke_api::{
     services::detail::{ContainerDetail, RestartEvent, ServiceDetail},
@@ -147,8 +147,8 @@ pub(crate) async fn service_detail_snapshot(
         placement_preview,
         current_allocation,
         modality: svc_cfg.modality,
-        max_input_tokens: context_limits.max_input_tokens,
-        max_tokens: context_limits.max_tokens,
+        max_input_tokens: context_limits.max_input_tokens.map(NonZeroU32::get),
+        max_tokens: context_limits.max_tokens.map(NonZeroU32::get),
         ananke_metadata: svc_cfg.metadata.clone(),
         last_used_ms: state.activity.last_ms(&svc_cfg.name),
         recent_restarts,

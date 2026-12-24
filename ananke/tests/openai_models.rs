@@ -1,6 +1,8 @@
 #![cfg(feature = "test-fakes")]
 mod common;
 
+use std::num::NonZeroU32;
+
 use ananke::api::openai;
 use ananke_api::openai::ModelsResponse;
 use ananke_config::validate::{
@@ -74,20 +76,21 @@ async fn an_unlisted_service_is_routed_but_not_listed() {
 /// and a service that declares neither keeps the entry it always had.
 #[tokio::test(flavor = "current_thread")]
 async fn declared_context_limits_are_listed() {
+    // Zero stands for a limit that is not declared.
     let declared = |name: &str, max_input_tokens, max_tokens| {
         let mut svc = minimal_command_service(name, vec!["serve".into()]);
         svc.openai_compat = true;
         expect_command(&mut svc).context_limits = ContextLimits {
-            max_input_tokens,
-            max_tokens,
+            max_input_tokens: NonZeroU32::new(max_input_tokens),
+            max_tokens: NonZeroU32::new(max_tokens),
         };
         svc
     };
     let h = build_harness(vec![
-        declared("both", Some(114_688), Some(16_384)),
-        declared("window", Some(114_688), None),
-        declared("cap", None, Some(16_384)),
-        declared("neither", None, None),
+        declared("both", 114_688, 16_384),
+        declared("window", 114_688, 0),
+        declared("cap", 0, 16_384),
+        declared("neither", 0, 0),
     ])
     .await;
 

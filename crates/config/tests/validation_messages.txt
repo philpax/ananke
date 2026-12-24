@@ -33,5 +33,5 @@
 032|failed to parse config at <config>: service name `reservation:1` starts with `reservation:`, which is reserved for manual reservations
 033|failed to parse config at <config>: service a: max_input_tokens is for command services; a llama-cpp service takes its limits from `context` and the model's GGUF
 034|failed to parse config at <config>: service a: max_tokens is for command services; a llama-cpp service takes its limits from `context` and the model's GGUF
-035|failed to parse config at <config>: service a: max_input_tokens must be greater than zero; leave it unset if the limit is unknown
-036|failed to parse config at <config>: service a: max_tokens must be greater than zero; leave it unset if the limit is unknown
+035|failed to parse config at <config>: service a: max_input_tokens must be greater than zero; to leave the limit undeclared, remove the field from this service and from any service it extends
+036|failed to parse config at <config>: service a: max_tokens must be greater than zero; to leave the limit undeclared, remove the field from this service and from any service it extends
