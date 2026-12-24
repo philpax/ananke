@@ -568,3 +568,61 @@ async fn a_dynamic_victim_is_pledged_for_what_was_not_taken_from_it() {
     assert_eq!(pledged(&card), (6, 16));
     card.finish(&["comfy", "evictor"]).await;
 }
+
+/// Only the evictions a start waits for stop its clock. One that goes on
+/// beside the peer that really blocks it is no reason to wait longer.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_eviction_elsewhere_does_not_extend_the_wait_for_a_busy_peer() {
+    let card = Card::new(vec![
+        service("busy", 14, 60),
+        service("victim", 2, 40),
+        service("evictor", 9, 60),
+        service("blocked", 10, 60),
+    ])
+    .await;
+    card.start("victim").await;
+    card.start("busy").await;
+    let busy = card.keep_busy("busy");
+    let busy_victim = card.keep_busy("victim");
+    let evictor = card.request("evictor").await;
+    assert_eq!(card.state_of("victim"), ServiceState::Draining);
+
+    let blocked = card.request("blocked").await;
+    let refused = tokio::time::timeout(Duration::from_secs(15), blocked)
+        .await
+        .expect("the grace should run out")
+        .unwrap()
+        .unwrap_err();
+    assert!(refused.contains("Blocked"), "{refused}");
+    assert!(refused.contains("busy"), "{refused}");
+
+    drop((busy, busy_victim));
+    evictor.await.unwrap().unwrap();
+    card.finish(&["busy", "evictor"]).await;
+}
+
+/// A victim with more memory than its evictor takes is still a peer to wait
+/// for. It is leaving, so the wait beside its evictor costs no grace either.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn waiting_for_an_evictor_and_its_victim_costs_no_grace() {
+    let mut victim = service("victim", 20, 60);
+    victim.stop_grace_ms = 30_000;
+    let card = Card::new(vec![
+        victim,
+        service("evictor", 14, 60),
+        service("next", 12, 60),
+    ])
+    .await;
+    card.h.process_spawner.set_ignore_sigterm(true);
+    card.start("victim").await;
+    card.h.process_spawner.set_ignore_sigterm(false);
+    let evictor = card.request("evictor").await;
+    let next = card.request("next").await;
+
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(card.state_of("victim"), ServiceState::Draining);
+    assert!(!next.is_finished(), "gave up during the drain");
+    evictor.await.unwrap().unwrap();
+    next.await.unwrap().unwrap();
+    card.finish(&["next"]).await;
+}

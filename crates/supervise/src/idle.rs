@@ -399,7 +399,7 @@ impl RunLoop {
         //
         // Without a peer to name there is nothing to be blocked by: the start
         // was about to be planned again, and the plan says what is wrong.
-        let evicting = self.queued_watch.iter().any(|peer| self.has_claim(peer));
+        let evicting = self.waits_only_for_evictions();
         if let Some(wait) = &mut self.queue_wait {
             wait.advance(evicting);
             if wait.waited > QUEUE_BLOCKED_GRACE && !self.queued_watch.is_empty() {
@@ -504,6 +504,21 @@ impl RunLoop {
         let next = transition(&self.read_state(), StateEvent::SpawnRequested);
         self.set_state(next);
         true
+    }
+
+    /// Whether evictions are all that the queued Ensure waits for: every peer
+    /// it watches is making room, or is on its way out beside one that is. Any
+    /// other peer is what really blocks it, and keeps the clock running.
+    fn waits_only_for_evictions(&self) -> bool {
+        let leaving = |peer: &SmolStr| {
+            self.deps
+                .registry
+                .get(peer)
+                .is_some_and(|handle| handle.is_draining())
+        };
+        let mut watched = self.queued_watch.iter();
+        watched.clone().any(|peer| self.has_claim(peer))
+            && watched.all(|peer| self.has_claim(peer) || leaving(peer))
     }
 
     /// Fail the queued Ensure because the peers it watches stayed busy for
