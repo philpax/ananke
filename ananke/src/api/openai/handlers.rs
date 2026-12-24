@@ -113,28 +113,30 @@ pub fn register(router: Router, state: AppState) -> Router {
 pub async fn list_models(State(state): State<AppState>) -> Response {
     let mut data = Vec::new();
     let effective = state.config.effective();
-    for (name, handle) in state.registry.all() {
+    for svc in &effective.services {
         // Hide services whose template doesn't speak OpenAI. llama-cpp
         // does; `command` services don't (wrap them in a llama-cpp-
         // compatible proxy if you need to list one here).
-        let Some(svc) = effective.services.iter().find(|s| s.name == name) else {
-            continue;
-        };
         if !svc.openai_compat {
             continue;
         }
-        match handle.peek_state() {
-            ServiceState::Idle | ServiceState::Starting | ServiceState::Running => {
-                // Routing does not read `listed`: a request that names an
-                // unlisted service or alias is handled like any other.
-                if svc.listed {
-                    data.push(model_listing(&name, svc));
-                }
-                for alias in svc.aliases.iter().filter(|a| a.listed) {
-                    data.push(model_listing(&alias.name, svc));
-                }
-            }
-            _ => {}
+        // A service without a supervisor has just been added by a reload, and
+        // will be idle once it has one. It is listed meanwhile, so that an
+        // alias that moves to it does not disappear for the time in between.
+        let service_state = state.registry.get(&svc.name).map(|h| h.peek_state());
+        if !matches!(
+            service_state,
+            None | Some(ServiceState::Idle | ServiceState::Starting | ServiceState::Running)
+        ) {
+            continue;
+        }
+        // Routing does not read `listed`: a request that names an unlisted
+        // service or alias is handled like any other.
+        if svc.listed {
+            data.push(model_listing(&svc.name, svc));
+        }
+        for alias in svc.aliases.iter().filter(|a| a.listed) {
+            data.push(model_listing(&alias.name, svc));
         }
     }
     let body = ModelsResponse::new(data);
@@ -160,7 +162,7 @@ fn model_listing(id: &str, svc: &ServiceConfig) -> ModelListing {
         (status = 200, description = "Proxied from upstream"),
         (status = 400, body = ApiError, description = "invalid_request_error"),
         (status = 404, body = ApiError, description = "model_not_found"),
-        (status = 503, body = ApiError, description = "service_disabled, start_queue_full, start_failed, insufficient_capacity, service_blocked"),
+        (status = 503, body = ApiError, description = "service_disabled, service_not_ready, start_queue_full, start_failed, insufficient_capacity, service_blocked"),
         (status = 502, body = ApiError, description = "upstream_unavailable")
     )
 )]
@@ -181,7 +183,7 @@ pub async fn chat_completions(
         (status = 200, description = "Proxied from upstream"),
         (status = 400, body = ApiError, description = "invalid_request_error"),
         (status = 404, body = ApiError, description = "model_not_found"),
-        (status = 503, body = ApiError, description = "service_disabled, start_queue_full, start_failed, insufficient_capacity, service_blocked"),
+        (status = 503, body = ApiError, description = "service_disabled, service_not_ready, start_queue_full, start_failed, insufficient_capacity, service_blocked"),
         (status = 502, body = ApiError, description = "upstream_unavailable")
     )
 )]
@@ -202,7 +204,7 @@ pub async fn completions(
         (status = 200, description = "Proxied from upstream"),
         (status = 400, body = ApiError, description = "invalid_request_error"),
         (status = 404, body = ApiError, description = "model_not_found"),
-        (status = 503, body = ApiError, description = "service_disabled, start_queue_full, start_failed, insufficient_capacity, service_blocked"),
+        (status = 503, body = ApiError, description = "service_disabled, service_not_ready, start_queue_full, start_failed, insufficient_capacity, service_blocked"),
         (status = 502, body = ApiError, description = "upstream_unavailable")
     )
 )]

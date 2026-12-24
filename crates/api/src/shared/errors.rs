@@ -55,6 +55,9 @@ pub enum ApiErrorCodeSlug {
     ServiceNotFound,
     /// Service is administratively disabled.
     ServiceDisabled,
+    /// The service is configured, but a config reload is still being applied and
+    /// has not set it up yet. The request can be retried.
+    ServiceNotReady,
     /// Supervisor's start queue saturated.
     StartQueueFull,
     /// Spawn / health-probe / queue-bus failure during ensure.

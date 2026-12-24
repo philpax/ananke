@@ -482,6 +482,7 @@ export interface components {
       | "model_not_found"
       | "service_not_found"
       | "service_disabled"
+      | "service_not_ready"
       | "start_queue_full"
       | "start_failed"
       | "insufficient_capacity"
@@ -2973,7 +2974,7 @@ export interface operations {
           "application/json": components["schemas"]["ApiError"];
         };
       };
-      /** @description service_disabled, start_queue_full, start_failed, insufficient_capacity, service_blocked */
+      /** @description service_disabled, service_not_ready, start_queue_full, start_failed, insufficient_capacity, service_blocked */
       503: {
         headers: {
           [name: string]: unknown;
@@ -3031,7 +3032,7 @@ export interface operations {
           "application/json": components["schemas"]["ApiError"];
         };
       };
-      /** @description service_disabled, start_queue_full, start_failed, insufficient_capacity, service_blocked */
+      /** @description service_disabled, service_not_ready, start_queue_full, start_failed, insufficient_capacity, service_blocked */
       503: {
         headers: {
           [name: string]: unknown;
@@ -3089,7 +3090,7 @@ export interface operations {
           "application/json": components["schemas"]["ApiError"];
         };
       };
-      /** @description service_disabled, start_queue_full, start_failed, insufficient_capacity, service_blocked */
+      /** @description service_disabled, service_not_ready, start_queue_full, start_failed, insufficient_capacity, service_blocked */
       503: {
         headers: {
           [name: string]: unknown;

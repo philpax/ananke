@@ -42,6 +42,9 @@ pub enum ApiErrorCode {
     /// Service is administratively disabled (OOM auto-disable, hit max
     /// restarts, operator-disabled, …).
     ServiceDisabled { subject: Subject, reason: String },
+    /// The service is in the config, but a reload has not set up its supervisor
+    /// yet.
+    ServiceNotReady { subject: Subject },
     /// Supervisor's start queue saturated.
     StartQueueFull { subject: Subject },
     /// Spawn / health-probe / queue-bus failure during ensure.
@@ -107,6 +110,7 @@ impl ApiErrorCode {
             Self::ModelNotFound { .. } => ApiErrorCodeSlug::ModelNotFound,
             Self::ServiceNotFound { .. } => ApiErrorCodeSlug::ServiceNotFound,
             Self::ServiceDisabled { .. } => ApiErrorCodeSlug::ServiceDisabled,
+            Self::ServiceNotReady { .. } => ApiErrorCodeSlug::ServiceNotReady,
             Self::StartQueueFull { .. } => ApiErrorCodeSlug::StartQueueFull,
             Self::StartFailed { .. } => ApiErrorCodeSlug::StartFailed,
             Self::InsufficientCapacity { .. } => ApiErrorCodeSlug::InsufficientCapacity,
@@ -136,6 +140,7 @@ impl ApiErrorCode {
             | Self::ServiceNotFound { .. }
             | Self::ReservationNotFound { .. } => StatusCode::NOT_FOUND,
             Self::ServiceDisabled { .. }
+            | Self::ServiceNotReady { .. }
             | Self::StartQueueFull { .. }
             | Self::StartFailed { .. }
             | Self::InsufficientCapacity { .. }
@@ -178,6 +183,7 @@ impl ApiErrorCode {
             | Self::SubscriptionLimit { .. }
             | Self::ReservationNotFound { .. } => ApiErrorKind::InvalidRequestError,
             Self::ServiceDisabled { .. }
+            | Self::ServiceNotReady { .. }
             | Self::StartQueueFull { .. }
             | Self::StartFailed { .. }
             | Self::InsufficientCapacity { .. }
@@ -199,6 +205,11 @@ impl ApiErrorCode {
             Self::ServiceNotFound { name } => format!("service `{name}` not found"),
             Self::ServiceDisabled { subject, reason } => {
                 format!("{subject} is disabled: {reason}")
+            }
+            Self::ServiceNotReady { subject } => {
+                format!(
+                    "{subject} is not ready: a config reload is still being applied, so try again shortly"
+                )
             }
             Self::StartQueueFull { subject } => format!("start queue full for {subject}"),
             Self::StartFailed { subject, reason } => {

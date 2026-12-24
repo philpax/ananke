@@ -344,6 +344,9 @@ fn render_error_code_table(out: &mut String, spec: &Value) {
                 "Management caller referenced a service that isn't in the config."
             }
             "service_disabled" => "Service is administratively disabled.",
+            "service_not_ready" => {
+                "A config reload is still setting the service up. Retry the request shortly."
+            }
             "start_queue_full" => "Supervisor's start queue saturated.",
             "start_failed" => "Spawn or health-probe failure during ensure.",
             "insufficient_capacity" => "Packer couldn't lay out the model on available devices.",

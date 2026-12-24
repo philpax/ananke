@@ -476,11 +476,12 @@ fn disable_response_tagged_union() {
 
 #[test]
 fn error_slug_serde_roundtrips() {
-    // The 15 named variants serialise to their snake_case slugs.
+    // The named variants serialise to their snake_case slugs.
     let cases = [
         (ApiErrorCodeSlug::ModelNotFound, "model_not_found"),
         (ApiErrorCodeSlug::ServiceNotFound, "service_not_found"),
         (ApiErrorCodeSlug::ServiceDisabled, "service_disabled"),
+        (ApiErrorCodeSlug::ServiceNotReady, "service_not_ready"),
         (ApiErrorCodeSlug::StartQueueFull, "start_queue_full"),
         (ApiErrorCodeSlug::StartFailed, "start_failed"),
         (

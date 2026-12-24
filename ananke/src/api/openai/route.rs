@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use ananke_proxy::errors::Subject;
 use tracing::warn;
 
 use crate::{
@@ -23,7 +24,8 @@ pub struct Route<'a> {
 ///
 /// Only the config decides what a name means. A reload changes the config
 /// first and the registry afterwards, so for a while the registry can still
-/// hold a removed service whose name is now an alias.
+/// hold a removed service whose name is now an alias, and can lack a service
+/// that the config has added.
 pub fn resolve<'a>(
     config: &'a EffectiveConfig,
     registry: &SupervisorRegistry,
@@ -36,7 +38,9 @@ pub fn resolve<'a>(
     };
     let service = &target.service.name;
     let Some(handle) = registry.get(service) else {
-        let error = ApiErrorCode::ModelNotFound { name: model.into() };
+        let error = ApiErrorCode::ServiceNotReady {
+            subject: Subject::Model(model.into()),
+        };
         return Err(rejected(endpoint, model, service, error));
     };
     Ok(Route { target, handle })

@@ -9,7 +9,7 @@ use ananke::{
     api::openai,
     config::{AliasConfig, EffectiveConfig, ServiceConfig},
 };
-use ananke_api::shared::Modality;
+use ananke_api::{events::Event, shared::Modality};
 use ananke_config::validate::{
     ContextLimits, OpenAiProxyConfig,
     test_fixtures::{expect_command, minimal_command_service},
@@ -270,7 +270,7 @@ async fn aliases_are_listed_independently_of_the_service() {
         max_tokens: NonZeroU32::new(16_384),
     };
     let open = llama_with("open", vec![unlisted("quiet"), alias("loud", json!({}))]);
-    let h = build_harness(vec![hidden, open]).await;
+    let h = build_harness(vec![open, hidden]).await;
 
     let models = listing(&h).await;
     let ids: Vec<_> = models.iter().map(|m| m["id"].as_str().unwrap()).collect();
@@ -332,6 +332,50 @@ async fn a_removed_services_name_can_become_an_alias() {
     let sent = forwarded(&h, CHAT, json!({"model": "old"})).await;
     assert_eq!(sent["model"], "new");
     assert_eq!(listed_ids(&h).await, ["new", "old"]);
+    h.cleanup().await;
+}
+
+/// One reload replaces the service behind an alias. Until the reconciler has
+/// set the new service up, the alias is known but not ready: clients are told
+/// to retry rather than that the model does not exist, and it stays listed.
+#[tokio::test(flavor = "current_thread")]
+async fn an_alias_survives_the_replacement_of_its_service() {
+    let agent = || vec![alias("agent", json!({}))];
+    let h = build_harness(vec![llama_with("old", agent())]).await;
+    assert_eq!(listed_ids(&h).await, ["old", "agent"]);
+
+    reload(&h, vec![llama_with("new", agent())]);
+    for (path, body) in [
+        (CHAT, json!({"model": "agent"})),
+        (CHAT, json!({"model": "new"})),
+        ("/tokenize", json!({"model": "agent"})),
+        // The sole llama-cpp service, chosen without a name.
+        ("/tokenize", json!({"content": "hi"})),
+    ] {
+        let (status, response) = post(&h, path, body.clone()).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path} {body}");
+        let error = &response["error"];
+        assert_eq!(error["code"], "service_not_ready", "{path} {body}");
+        let name = body["model"].as_str().unwrap_or("new");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains(&format!("model `{name}`")), "{message}");
+    }
+    assert_eq!(listed_ids(&h).await, ["new", "agent"]);
+    let (status, _) = post(&h, CHAT, json!({"model": "old"})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a removed name is unknown");
+
+    h.state.events.publish(Event::ConfigReloaded {
+        at_ms: 0,
+        changed_services: vec!["new".into(), "old".into()],
+    });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while h.state.registry.get("new").is_none() {
+        assert!(tokio::time::Instant::now() < deadline, "never provisioned");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let sent = forwarded(&h, CHAT, json!({"model": "agent"})).await;
+    assert_eq!(sent["model"], "new");
+    assert_eq!(listed_ids(&h).await, ["new", "agent"]);
     h.cleanup().await;
 }
 
