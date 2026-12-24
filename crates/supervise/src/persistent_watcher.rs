@@ -102,11 +102,14 @@ pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<b
     }
 }
 
+/// Whether the service is on-demand. One that is not in the config counts,
+/// since a reload may have removed or renamed it while it was loaded. The rule
+/// that makes a persistent service yield takes it the same way.
 fn is_on_demand(effective: &EffectiveConfig, name: &str) -> bool {
-    effective
+    !effective
         .services
         .iter()
-        .any(|s| s.name == name && s.lifecycle == Lifecycle::OnDemand)
+        .any(|s| s.name == name && s.lifecycle == Lifecycle::Persistent)
 }
 
 /// Whether the event is an on-demand service giving up its memory. The steps

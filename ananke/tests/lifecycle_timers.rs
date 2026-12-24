@@ -238,3 +238,31 @@ async fn nothing_returns_while_a_service_that_never_unloads_is_loaded() {
     assert_about(until_loaded(resident, true).await, 5 * MINUTE);
     h.cleanup().await;
 }
+
+/// Whoever was using a model that is taken out of the config, or renamed, may
+/// carry on with it under another name.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn removing_a_loaded_on_demand_service_counts_too() {
+    for renamed in [false, true] {
+        let (h, handles) = harness(resident_and_visitor()).await;
+        let [resident, visitor] = [&handles[0], &handles[1]];
+        request(visitor).await;
+        // Its start counts as well, so let more than the wait pass since then.
+        sleep(8 * MINUTE).await;
+        assert_eq!(visitor.peek_state(), ServiceState::Running);
+        assert!(!resident.peek_state().is_active());
+
+        let mut services = h.state.config.effective().services.clone();
+        let mut changed = vec!["visitor"];
+        if renamed {
+            services[1].name = "guest".into();
+            changed.insert(0, "guest");
+        } else {
+            services.pop();
+        }
+        common::reload(&h, services, &changed);
+        assert_about(until_loaded(resident, true).await, 5 * MINUTE);
+        assert!(h.state.registry.get("visitor").is_none());
+        h.cleanup().await;
+    }
+}
