@@ -39,16 +39,21 @@ impl RunLoop {
             .map(|p| &p.allocation)
             .unwrap_or(&self.init.allocation);
 
-        let launched = match launch_workload(
-            &current,
-            spawn_alloc,
-            self.packed_for_spawn.as_ref().map(|p| &p.args),
-            self.init.service_id,
-            &self.deps.system,
-            &self.deps.db,
-        )
-        .await
-        {
+        let port = &mut self.port;
+        let launch = async {
+            let (name, private_port) = (current.name.clone(), current.private_port);
+            *port = Some(self.deps.config.hold_port(name, private_port)?);
+            launch_workload(
+                &current,
+                spawn_alloc,
+                self.packed_for_spawn.as_ref().map(|p| &p.args),
+                self.init.service_id,
+                &self.deps.system,
+                &self.deps.db,
+            )
+            .await
+        };
+        let launched = match launch.await {
             Ok(l) => l,
             Err(e) => {
                 error!(error = %e, "launch failed; aborting spawn");

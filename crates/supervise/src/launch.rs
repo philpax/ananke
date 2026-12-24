@@ -10,7 +10,7 @@
 //! ownership row is persisted.
 
 use ananke_allocator::placement::CommandArgs;
-use ananke_config::validate::ServiceConfig;
+use ananke_config::{manager::PortInUse, validate::ServiceConfig};
 use ananke_db::{Database, models::RunningService};
 use ananke_devices::Allocation;
 use ananke_system::SystemDeps;
@@ -38,6 +38,7 @@ pub struct LaunchedWorkload {
 /// Error from the launch orchestration path.
 #[derive(Debug)]
 pub enum LaunchError {
+    PortInUse(PortInUse),
     Render(String),
     Create(String),
     Persist(String),
@@ -49,6 +50,7 @@ pub enum LaunchError {
 impl std::fmt::Display for LaunchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            LaunchError::PortInUse(e) => write!(f, "{e}"),
             LaunchError::Render(e) => write!(f, "render workload: {e}"),
             LaunchError::Create(e) => write!(f, "create container: {e}"),
             LaunchError::Persist(e) => write!(f, "persist ownership: {e}"),
@@ -60,6 +62,12 @@ impl std::fmt::Display for LaunchError {
 }
 
 impl std::error::Error for LaunchError {}
+
+impl From<PortInUse> for LaunchError {
+    fn from(e: PortInUse) -> Self {
+        Self::PortInUse(e)
+    }
+}
 
 /// Launch the workload for `svc` under `alloc`, returning the running handle
 /// and the persisted identity. `service_id` is the DB service row id used to

@@ -45,7 +45,7 @@ async fn start_proxy() -> (JoinHandle<()>, u16) {
         let _shutdown = shutdown;
         let _ = serve_with_activity(
             ([127, 0, 0, 1], port).into(),
-            Arc::new(|| 1),
+            Arc::new(|| Some(1)),
             shutdown_rx,
             Arc::new(|| Box::pin(async { None })),
             InflightCounter::detached(),

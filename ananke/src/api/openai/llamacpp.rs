@@ -79,7 +79,6 @@ const NATIVE_PATHS: &[&str] = &[
 struct Target {
     name: SmolStr,
     handle: Arc<SupervisorHandle>,
-    private_port: u16,
     max_request_duration_ms: u64,
 }
 
@@ -162,15 +161,16 @@ async fn passthrough(State(state): State<AppState>, req: Request<Body>) -> Respo
     // pinned against drain/eviction for the full response (including SSE).
     state.activity.ping(&target.name);
     let guard = InflightGuard::new(state.inflight.counter(&target.name));
+    let Some(port) = state.config.child_port(&target.name) else {
+        warn!(service = %target.name, "the service stopped before the request reached it");
+        return errors::upstream_unavailable("upstream unavailable: the service has stopped");
+    };
 
     let client = hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
         .build_http::<ProxyBody>();
 
     // Invariant: the port is a validated `u16` and the path came from the
     // client's own URI, so the constructed http URL always parses.
-    let port = state
-        .config
-        .upstream_port(&target.name, target.private_port);
     let uri = format!("http://127.0.0.1:{port}{path_and_query}")
         .parse::<hyper::Uri>()
         .unwrap_or_else(|_| {
@@ -297,7 +297,6 @@ fn llama_cpp_targets(state: &AppState) -> Vec<Target> {
             state.registry.get(&s.name).map(|handle| Target {
                 name: s.name.clone(),
                 handle,
-                private_port: s.private_port,
                 max_request_duration_ms: s.max_request_duration_ms,
             })
         })
@@ -330,7 +329,6 @@ fn named_target(state: &AppState, model: &str) -> Result<Target, ApiErrorCode> {
     Ok(Target {
         name: svc.name.clone(),
         handle,
-        private_port: svc.private_port,
         max_request_duration_ms: svc.max_request_duration_ms,
     })
 }

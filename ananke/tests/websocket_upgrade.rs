@@ -230,7 +230,7 @@ async fn websocket_session_holds_inflight_and_pings_activity() {
 
     tokio::spawn(proxy::serve_with_activity(
         proxy_addr,
-        Arc::new(move || backend_port),
+        Arc::new(move || Some(backend_port)),
         shutdown_rx,
         before_request,
         inflight_counter.clone(),

@@ -45,7 +45,7 @@ mod watchdogs;
 use std::{sync::Arc, time::Duration};
 
 use ananke_allocator::{AllocationTable, placement::Packed};
-use ananke_config::validate::ServiceConfig;
+use ananke_config::{manager::PortHold, validate::ServiceConfig};
 pub use ananke_placement::{DrainReason, KillHandle};
 pub use orphans::{OrphanDisposition, reconcile};
 use parking_lot::Mutex as SyncMutex;
@@ -93,19 +93,11 @@ async fn run(
     rx: mpsc::Receiver<SupervisorCommand>,
     mirror: Arc<SyncMutex<MirroredState>>,
 ) {
-    let mut loop_state = RunLoop::new(init, boot_svc, deps.clone(), rx, mirror);
+    let mut loop_state = RunLoop::new(init, boot_svc, deps, rx, mirror);
     loop {
         let step = match loop_state.read_state() {
             state::ServiceState::Idle => loop_state.handle_idle().await,
-            state::ServiceState::Starting => {
-                let svc = loop_state.current_svc();
-                let port = deps.config.hold_port(svc.name, svc.private_port);
-                let step = loop_state.handle_active_lifecycle().await;
-                drop(port);
-                // The service detail reports the port, which can change here.
-                deps.mirror_changed.notify();
-                step
-            }
+            state::ServiceState::Starting => loop_state.handle_active_lifecycle().await,
             state::ServiceState::Failed { retry_count } => {
                 loop_state.handle_failed(retry_count).await
             }
@@ -170,6 +162,8 @@ struct RunLoop {
     /// Carries the placement-derived `CommandArgs` from Idle (where they are
     /// computed) into Starting (where `render_argv` consumes them).
     packed_for_spawn: Option<Packed>,
+    /// The private port of the current run, held until its child is gone.
+    port: Option<PortHold>,
     /// Counts consecutive OOM kills for the current service.
     oom_attempts: u32,
     /// The placement inputs the rolling correction needs, captured when this

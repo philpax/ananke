@@ -303,6 +303,10 @@ async fn forward_json_post(
     state.activity.ping(&svc.name);
     let counter = state.inflight.counter(&svc.name);
     let guard = InflightGuard::new(counter);
+    let Some(port) = state.config.child_port(&svc.name) else {
+        warn!(model = %model, "the service stopped before the request reached it");
+        return errors::start_failed(&model, "upstream unavailable");
+    };
 
     // Per-service last-frame stamp for the stall watchdog. Present whenever the
     // watchdog is enabled; every forwarded frame (streaming or not) bumps it,
@@ -349,7 +353,6 @@ async fn forward_json_post(
 
     // Invariant: the port is a validated `u16` and `path` is a static route
     // string, so the constructed http URL always parses.
-    let port = state.config.upstream_port(&svc.name, svc.private_port);
     let uri = format!("http://127.0.0.1:{port}{path}")
         .parse::<hyper::Uri>()
         .unwrap_or_else(|_| unreachable!("uri from a validated port and static route path parses"));

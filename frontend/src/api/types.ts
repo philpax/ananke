@@ -527,8 +527,8 @@ export interface components {
      */
     CommandDetail: {
       /**
-       * @description `true` when the config fixes the private port; `false` when it comes
-       *     from the daemon's pool.
+       * @description `true` when the config fixes `private_port`; `false` when it comes from
+       *     the daemon's pool.
        */
       private_port_fixed: boolean;
       /** @description The command run to stop the workload, when set. */

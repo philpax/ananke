@@ -49,6 +49,8 @@ struct Fixture {
     h: TestHarness,
     daemon: Daemon,
     containers: Arc<FakeContainerEngine>,
+    /// Without a pool, as a kept connection would outlive a proxy that closes.
+    client: reqwest::Client,
     first_port: u16,
     /// Each service's own port, which it keeps by name.
     public: BTreeMap<&'static str, u16>,
@@ -57,7 +59,7 @@ struct Fixture {
 /// A service of the config: its name, and what it runs.
 type Service = (&'static str, Kind);
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 enum Kind {
     LlamaCpp,
     Command,
@@ -93,14 +95,25 @@ impl Fixture {
             h,
             daemon,
             containers,
+            client: reqwest::Client::builder()
+                .pool_max_idle_per_host(0)
+                .build()
+                .unwrap(),
             first_port,
             public,
         }
     }
 
     async fn reload(&self, services: &[Service]) {
+        self.apply(services).await;
+        settle().await;
+    }
+
+    /// Edit the config, without waiting for what follows from it.
+    async fn apply(&self, services: &[Service]) {
+        let (_, hash) = self.daemon.state.config.raw();
         let config = toml(services, self.first_port, &self.public);
-        self.daemon.reload_from(config).await;
+        self.daemon.state.config.apply(config, hash).await.unwrap();
     }
 
     /// Ask for `name` every way there is, and check that its own child answers
@@ -108,11 +121,35 @@ impl Fixture {
     async fn assert_reaches_its_child(&self, name: &str) {
         let chat = self.openai("/v1/chat/completions", name).await;
         assert_eq!(chat, name, "through the OpenAI route");
-        let direct = reqwest::get(format!("http://127.0.0.1:{}/", self.public[name]))
-            .await
-            .unwrap();
-        let direct = direct.text().await.unwrap();
-        assert_eq!(direct, name, "through the per-service port");
+        assert_eq!(self.direct(name).await, name, "through its own port");
+    }
+
+    /// Check that `answer` refuses a start because `holder` is on `port`, which
+    /// counts from the first of the range.
+    fn assert_in_use(&self, answer: &str, port: u16, holder: &str) {
+        let port = self.first_port + port;
+        let reason = format!("private port {port} is in use by service {holder}");
+        assert!(answer.contains(&reason), "{answer}");
+    }
+
+    /// The answer on the service's own port, or the error without one.
+    async fn direct(&self, name: &str) -> String {
+        let url = format!("http://127.0.0.1:{}/", self.public[name]);
+        match self.client.get(url).send().await {
+            Ok(answer) => answer.text().await.unwrap_or_else(|e| e.to_string()),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    /// Check that each live child has its port to itself, and is known by it.
+    fn assert_one_child_per_port(&self, log: &str) {
+        let children = self.children();
+        for (port, name) in &children {
+            let on_it = children.iter().filter(|(other, _)| other == port);
+            assert_eq!(on_it.count(), 1, "{log}{children:?}");
+            let known = self.daemon.state.config.child_port(name);
+            assert_eq!(known, Some(self.first_port + port), "{log}{name}");
+        }
     }
 
     async fn openai(&self, path: &str, model: &str) -> String {
@@ -290,14 +327,12 @@ async fn an_addition_stays_off_the_port_of_a_service_that_is_stopping() {
     f.assert_reaches_its_child("beta").await;
     f.h.process_spawner.set_ignore_sigterm(false);
 
-    let services = [
+    f.apply(&[
         ("alpha", Kind::RenamedFrom("beta")),
         ("delta", Kind::LlamaCpp),
         ("gamma", Kind::LlamaCpp),
-    ];
-    let config = toml(&services, f.first_port, &f.public);
-    let (_, hash) = f.daemon.state.config.raw();
-    f.daemon.state.config.apply(config, hash).await.unwrap();
+    ])
+    .await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(f.children(), [(0, "beta".into())], "beta is still stopping");
     assert_eq!(f.reported_port("alpha").await, 2);
@@ -340,8 +375,6 @@ async fn a_running_service_takes_a_new_fixed_port_at_its_next_start() {
     f.shut_down().await;
 }
 
-/// `gamma` runs on the second port, so a config that fixes that port for
-/// another service has to be turned away whole.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_rejected_reload_leaves_everything_running() {
     let f = Fixture::boot(&[("beta", Kind::Command), ("gamma", Kind::Command)]).await;
@@ -349,10 +382,11 @@ async fn a_rejected_reload_leaves_everything_running() {
     f.assert_reaches_its_child("gamma").await;
     let mut events = f.daemon.state.events.subscribe();
 
+    // The same name twice is an error.
     let services = [
         ("alpha", Kind::Command),
         ("beta", Kind::Fixed(1)),
-        ("gamma", Kind::Command),
+        ("beta", Kind::Command),
     ];
     let config = toml(&services, f.first_port, &f.public);
     let (before, hash) = f.daemon.state.config.raw();
@@ -399,5 +433,54 @@ async fn a_container_follows_the_same_port() {
     commands.sort();
     let gamma = format!("serve 127.0.0.1:{}", f.first_port + 1);
     assert_eq!(commands, ["serve 0.0.0.0:9000", &gamma]);
+    f.shut_down().await;
+}
+
+/// One edit removes `beta` and gives its port to `gamma`, which can start before
+/// `beta` has stopped.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_waits_for_the_port_of_a_service_that_is_stopping() {
+    let f = Fixture::boot(&[("beta", Kind::Command), ("gamma", Kind::Command)]).await;
+    f.h.process_spawner.set_ignore_sigterm(true);
+    f.assert_reaches_its_child("beta").await;
+
+    f.apply(&[("gamma", Kind::Fixed(0))]).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let refused = f.openai("/v1/chat/completions", "gamma").await;
+    assert_eq!(f.children(), [(0, "beta".into())], "{refused}");
+    f.assert_in_use(&refused, 0, "beta");
+
+    // The stop grace, the shutdown command, which never ends, and the wait
+    // before a failed start is retried.
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    f.assert_reaches_its_child("gamma").await;
+    f.shut_down().await;
+}
+
+/// Edits pile up while `beta` stops. `gamma` is out of the config by then, but
+/// the reconciler has yet to close its port, so a request can still start it.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_removed_service_cannot_start_on_a_port_that_is_given_away() {
+    let services = [
+        ("beta", Kind::Command),
+        ("delta", Kind::Command),
+        ("gamma", Kind::Command),
+    ];
+    let f = Fixture::boot(&services).await;
+    f.h.process_spawner.set_ignore_sigterm(true);
+    f.assert_reaches_its_child("beta").await;
+
+    f.apply(&services[1..]).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    f.apply(&services[1..2]).await;
+    f.apply(&[("delta", Kind::Fixed(2))]).await;
+    f.assert_reaches_its_child("delta").await;
+    let refused = f.direct("gamma").await;
+    assert_eq!(
+        f.children(),
+        [(0, "beta".into()), (2, "delta".into())],
+        "{refused}"
+    );
+    f.assert_in_use(&refused, 2, "delta");
     f.shut_down().await;
 }

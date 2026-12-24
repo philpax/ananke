@@ -118,7 +118,7 @@ async fn a_reload_keeps_the_ports_of_the_services_that_stay() {
 #[tokio::test]
 async fn a_port_is_free_again_once_nothing_runs_on_it() {
     let manager = boot((0, 9), "a b").await;
-    let hold = manager.hold_port("a".into(), FIRST);
+    let hold = manager.hold_port("a".into(), FIRST).unwrap();
     reload(&manager, (0, 9), "b").await;
     reload(&manager, (0, 9), "b c").await;
     assert_eq!(ports(&manager), "b1 c2", "a is still stopping");
@@ -131,16 +131,16 @@ async fn a_port_is_free_again_once_nothing_runs_on_it() {
 #[tokio::test]
 async fn a_port_that_a_service_has_yet_to_leave_is_taken() {
     let manager = boot((0, 9), "a b").await;
-    let hold = manager.hold_port("a".into(), FIRST);
+    let hold = manager.hold_port("a".into(), FIRST).unwrap();
     reload(&manager, (0, 9), "a=5 b").await;
-    assert_eq!(manager.upstream_port("a", FIRST + 5), FIRST);
+    assert_eq!(manager.child_port("a"), Some(FIRST));
     reload(&manager, (0, 9), "a=5 b c").await;
     assert_eq!(ports(&manager), "a5 b1 c2");
     let reason = rejected(&manager, (0, 9), "a=5 b c d=0").await;
     assert!(reason.contains("service a still runs on"), "{reason}");
 
     drop(hold);
-    assert_eq!(manager.upstream_port("a", FIRST + 5), FIRST + 5);
+    assert_eq!(manager.child_port("a"), None);
     reload(&manager, (0, 9), "a=5 b c d=0").await;
     assert_eq!(ports(&manager), "a5 b1 c2 d0");
 }
@@ -155,13 +155,43 @@ async fn a_fixed_port_cannot_be_one_that_another_service_was_assigned() {
     }
 }
 
+/// The config does not decide it: `b` may be told to use the port that `a` is on.
+#[tokio::test]
+async fn a_port_has_one_child_at_a_time() {
+    let manager = boot((0, 9), "a=3 b=3").await;
+    let hold = manager.hold_port("a".into(), FIRST + 3).unwrap();
+    let refused = manager.hold_port("b".into(), FIRST + 3).err().unwrap();
+    assert_eq!(
+        refused.to_string(),
+        "private port 50003 is in use by service a"
+    );
+    assert_eq!(manager.child_port("b"), None);
+    drop(hold);
+    let _hold = manager.hold_port("b".into(), FIRST + 3).unwrap();
+    assert_eq!(manager.child_port("b"), Some(FIRST + 3));
+}
+
+/// A service that is removed and added back can have an old child and a new one.
+#[tokio::test]
+async fn a_hold_ends_with_its_own_child() {
+    let manager = boot((0, 9), "a").await;
+    let old = manager.hold_port("a".into(), FIRST).unwrap();
+    let new = manager.hold_port("a".into(), FIRST + 1).unwrap();
+    assert_eq!(manager.child_port("a"), Some(FIRST + 1));
+    drop(old);
+    assert_eq!(manager.child_port("a"), Some(FIRST + 1));
+    assert!(manager.hold_port("b".into(), FIRST + 1).is_err());
+    drop(new);
+    assert_eq!(manager.child_port("a"), None);
+}
+
 #[tokio::test]
 async fn a_new_range_moves_only_the_services_outside_it() {
     let manager = boot((0, 9), "a b c").await;
-    let hold = manager.hold_port("a".into(), FIRST);
+    let hold = manager.hold_port("a".into(), FIRST).unwrap();
     reload(&manager, (2, 9), "a b c").await;
     assert_eq!(ports(&manager), "a3 b4 c2");
-    assert_eq!(manager.upstream_port("a", FIRST + 3), FIRST);
+    assert_eq!(manager.child_port("a"), Some(FIRST));
 
     // The old range is back, but one of its ports is still in use.
     reload(&manager, (0, 9), "a b c d").await;

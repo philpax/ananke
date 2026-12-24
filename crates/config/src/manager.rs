@@ -2,7 +2,7 @@
 //! config file. `AppState` holds this rather than an `EffectiveConfig`
 //! directly, so a reload swaps one shared value.
 
-use std::{collections::BTreeMap, io, path::PathBuf, sync::Arc, time::Duration};
+use std::{io, path::PathBuf, sync::Arc, time::Duration};
 
 use ananke_api::{config::validate::ValidationError, events::Event};
 use ananke_errors::ExpectedError;
@@ -38,21 +38,46 @@ pub struct ConfigManager {
     fs: Arc<dyn ananke_fs::Fs>,
 }
 
-/// The private port that each service's child was launched on, by service name.
-type RunningPorts = Arc<Mutex<BTreeMap<SmolStr, u16>>>;
+/// The private port of each live child, with the service that it belongs to.
+/// No port is in it twice.
+type RunningPorts = Arc<Mutex<Vec<(u16, SmolStr)>>>;
 
-/// Marks a private port as in use by a service's child for as long as it is
-/// held.
+/// Keeps a private port for one child of a service until it is dropped.
 pub struct PortHold {
     ports: RunningPorts,
-    service: SmolStr,
+    port: u16,
+}
+
+impl PortHold {
+    /// The port that is held.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
 }
 
 impl Drop for PortHold {
     fn drop(&mut self) {
-        self.ports.lock().remove(&self.service);
+        self.ports.lock().retain(|(port, _)| *port != self.port);
     }
 }
+
+/// A child cannot have a private port, because another one is still on it.
+#[derive(Debug)]
+pub struct PortInUse {
+    /// The port that was asked for.
+    pub port: u16,
+    /// The service whose child is on it.
+    pub service: SmolStr,
+}
+
+impl std::fmt::Display for PortInUse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { port, service } = self;
+        write!(f, "private port {port} is in use by service {service}")
+    }
+}
+
+impl std::error::Error for PortInUse {}
 
 /// The renames that `migrate_from` fields declare.
 #[derive(Default)]
@@ -196,28 +221,40 @@ impl ConfigManager {
         validate_toml(self.fs.as_ref(), &self.path, toml, self.live_ports())
     }
 
-    /// Record that a child of `service` is launched on `port`, until the
-    /// returned hold is dropped. A reload can give the service another port,
-    /// which it takes at its next start. Until then, no other service gets this
-    /// one, and [`Self::upstream_port`] returns it.
-    #[must_use]
-    pub fn hold_port(&self, service: SmolStr, port: u16) -> PortHold {
-        self.running_ports.lock().insert(service.clone(), port);
-        PortHold {
-            ports: self.running_ports.clone(),
-            service,
+    /// Claim `port` for a child of `service` that is about to be launched, until
+    /// the returned hold is dropped.
+    ///
+    /// Nothing may be launched without it. The config alone does not keep two
+    /// children off one port: it can change while they run, and several
+    /// services can fix the same one. A second child would be probed, and its
+    /// requests answered, by the first.
+    pub fn hold_port(&self, service: SmolStr, port: u16) -> Result<PortHold, PortInUse> {
+        let mut running = self.running_ports.lock();
+        if let Some((_, holder)) = running.iter().find(|(held, _)| *held == port) {
+            let service = holder.clone();
+            return Err(PortInUse { port, service });
         }
+        running.push((port, service));
+        Ok(PortHold {
+            ports: self.running_ports.clone(),
+            port,
+        })
     }
 
-    /// The private port to reach `service` on: the one its child was launched
-    /// on, or without a child the `configured` one, where the next one goes.
-    pub fn upstream_port(&self, service: &str, configured: u16) -> u16 {
-        let running = self.running_ports.lock().get(service).copied();
-        running.unwrap_or(configured)
+    /// The private port that the child of `service` was launched on, if it has
+    /// one. The config may have another by now, for the next start. Do not
+    /// forward a request there instead: another service's child can be on it.
+    pub fn child_port(&self, service: &str) -> Option<u16> {
+        let running = self.running_ports.lock();
+        // The latest, if a removed service is back before its old child is gone.
+        let child = running.iter().rev().find(|(_, holder)| holder == service)?;
+        Some(child.0)
     }
 
     fn live_ports(&self) -> LivePorts {
-        LivePorts::new(&self.effective(), self.running_ports.lock().clone())
+        let running = self.running_ports.lock();
+        let running = running.iter().map(|(port, name)| (name.clone(), *port));
+        LivePorts::new(&self.effective(), running.collect())
     }
 
     /// Take the renames that the config has brought about since the last call:

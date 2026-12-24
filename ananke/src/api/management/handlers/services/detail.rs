@@ -102,6 +102,10 @@ pub(crate) async fn service_detail_snapshot(
     );
     let current_allocation = read_current_allocation(state, &svc_cfg.name);
 
+    let private_port = state
+        .config
+        .child_port(&svc_cfg.name)
+        .unwrap_or(svc_cfg.private_port);
     let (state_kind, disabled_reason) = wire_state(snap.as_ref().map(|s| &s.state));
     let detail = ServiceDetail {
         name: svc_cfg.name.to_string(),
@@ -110,14 +114,12 @@ pub(crate) async fn service_detail_snapshot(
         lifecycle: svc_cfg.lifecycle,
         priority: svc_cfg.priority,
         port: svc_cfg.port,
-        private_port: state
-            .config
-            .upstream_port(&svc_cfg.name, svc_cfg.private_port),
+        private_port,
         template: svc_cfg.template().as_str().to_string(),
         description: svc_cfg.description.clone(),
         openai_compat: svc_cfg.openai_compat,
         placement: placement_config(svc_cfg),
-        command: command_detail(svc_cfg),
+        command: command_detail(svc_cfg, private_port),
         placement_override,
         idle_timeout_ms: svc_cfg.idle_timeout_ms,
         run_id: snap.as_ref().and_then(|s| s.run_id),
