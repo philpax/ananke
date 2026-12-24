@@ -1,5 +1,5 @@
 // Events (`/events`): the daemon's event history over the shared time
-// range, merged with the persisted restart log, newest first. The history
+// range, merged with the persisted restarts and failed starts, newest first. The history
 // is a live resource, so new events arrive on their own; the socket
 // reconnects by itself.
 //
@@ -11,7 +11,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
 
-import { useEventFeed, useRestarts } from "../../api/hooks.ts";
+import { useEventFeed, useFailures, useRestarts } from "../../api/hooks.ts";
 import { formatTimestamp } from "../../util.ts";
 import { EmptyState } from "../ui/feedback/EmptyState.tsx";
 import { Message } from "../ui/feedback/Message.tsx";
@@ -31,12 +31,13 @@ export function EventsView() {
   const [types, setTypes] = useState<ReadonlySet<EventType>>(NO_TYPES);
   const feed = useEventFeed();
   const restarts = useRestarts(undefined, since, until ?? end);
+  const failures = useFailures(undefined, since, until ?? end);
   const liveSince = feed.data?.since_ms;
   // A rolling range's end lags the clock by up to a step; events newer
   // than it still belong.
   const events = eventsInRange(
     feed.data?.events ?? [],
-    restarts.data ?? [],
+    { restarts: restarts.data ?? [], failures: failures.data ?? [] },
     since,
     until ?? Number.MAX_SAFE_INTEGER,
     types,
@@ -74,6 +75,13 @@ export function EventsView() {
           <Message
             kind="error"
             text={restarts.error.message}
+            className="px-4"
+          />
+        )}
+        {failures.error && (
+          <Message
+            kind="error"
+            text={failures.error.message}
             className="px-4"
           />
         )}

@@ -208,7 +208,7 @@
   },
   "events": {
     "title": "Events",
-    "emptyState": "No events or recorded restarts in this range.",
+    "emptyState": "No events, recorded restarts, or failed starts in this range.",
     "time": "Time",
     "type": "Type",
     "service": "Service",
@@ -240,7 +240,7 @@
       "reservation_placed": "Reservation placed",
       "reservation_removed": "Reservation removed"
     },
-    "olderThanLive": "The live history starts at {{time}}; before that, only recorded restarts are shown.",
+    "olderThanLive": "The live history starts at {{time}}; before that, only recorded restarts and failed starts are shown.",
     "reservationPlaced": "reservation {{name}} placed, holding {{devices}}",
     "reservationPlacedEvicting": "reservation {{name}} placed, holding {{devices}}; evicted {{services}}",
     "reservationRemoved": "reservation {{name}} removed"

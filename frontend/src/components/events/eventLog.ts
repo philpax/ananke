@@ -1,9 +1,14 @@
 // The events view's rows: the live event history merged with the persisted
-// restart log, filtered to the shared time range and the chosen types, and
+// restarts and failed starts, filtered to the shared time range and the chosen types, and
 // how each row is toned. Pure, so the merging and filtering are testable
 // without a render.
 
-import type { DaemonEvent, ServiceRestartEntry } from "../../api/client.ts";
+import type {
+  DaemonEvent,
+  ServiceFailureEntry,
+  ServiceRestartEntry,
+} from "../../api/client.ts";
+import { isStartFailure } from "../../api/failures.ts";
 import type { Tone } from "../ui/tone.ts";
 import { stateTone } from "../ui/status/stateTone.ts";
 
@@ -20,21 +25,35 @@ export const EVENT_TYPES = [
   "reservation_removed",
 ] as const satisfies readonly EventType[];
 
-/// The live history plus every persisted restart it does not already hold.
-/// The restart log reaches back past the daemon's in-memory window, so an
-/// old range still shows why a service was restarted. Order is not kept.
-export function mergeRestarts(
+/// What the daemon keeps of its events beyond its in-memory window.
+export type StoredEvents = {
+  readonly restarts: readonly ServiceRestartEntry[];
+  readonly failures: readonly ServiceFailureEntry[];
+};
+
+/// The live history plus every persisted restart and failed start it does not
+/// already hold. Those reach back past the daemon's in-memory window, so an
+/// old range still shows why a service was restarted or did not start. Order
+/// is not kept.
+export function mergeStored(
   events: readonly DaemonEvent[],
-  restarts: readonly ServiceRestartEntry[],
+  { restarts, failures }: StoredEvents,
 ): DaemonEvent[] {
   const merged = [...events];
   const seen = new Set(
-    events
-      .filter((e) => e.type === "auto_restarted")
-      .map((e) => restartKey(e.service, e.at_ms, e.trigger)),
+    events.flatMap((e) => {
+      switch (e.type) {
+        case "auto_restarted":
+          return [storedKey(e.service, e.at_ms, e.trigger)];
+        case "start_failed":
+          return [storedKey(e.service, e.at_ms, e.kind)];
+        default:
+          return [];
+      }
+    }),
   );
   for (const r of restarts) {
-    const key = restartKey(r.service, r.at_ms, r.trigger);
+    const key = storedKey(r.service, r.at_ms, r.trigger);
     if (seen.has(key)) continue;
     seen.add(key);
     merged.push({
@@ -45,6 +64,13 @@ export function mergeRestarts(
       at_ms: r.at_ms,
     });
   }
+  for (const f of failures) {
+    if (!isStartFailure(f.kind)) continue;
+    const key = storedKey(f.service, f.at_ms, f.kind);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push({ type: "start_failed", ...f });
+  }
   return merged;
 }
 
@@ -52,12 +78,12 @@ export function mergeRestarts(
 /// no type filter, so clearing every toggle never hides everything.
 export function eventsInRange(
   events: readonly DaemonEvent[],
-  restarts: readonly ServiceRestartEntry[],
+  stored: StoredEvents,
   since: number,
   until: number,
   types: ReadonlySet<EventType>,
 ): DaemonEvent[] {
-  return mergeRestarts(events, restarts)
+  return mergeStored(events, stored)
     .filter(
       (e) =>
         e.at_ms >= since &&
@@ -112,6 +138,6 @@ export function eventTypeLabelKey(type: EventType): string {
   return `events.types.${type}`;
 }
 
-function restartKey(service: string, atMs: number, trigger: string): string {
-  return `${service}:${atMs}:${trigger}`;
+function storedKey(service: string, atMs: number, cause: string): string {
+  return `${service}:${atMs}:${cause}`;
 }

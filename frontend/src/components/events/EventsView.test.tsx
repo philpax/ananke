@@ -60,7 +60,9 @@ describe("EventsView", () => {
   it("says when nothing falls in the range", async () => {
     await renderWith({ since_ms: now, events: [] });
     expect(
-      screen.getByText("No events or recorded restarts in this range."),
+      screen.getByText(
+        "No events, recorded restarts, or failed starts in this range.",
+      ),
     ).toBeInTheDocument();
   });
 });
