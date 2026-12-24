@@ -1584,6 +1584,18 @@ export interface components {
       /** @description Model id (the service name). */
       id: string;
       /**
+       * Format: int32
+       * @description The largest prompt the model accepts, in tokens, when the service
+       *     declares one. Non-standard OpenAI field, elided when undeclared.
+       */
+      max_input_tokens?: number | null;
+      /**
+       * Format: int32
+       * @description The largest completion the model generates, in tokens, when the service
+       *     declares one. Non-standard OpenAI field, elided when undeclared.
+       */
+      max_tokens?: number | null;
+      /**
        * @description What kind of OpenAI endpoint this model serves. Non-standard
        *     OpenAI field, elided when [`Modality::Chat`] (the default), so
        *     strict OpenAI clients never see it; embedding clients can filter
@@ -1732,6 +1744,19 @@ export interface components {
        *     [`crate::services::list::ServiceSummary::listed`].
        */
       listed: boolean;
+      /**
+       * Format: int32
+       * @description The largest prompt a command service accepts, in tokens, when its config
+       *     declares one. A llama-cpp service reports its window in `serving`,
+       *     `estimate`, and `model_info` instead.
+       */
+      max_input_tokens?: number | null;
+      /**
+       * Format: int32
+       * @description The largest completion a command service generates, in tokens, when its
+       *     config declares one.
+       */
+      max_tokens?: number | null;
       /**
        * @description What kind of OpenAI endpoint the service serves. See
        *     [`crate::services::list::ServiceSummary::modality`] for the rendering rule.

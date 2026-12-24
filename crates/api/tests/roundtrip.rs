@@ -281,6 +281,8 @@ fn service_detail_roundtrips() {
         placement_preview: None,
         current_allocation: Default::default(),
         modality: ananke_api::shared::modality::Modality::Chat,
+        max_input_tokens: None,
+        max_tokens: None,
         ananke_metadata: ananke_api::shared::metadata::AnankeMetadata::new(),
         last_used_ms: None,
         runtime: Some(ananke_api::services::detail::RuntimeInfo {
@@ -366,6 +368,8 @@ fn service_detail_roundtrips_mainline() {
         placement_preview: None,
         current_allocation: Default::default(),
         modality: ananke_api::shared::modality::Modality::Chat,
+        max_input_tokens: None,
+        max_tokens: None,
         ananke_metadata: ananke_api::shared::metadata::AnankeMetadata::new(),
         last_used_ms: None,
         runtime: Some(ananke_api::services::detail::RuntimeInfo {
@@ -425,6 +429,8 @@ fn service_detail_roundtrips_no_runtime() {
         placement_preview: None,
         current_allocation: Default::default(),
         modality: ananke_api::shared::modality::Modality::Chat,
+        max_input_tokens: Some(114_688),
+        max_tokens: Some(16_384),
         ananke_metadata: ananke_api::shared::metadata::AnankeMetadata::new(),
         last_used_ms: None,
         runtime: None,

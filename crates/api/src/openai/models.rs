@@ -22,6 +22,14 @@ pub struct ModelListing {
     /// on it.
     #[serde(default, skip_serializing_if = "Modality::is_chat")]
     pub modality: Modality,
+    /// The largest prompt the model accepts, in tokens, when the service
+    /// declares one. Non-standard OpenAI field, elided when undeclared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_input_tokens: Option<u32>,
+    /// The largest completion the model generates, in tokens, when the service
+    /// declares one. Non-standard OpenAI field, elided when undeclared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
     /// Passthrough entries from `[[service]] metadata.*`. Non-standard
     /// OpenAI field, elided when empty; strict OpenAI clients ignore it.
     #[serde(default, skip_serializing_if = "AnankeMetadata::is_empty")]
@@ -30,9 +38,9 @@ pub struct ModelListing {
 }
 
 impl ModelListing {
-    /// One listing for a service ananke serves. The constructor exists so
-    /// `object` and `owned_by` — constants OpenAI's schema fixes — are
-    /// spelled in exactly one place.
+    /// One listing for a service ananke serves, without declared limits. The
+    /// constructor exists so `object` and `owned_by` — constants OpenAI's
+    /// schema fixes — are spelled in exactly one place.
     pub fn new(id: String, modality: Modality, ananke_metadata: AnankeMetadata) -> Self {
         Self {
             id,
@@ -40,6 +48,8 @@ impl ModelListing {
             created: 0,
             owned_by: "ananke".to_string(),
             modality,
+            max_input_tokens: None,
+            max_tokens: None,
             ananke_metadata,
         }
     }

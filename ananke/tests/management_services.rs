@@ -113,6 +113,7 @@ async fn openai_compat_and_command_settings_reach_the_wire() {
     proxied.openai_compat = true;
     proxied.description = Some("An image model.".into());
     if let TemplateConfig::Command(cmd) = &mut proxied.template_config {
+        cmd.context_limits.max_input_tokens = Some(114_688);
         cmd.openai_proxy = Some(OpenAiProxyConfig {
             upstream_model: "upstream-name".into(),
         });
@@ -138,6 +139,8 @@ async fn openai_compat_and_command_settings_reach_the_wire() {
     let detail = get_json(&h, "/api/services/proxied").await;
     assert_eq!(detail["command"]["upstream_model"], "upstream-name");
     assert_eq!(detail["command"]["private_port_fixed"], false);
+    assert_eq!(detail["max_input_tokens"], 114_688);
+    assert!(detail.get("max_tokens").is_none());
     assert!(detail["placement"].get("split").is_none());
     h.cleanup().await;
 }

@@ -3,11 +3,16 @@ mod common;
 
 use ananke::api::openai;
 use ananke_api::openai::ModelsResponse;
+use ananke_config::validate::{
+    ContextLimits,
+    test_fixtures::{expect_command, minimal_command_service},
+};
 use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
 use common::{TestHarness, build_harness, minimal_llama_service};
+use serde_json::{Value, json};
 use tower::util::ServiceExt;
 
 #[tokio::test(flavor = "current_thread")]
@@ -65,7 +70,69 @@ async fn an_unlisted_service_is_routed_but_not_listed() {
     h.cleanup().await;
 }
 
+/// A declared limit is listed, an undeclared one is absent rather than null,
+/// and a service that declares neither keeps the entry it always had.
+#[tokio::test(flavor = "current_thread")]
+async fn declared_context_limits_are_listed() {
+    let declared = |name: &str, max_input_tokens, max_tokens| {
+        let mut svc = minimal_command_service(name, vec!["serve".into()]);
+        svc.openai_compat = true;
+        expect_command(&mut svc).context_limits = ContextLimits {
+            max_input_tokens,
+            max_tokens,
+        };
+        svc
+    };
+    let h = build_harness(vec![
+        declared("both", Some(114_688), Some(16_384)),
+        declared("window", Some(114_688), None),
+        declared("cap", None, Some(16_384)),
+        declared("neither", None, None),
+    ])
+    .await;
+
+    let models = get_models(&h).await;
+    let entry = |name: &str| {
+        models["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == name)
+            .unwrap()
+            .clone()
+    };
+    let plain =
+        |name: &str| json!({"id": name, "object": "model", "created": 0, "owned_by": "ananke"});
+    let with = |name: &str, extra: Value| {
+        let mut expected = plain(name);
+        expected
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        expected
+    };
+    assert_eq!(
+        entry("both"),
+        with(
+            "both",
+            json!({"max_input_tokens": 114_688, "max_tokens": 16_384})
+        )
+    );
+    assert_eq!(
+        entry("window"),
+        with("window", json!({"max_input_tokens": 114_688}))
+    );
+    assert_eq!(entry("cap"), with("cap", json!({"max_tokens": 16_384})));
+    assert_eq!(entry("neither"), plain("neither"));
+    h.cleanup().await;
+}
+
 async fn listed_models(h: &TestHarness) -> Vec<String> {
+    let models: ModelsResponse = serde_json::from_value(get_models(h).await).unwrap();
+    models.data.into_iter().map(|m| m.id).collect()
+}
+
+async fn get_models(h: &TestHarness) -> Value {
     let req = Request::builder()
         .uri("/v1/models")
         .body(Body::empty())
@@ -73,8 +140,7 @@ async fn listed_models(h: &TestHarness) -> Vec<String> {
     let resp = openai::router(h.state.clone()).oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let bytes = to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
-    let models: ModelsResponse = serde_json::from_slice(&bytes).unwrap();
-    models.data.into_iter().map(|m| m.id).collect()
+    serde_json::from_slice(&bytes).unwrap()
 }
 
 async fn post_hidden(h: &TestHarness, path: &str) -> StatusCode {
