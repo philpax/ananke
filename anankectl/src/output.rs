@@ -9,7 +9,10 @@ use ananke_api::{
     devices::list::DeviceSummary,
     internal::log_line::LogLine,
     reservations::ReservationsResponse,
-    services::{detail::ServiceDetail, list::ServiceSummary},
+    services::{
+        detail::{ReturnWait, ServiceDetail},
+        list::ServiceSummary,
+    },
     shared::{DisableReason, ServiceStateKind},
 };
 use ananke_config::units::{GIB, MIB};
@@ -158,6 +161,16 @@ pub fn print_service_detail(detail: &ServiceDetail, recent_logs: &[LogLine]) {
         );
     }
     println!("  lifecycle: {}", detail.lifecycle);
+    match detail.return_wait {
+        Some(ReturnWait::OnDemandLoaded) => {
+            println!("  returns:   once no on-demand service is loaded");
+        }
+        Some(ReturnWait::Delay { until_ms }) => {
+            let until = format_local_time(until_ms).unwrap_or_else(|| until_ms.to_string());
+            println!("  returns:   not before {until}");
+        }
+        None => {}
+    }
     println!("  priority:  {}", detail.priority);
     println!("  template:  {}", detail.template);
     println!(
@@ -238,13 +251,18 @@ pub fn format_past_time(at_ms: i64) -> String {
             format!("{}d ago", delta_s / 86_400)
         }
     };
-    match jiff::Timestamp::from_millisecond(at_ms) {
-        Ok(ts) => {
-            let local = ts.to_zoned(jiff::tz::TimeZone::system());
-            format!("{} ({age})", local.strftime("%Y-%m-%d %H:%M"))
-        }
-        Err(_) => age,
+    match format_local_time(at_ms) {
+        Some(time) => format!("{time} ({age})"),
+        None => age,
     }
+}
+
+/// `at_ms` in the local time zone, to the minute, or `None` if it is out of
+/// range.
+fn format_local_time(at_ms: i64) -> Option<String> {
+    let ts = jiff::Timestamp::from_millisecond(at_ms).ok()?;
+    let local = ts.to_zoned(jiff::tz::TimeZone::system());
+    Some(local.strftime("%Y-%m-%d %H:%M").to_string())
 }
 
 /// Format `bytes` with an automatically-chosen unit (GiB / MiB / B).

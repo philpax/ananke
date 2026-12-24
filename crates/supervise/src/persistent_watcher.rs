@@ -38,7 +38,7 @@ use std::{
 };
 
 use ananke_allocator::AllocationTable;
-use ananke_api::events::Event;
+use ananke_api::{events::Event, services::detail::ReturnWait};
 use ananke_config::{EffectiveConfig, Lifecycle, manager::ConfigManager};
 use ananke_events::EventBus;
 use parking_lot::Mutex;
@@ -62,6 +62,18 @@ pub struct PersistentWatchDeps {
     pub registry: SupervisorRegistry,
     pub allocations: Arc<Mutex<AllocationTable>>,
     pub events: EventBus,
+    pub hold: ReturnHold,
+}
+
+/// What the loop waits for before it brings persistent services back, if it
+/// does. The loop acts on this and the service detail shows it, so the two agree.
+#[derive(Clone, Default)]
+pub struct ReturnHold(Arc<Mutex<Option<ReturnWait>>>);
+
+impl ReturnHold {
+    pub fn get(&self) -> Option<ReturnWait> {
+        *self.0.lock()
+    }
 }
 
 pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<bool>) {
@@ -72,7 +84,7 @@ pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<b
     let mut pledged = on_demand_pledges(&deps, &lifecycles);
     // When an on-demand service last gave up its memory. `None` until one has,
     // so that nothing waits after the daemon starts.
-    let mut last_unload: Option<Instant> = None;
+    let mut last_unload: Option<Unload> = None;
     let mut tick = tokio::time::interval(TICK);
     // Skip rather than burst on missed ticks: if a prior `tick.tick()`
     // was blocked (e.g. awaiting a peer snapshot that queued behind a
@@ -124,21 +136,52 @@ pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<b
                     Err(RecvError::Closed) => return,
                 };
                 if unloaded {
-                    last_unload = Some(Instant::now());
+                    last_unload = Some(Unload::now());
                 }
+                *deps.hold.0.lock() = return_wait(&deps, &lifecycles, last_unload);
             }
             _ = tick.tick() => {
-                let effective = deps.config.effective();
-                if any_on_demand_holds_memory(&deps, &lifecycles) {
-                    continue;
-                }
-                let delay = Duration::from_millis(effective.daemon.persistent_return_delay_ms);
-                if last_unload.is_none_or(|at| at.elapsed() >= delay) {
-                    re_ensure_persistent(&deps.registry, &effective);
+                let wait = return_wait(&deps, &lifecycles, last_unload);
+                *deps.hold.0.lock() = wait;
+                if wait.is_none() {
+                    re_ensure_persistent(&deps.registry, &deps.config.effective());
                 }
             }
         }
     }
+}
+
+/// When an on-demand service gave up its memory: on the clock that the wait is
+/// measured with, and on the one that people read.
+#[derive(Clone, Copy)]
+struct Unload {
+    at: Instant,
+    at_ms: i64,
+}
+
+impl Unload {
+    fn now() -> Self {
+        Self {
+            at: Instant::now(),
+            at_ms: ananke_time::now_unix_ms(),
+        }
+    }
+}
+
+/// What persistent services have to wait for now.
+fn return_wait(
+    deps: &PersistentWatchDeps,
+    lifecycles: &Lifecycles,
+    last_unload: Option<Unload>,
+) -> Option<ReturnWait> {
+    if any_on_demand_holds_memory(deps, lifecycles) {
+        return Some(ReturnWait::OnDemandLoaded);
+    }
+    let delay_ms = deps.config.effective().daemon.persistent_return_delay_ms;
+    let unload = last_unload?;
+    (unload.at.elapsed() < Duration::from_millis(delay_ms)).then(|| ReturnWait::Delay {
+        until_ms: unload.at_ms.saturating_add_unsigned(delay_ms),
+    })
 }
 
 /// The last known lifecycle of every service that the config has named. A reload
@@ -226,7 +269,7 @@ fn re_ensure_persistent(registry: &SupervisorRegistry, effective: &EffectiveConf
 /// without operator intervention. `Failed` needs its retry backoff;
 /// `Disabled`, whatever the reason, stays disabled until something
 /// human-shaped intervenes.
-fn dormant(state: &ServiceState) -> bool {
+pub fn dormant(state: &ServiceState) -> bool {
     matches!(state, ServiceState::Idle | ServiceState::Evicted)
 }
 

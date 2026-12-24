@@ -218,6 +218,7 @@ pub async fn build_harness(services: Vec<ServiceConfig>) -> TestHarness {
         shutting_down: shutting_down_rx,
         started_at: tokio::time::Instant::now(),
         reservations: ananke::reservations::ReservationStore::default(),
+        return_hold: Default::default(),
     };
 
     // Drain-on-remove + spawn-on-add reconciler. Matches what daemon::run

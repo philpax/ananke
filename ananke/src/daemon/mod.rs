@@ -147,6 +147,7 @@ pub async fn run() -> Result<(), ExpectedError> {
         shutting_down: shutdown_rx.clone(),
         started_at: tokio::time::Instant::now(),
         reservations: crate::reservations::ReservationStore::default(),
+        return_hold: Default::default(),
     };
     // Reservations go into the allocation table before any service starts,
     // so persistent services are placed around them.

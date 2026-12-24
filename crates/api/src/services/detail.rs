@@ -29,6 +29,10 @@ pub struct ServiceDetail {
     pub disabled_reason: Option<DisableReason>,
     /// When the service starts and stops.
     pub lifecycle: Lifecycle,
+    /// Why the daemon does not bring a persistent service back yet. Absent for
+    /// one that is loaded or disabled, and for one that only waits for memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub return_wait: Option<ReturnWait>,
     /// Eviction priority.
     pub priority: u8,
     /// Public port.
@@ -151,6 +155,22 @@ pub struct ServiceDetail {
     /// so containerized llama.cpp retains its engine semantics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub container: Option<ContainerDetail>,
+}
+
+/// What a persistent service that is not loaded waits for before the daemon
+/// brings it back on its own. A request or an operator's start does not wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReturnWait {
+    /// An on-demand service is loaded, or has claimed the memory to be.
+    OnDemandLoaded,
+    /// None is, but the last one has not been gone for as long as
+    /// `daemon.persistent_return_delay` says.
+    Delay {
+        /// When that will be, in unix milliseconds. The service returns soon
+        /// after, if there is room for it.
+        until_ms: i64,
+    },
 }
 
 /// One more model name for a service, from its `[[service.alias]]` blocks.

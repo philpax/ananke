@@ -11,6 +11,7 @@ mod common;
 use std::{sync::Arc, time::Duration};
 
 use ananke::{
+    api::management,
     config::{DeviceSlot, EffectiveConfig, Lifecycle, ServiceConfig},
     reservations,
     supervise::{
@@ -18,11 +19,19 @@ use ananke::{
         state::ServiceState,
     },
 };
-use ananke_api::reservations::CreateReservationRequest;
+use ananke_api::{
+    reservations::CreateReservationRequest,
+    services::detail::{ReturnWait, ServiceDetail},
+};
 use ananke_placement::devices::{CpuSnapshot, DeviceSnapshot};
 use ananke_proxy::InflightGuard;
+use axum::{
+    body::{Body, to_bytes},
+    http::Request,
+};
 use common::{TestHarness, build_harness_with_snapshot, minimal_llama_service, wait_until};
 use tokio::time::{Instant, sleep};
+use tower::util::ServiceExt;
 
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(3600);
@@ -97,6 +106,19 @@ async fn until_loaded(handle: &SupervisorHandle, loaded: bool) -> Duration {
         sleep(Duration::from_millis(100)).await;
     }
     since.elapsed()
+}
+
+async fn return_wait(h: &TestHarness, name: &str) -> Option<ReturnWait> {
+    // The watcher hears of a change of state after whoever made it.
+    sleep(Duration::from_millis(10)).await;
+    let request = Request::get(format!("/api/services/{name}"));
+    let response = management::router(h.state.clone())
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let detail: ServiceDetail = serde_json::from_slice(&body).unwrap();
+    detail.return_wait
 }
 
 fn assert_about(took: Duration, expected: Duration) {
@@ -190,6 +212,39 @@ async fn a_persistent_service_waits_after_the_last_on_demand_one_unloads() {
     request(small).await;
     until_loaded(small, false).await;
     assert_about(until_loaded(resident, true).await, 5 * MINUTE);
+    h.cleanup().await;
+}
+
+/// The service detail says what a persistent service waits for, rather than
+/// showing it as idle and no more.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_detail_says_why_a_persistent_service_stays_away() {
+    let (h, handles) = harness(resident_and_visitor()).await;
+    let [resident, visitor] = [&handles[0], &handles[1]];
+    until_loaded(resident, true).await;
+    assert_eq!(return_wait(&h, "resident").await, None, "it is loaded");
+
+    request(visitor).await;
+    let waits = return_wait(&h, "resident").await;
+    assert_eq!(waits, Some(ReturnWait::OnDemandLoaded));
+    assert_eq!(return_wait(&h, "visitor").await, None, "it is on-demand");
+
+    // The clock on the wall does not follow the paused one, so the time that the
+    // detail names is as far off as the whole wait.
+    let before = ananke_time::now_unix_ms();
+    until_loaded(visitor, false).await;
+    sleep(MINUTE).await;
+    let expected = before + 300_000..=ananke_time::now_unix_ms() + 300_000;
+    let waits = return_wait(&h, "resident").await;
+    assert!(
+        matches!(waits, Some(ReturnWait::Delay { until_ms }) if expected.contains(&until_ms)),
+        "{waits:?} is not within {expected:?}"
+    );
+
+    // An operator who starts it need not wait, and there is nothing left to say.
+    set_return_delay(&h, 30 * MINUTE);
+    request(resident).await;
+    assert_eq!(return_wait(&h, "resident").await, None);
     h.cleanup().await;
 }
 

@@ -13,6 +13,7 @@ export type ServiceStateKind = Schemas["ServiceStateKind"];
 export type DisableReason = Schemas["DisableReason"];
 export type ContainerDetail = Schemas["ContainerDetail"];
 export type RestartEvent = Schemas["RestartEvent"];
+export type ReturnWait = Schemas["ReturnWait"];
 export type FailureEvent = Schemas["FailureEvent"];
 export type FailureKind = Schemas["FailureKind"];
 export type RestartsResponse = Schemas["RestartsResponse"];

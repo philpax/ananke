@@ -1,10 +1,12 @@
 // What the running service looks like right now: its process, last
 // activity, run sequence, private port, and container identity — the state
-// that varies between runs rather than how the service is configured.
+// that varies between runs rather than how the service is configured. For a
+// persistent service that is not loaded, also what it waits for.
 
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
-import type { ServiceDetail } from "../../../api/client.ts";
+import type { ReturnWait, ServiceDetail } from "../../../api/client.ts";
 import { formatTimestamp, relativeTime } from "../../../util.ts";
 import { FactList } from "../../ui/data/FactList.tsx";
 import { CopyButton } from "../../ui/feedback/CopyButton.tsx";
@@ -21,6 +23,10 @@ export function RuntimeStatePanel({
     <Panel heading={t("serviceDetail.runtimeState")}>
       <FactList
         facts={[
+          detail.return_wait && {
+            label: t("serviceDetail.returns"),
+            value: returnCondition(detail.return_wait, t),
+          },
           {
             label: t("serviceDetail.pid"),
             value: detail.pid ?? "—",
@@ -86,4 +92,19 @@ export function RuntimeStatePanel({
       />
     </Panel>
   );
+}
+
+function returnCondition(wait: ReturnWait, t: TFunction): string {
+  switch (wait.kind) {
+    case "on_demand_loaded":
+      return t("serviceDetail.returnsAfterOnDemand");
+    case "delay":
+      return t("serviceDetail.returnsNotBefore", {
+        time: formatTimestamp(wait.until_ms),
+      });
+    default: {
+      const unreachable: never = wait;
+      return unreachable;
+    }
+  }
 }

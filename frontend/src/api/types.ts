@@ -1790,6 +1790,25 @@ export interface components {
       restarts: components["schemas"]["ServiceRestartEntry"][];
     };
     /**
+     * @description What a persistent service that is not loaded waits for before the daemon
+     *     brings it back on its own. A request or an operator's start does not wait.
+     */
+    ReturnWait:
+      | {
+          /** @enum {string} */
+          kind: "on_demand_loaded";
+        }
+      | {
+          /** @enum {string} */
+          kind: "delay";
+          /**
+           * Format: int64
+           * @description When that will be, in unix milliseconds. The service returns soon
+           *     after, if there is room for it.
+           */
+          until_ms: number;
+        };
+    /**
      * @description Which llama-server implementation serves a llama-cpp service, plus
      *     the fork-specific configuration when it is not mainline.
      */
@@ -1933,6 +1952,7 @@ export interface components {
        *     visible after the fact — not only to a client that was connected when it happened.
        */
       recent_restarts?: components["schemas"]["RestartEvent"][];
+      return_wait?: null | components["schemas"]["ReturnWait"];
       /**
        * Format: float
        * @description Rolling estimator correction factor for the service's VRAM footprint.
