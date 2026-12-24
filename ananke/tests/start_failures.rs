@@ -38,7 +38,7 @@ const MINUTE: Duration = Duration::from_secs(60);
 /// The health timeout, the grace in which a child may still exit on its own,
 /// and some slack for the supervisor to act.
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
-const LATE_EXIT_GRACE: Duration = Duration::from_secs(10);
+const HEALTH_GRACE: Duration = Duration::from_secs(10);
 
 const BY_TIMEOUT: ServiceState = ServiceState::Disabled {
     reason: DisableReason::HealthTimeout,
@@ -289,7 +289,7 @@ async fn a_child_that_dies_just_after_the_deadline_says_why() {
     let h = harness(minimal_llama_service("demo", 0)).await;
     let handle = h.supervisors[0].clone();
     let pid = start(&handle).await;
-    sleep(HEALTH_TIMEOUT + LATE_EXIT_GRACE / 2).await;
+    sleep(HEALTH_TIMEOUT + HEALTH_GRACE / 2).await;
     assert_eq!(handle.peek_state(), ServiceState::Starting);
 
     assert!(h.process_spawner.exit(pid, 134));
@@ -303,13 +303,35 @@ async fn a_child_that_dies_just_after_the_deadline_says_why() {
     h.cleanup().await;
 }
 
+/// The grace is no use to a child that is about to be ready unless someone
+/// still asks it.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_child_that_is_healthy_just_after_the_deadline_is_kept() {
+    let h = harness(minimal_llama_service("demo", 0)).await;
+    let handle = h.supervisors[0].clone();
+    let waiting = tokio::spawn({
+        let handle = handle.clone();
+        async move { request(&handle).await }
+    });
+    wait_until("the child", || handle.peek().pid.is_some()).await;
+    sleep(HEALTH_TIMEOUT + HEALTH_GRACE / 2).await;
+    assert_eq!(handle.peek_state(), ServiceState::Starting);
+
+    h.echo_state.unhealthy.store(false, Ordering::Relaxed);
+    waiting.await.unwrap().unwrap();
+    assert_eq!(handle.peek_state(), ServiceState::Running);
+    assert!(detail(&h).await.recent_failures.is_empty());
+    assert_eq!(h.process_spawner.children().len(), 1);
+    h.cleanup().await;
+}
+
 /// The grace does not hold up anyone who wants the memory.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_start_past_its_deadline_can_still_be_stopped() {
     let h = harness(minimal_llama_service("demo", 0)).await;
     let handle = h.supervisors[0].clone();
     start(&handle).await;
-    sleep(HEALTH_TIMEOUT + LATE_EXIT_GRACE / 2).await;
+    sleep(HEALTH_TIMEOUT + HEALTH_GRACE / 2).await;
     let asked = Instant::now();
     handle.begin_drain(DrainReason::UserKilled).await;
     assert!(asked.elapsed() < Duration::from_secs(1));

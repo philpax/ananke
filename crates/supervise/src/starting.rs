@@ -21,11 +21,12 @@ use crate::{
 /// as an OOM kill and bump the rolling safety factor for the next attempt.
 const OOM_KILL_WINDOW: Duration = Duration::from_secs(30);
 
-/// How long a child may still exit on its own after its health check timed
-/// out. One that is failing slowly, such as in a driver that takes long to
-/// give up on an allocation, then gets to say what went wrong instead of being
-/// stopped with nothing but "timed out" to show for it.
-const LATE_EXIT_GRACE: Duration = Duration::from_secs(10);
+/// How long after its health check timed out a child may still become healthy
+/// or exit on its own. One that is failing slowly, such as in a driver that
+/// takes long to give up on an allocation, then gets to say what went wrong
+/// instead of being stopped with nothing but "timed out" to show for it. One
+/// that is just about ready is kept, which beats loading it again.
+const HEALTH_GRACE: Duration = Duration::from_secs(10);
 
 impl RunLoop {
     /// The whole Starting → Running → (Draining|Idle|Failed|Disabled)
@@ -147,12 +148,12 @@ impl RunLoop {
             let health_cfg = HealthConfig {
                 url: format!("http://127.0.0.1:{}{}", current.private_port, http_path),
                 probe_interval: Duration::from_millis(current.health.probe_interval_ms),
-                timeout: Duration::from_millis(current.health.timeout_ms),
+                timeout: Duration::from_millis(current.health.timeout_ms) + HEALTH_GRACE,
             };
 
+            let deadline =
+                tokio::time::Instant::now() + Duration::from_millis(current.health.timeout_ms);
             let mut health_task = tokio::spawn(wait_healthy(health_cfg));
-            // Set once the health check has timed out, to when that is final.
-            let mut give_up_at = None;
 
             let step = loop {
                 tokio::select! {
@@ -172,30 +173,13 @@ impl RunLoop {
                         } else {
                             self.clear_running_ids();
                         }
+                        let late = tokio::time::Instant::now() >= deadline;
                         break self
-                            .on_child_exit_during_start(exit, spawn_time, run_id, give_up_at.is_some())
+                            .on_child_exit_during_start(exit, spawn_time, run_id, late)
                             .await;
                     }
-                    outcome = &mut health_task, if give_up_at.is_none() => {
-                        if matches!(outcome, Ok(HealthOutcome::TimedOut)) {
-                            info!(service = %self.init.identity.name, "health timed out; waiting briefly for the child to exit on its own");
-                            give_up_at = Some(tokio::time::Instant::now() + LATE_EXIT_GRACE);
-                            continue;
-                        }
+                    outcome = &mut health_task => {
                         match self.on_health_outcome(outcome, &mut workload, run_id).await {
-                            StartingOutcome::Continue => {}
-                            StartingOutcome::Break => break Step::Continue,
-                            StartingOutcome::Exit => break Step::Exit,
-                        }
-                    }
-                    _ = async {
-                        match give_up_at {
-                            Some(at) => tokio::time::sleep_until(at).await,
-                            None => std::future::pending().await,
-                        }
-                    } => {
-                        let timed_out = Ok(HealthOutcome::TimedOut);
-                        match self.on_health_outcome(timed_out, &mut workload, run_id).await {
                             StartingOutcome::Continue => {}
                             StartingOutcome::Break => break Step::Continue,
                             StartingOutcome::Exit => break Step::Exit,
