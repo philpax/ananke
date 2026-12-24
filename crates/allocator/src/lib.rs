@@ -9,7 +9,7 @@ pub mod balloon;
 pub mod eviction;
 use std::collections::BTreeMap;
 
-use ananke_config::validate::DeviceSlot;
+use ananke_config::{units::GIB_F64, validate::DeviceSlot};
 /// Layer-aware placement, re-exported from `ananke_placement`.
 pub use ananke_placement as placement;
 pub use ananke_placement::AllocationTable;
@@ -29,10 +29,14 @@ impl std::fmt::Display for NoFit {
             DeviceSlot::Cpu => "cpu".to_string(),
             DeviceSlot::Gpu(n) => format!("gpu:{n}"),
         };
+        // Rounded apart, so that two amounts which are nearly the same do not
+        // read as equal.
+        let hundredths = |bytes: u64| bytes as f64 / GIB_F64 * 100.0;
         write!(
             f,
-            "no fit on {slot}: need {} bytes, {} available",
-            self.needed_bytes, self.available_bytes
+            "no fit on {slot}: need {:.2} GiB, {:.2} GiB available",
+            hundredths(self.needed_bytes).ceil() / 100.0,
+            hundredths(self.available_bytes).floor() / 100.0
         )
     }
 }
@@ -132,6 +136,32 @@ mod tests {
             }),
             taken_at_ms: 0,
         }
+    }
+
+    /// The two amounts are often close, and must not read as if it did fit.
+    #[test]
+    fn a_refusal_gives_gib_that_differ_when_the_bytes_do() {
+        let refusal = |needed_bytes, available_bytes| {
+            let slot = DeviceSlot::Cpu;
+            NoFit {
+                slot,
+                needed_bytes,
+                available_bytes,
+            }
+            .to_string()
+        };
+        assert_eq!(
+            refusal(gb(60), gb(8)),
+            "no fit on cpu: need 60.00 GiB, 8.00 GiB available"
+        );
+        assert_eq!(
+            refusal(gb(8), gb(8) - 1),
+            "no fit on cpu: need 8.00 GiB, 7.99 GiB available"
+        );
+        assert_eq!(
+            refusal(gb(8) + 1, gb(8)),
+            "no fit on cpu: need 8.01 GiB, 8.00 GiB available"
+        );
     }
 
     #[test]
