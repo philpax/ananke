@@ -444,6 +444,36 @@ async fn a_daemon_that_stops_during_a_drain_loses_no_disable() {
     }
 }
 
+/// The second rename starts from a name that has a disable but no row yet, and
+/// ends at one that has a row from before.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_second_rename_during_a_drain_keeps_the_disable() {
+    let h = build_harness(vec![]).await;
+    h.process_spawner.set_ignore_sigterm(true);
+    let before = [
+        ("old", None, "A"),
+        ("new", None, "B"),
+        ("slow", None, "SLOW"),
+    ];
+    let daemon = Daemon::boot(&h, &before).await;
+    daemon.state.registry.get("old").unwrap().disable().await;
+    let spawned_before = h.process_spawner.children().len();
+
+    let first = [("mid", Some("old"), "A"), ("old", None, "C")];
+    reload_with_a_slow_drain(&h, &daemon, &first).await;
+    let second = [("new", Some("mid"), "A"), ("old", None, "C")];
+    daemon.reload(&second).await;
+    assert!(daemon.is_disabled("new"));
+    daemon.shut_down().await;
+
+    let daemon = Daemon::boot(&h, &second).await;
+    assert!(daemon.is_disabled("new"));
+    let children = h.process_spawner.children();
+    assert!(children[spawned_before..].iter().all(|c| c.binary != "A"));
+    daemon.shut_down().await;
+    h.cleanup().await;
+}
+
 /// A rename whose disable could not be stored is tried again on the next reload.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_rename_that_failed_to_carry_its_disable_is_not_forgotten() {
