@@ -2,7 +2,7 @@
 //!
 //! `#[derive(ConfigSchema)]` reads a parse type's serde attributes, doc
 //! comments, and `#[config_schema(...)]` metadata into a [`ConfigType`].
-//! `cargo xtask gen-config` renders the configuration guide and the Nix option
+//! `cargo xtask gen-config` renders the configuration reference and the Nix option
 //! tree from `<RawConfig as ConfigSchema>::TYPE`. Serde stays authoritative for
 //! parsing; the derive only reads its attributes, and rejects any it does not
 //! understand rather than describing the format wrongly.

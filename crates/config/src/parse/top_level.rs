@@ -14,21 +14,18 @@ use crate::parse::{RawAutoRestart, RawService};
 #[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawAllocation {
-    /// `"static"` or `"dynamic"`. A `llama-cpp` service has no `allocation`
-    /// block, because the estimator sizes it.
+    /// `"static"` or `"dynamic"`.
     #[config_schema(doc_default = "*required*")]
     pub mode: Option<SmolStr>,
-    /// `static` only. Memory to reserve, in GiB — host RAM for a cpu-only service,
-    /// VRAM otherwise. Required for `static`. Accepted as `vram_gb` for pre-rename
-    /// configs.
+    /// Memory to reserve, in GiB. Required for `static`. `vram_gb` is its old name.
     #[serde(alias = "vram_gb")]
     pub reserve_gb: Option<f32>,
-    /// `dynamic` only. Minimum reservation in GiB. Required for `dynamic`. Accepted
-    /// as `min_vram_gb` for pre-rename configs.
+    /// Smallest reservation, in GiB. Required for `dynamic`. `min_vram_gb` is its
+    /// old name.
     #[serde(alias = "min_vram_gb")]
     pub min_reserve_gb: Option<f32>,
-    /// `dynamic` only. Maximum reservation in GiB. Required for `dynamic`; must be
-    /// > `min_reserve_gb`. Accepted as `max_vram_gb` for pre-rename configs.
+    /// Largest reservation, in GiB, and more than `min_reserve_gb`. Required for
+    /// `dynamic`. `max_vram_gb` is its old name.
     #[serde(alias = "max_vram_gb")]
     pub max_reserve_gb: Option<f32>,
     /// `dynamic` only. Accepted, but not used yet.
@@ -173,14 +170,13 @@ pub struct DefaultsConfig {
     /// Default idle timeout for on-demand services.
     #[config_schema(duration, default = crate::docs::DEFAULT_IDLE_TIMEOUT_MS)]
     pub idle_timeout: Option<String>,
-    /// Default eviction priority (higher wins eviction contests).
+    /// Default eviction priority.
     #[config_schema(default = crate::docs::DEFAULT_SERVICE_PRIORITY)]
     pub priority: Option<u8>,
-    /// Default concurrency cap on pending start requests waiting for the same
-    /// supervisor before they are rejected with `QueueFull`.
+    /// Default for how many requests may wait for one service to start.
     #[config_schema(default = crate::docs::DEFAULT_START_QUEUE_DEPTH as u32)]
     pub start_queue_depth: Option<u32>,
-    /// Default [auto-restart](#auto-restart) policy, for services without an
-    /// `auto_restart` block of their own.
+    /// [Auto-restart settings](auto-restart.md) for services without an
+    /// `auto_restart` table of their own.
     pub auto_restart: Option<RawAutoRestart>,
 }

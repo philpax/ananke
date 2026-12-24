@@ -16,56 +16,46 @@ pub struct RawContainerConfig {
     /// Container runtime to drive. One of `"docker"`, `"podman"`.
     #[config_schema(default = "docker")]
     pub runtime: Option<SmolStr>,
-    /// Absolute path to the runtime binary. Set this when the binary isn't on the
-    /// daemon's `$PATH` (e.g. a Nix store path). The value is recorded in the
-    /// launch intent, so a container stays reconcilable across a runtime change.
+    /// Path to the runtime's program, when it is not on the daemon's `$PATH`.
     #[config_schema(doc_default = "the runtime name")]
     pub runtime_executable: Option<String>,
-    /// Image reference to run, e.g. `vllm/vllm-openai:v0.26.0`. Must already be in
-    /// the runtime's local store: ananke neither pulls nor builds, and a missing
-    /// image fails the start with the runtime's own error.
+    /// Image to run, such as `vllm/vllm-openai:v0.26.0`. ananke neither pulls nor
+    /// builds images, so it has to be in the runtime's local store already.
     #[config_schema(doc_default = "*required*")]
     pub image: Option<String>,
-    /// Replaces the image ENTRYPOINT. Unset, the image's own applies, including for
-    /// `llama-cpp` services, whose `llama_server` is a host-side path and is not
-    /// used inside the container.
+    /// Replaces the image's entrypoint. `llama_server` has no effect in a container,
+    /// so this is also how to choose the program for a `llama-cpp` service.
     #[config_schema(doc_default = "the image's own")]
     pub entrypoint: Option<String>,
     /// Working directory inside the container.
     #[config_schema(doc_default = "the image's own")]
     pub workdir: Option<String>,
-    /// Network mode, one of `"bridge"`, `"host"`. See [Networking](#networking) for
-    /// what each resolves the service endpoint to.
+    /// `"bridge"` or `"host"`. See [Networking](#networking).
     #[config_schema(default = "bridge")]
     pub network: Option<SmolStr>,
-    /// Port the workload binds inside the container. ananke publishes
-    /// `127.0.0.1:<private_port>:<container_port>`. Rejected as meaningless under
-    /// host networking.
+    /// Port the program listens on inside a bridge-networked container. Rejected
+    /// with host networking.
     #[config_schema(doc_default = "*required in bridge mode*")]
     pub container_port: Option<u16>,
     /// IPC namespace, one of `"private"`, `"host"`. `host` shares the host
     /// `/dev/shm`, which vLLM and other multi-worker runtimes need.
     #[config_schema(default = "private")]
     pub ipc: Option<SmolStr>,
-    /// CDI device template expanded once per GPU ananke's placement picked, e.g.
-    /// `nvidia.com/gpu=${id}`. Must contain `${id}` exactly once. Unset means no
-    /// GPU is injected; there is no `/dev/nvidia*` fallback.
+    /// CDI name of a GPU, such as `nvidia.com/gpu=${id}`, with `${id}` exactly once.
+    /// Unset, the container gets no GPU. See [GPUs](#gpus).
     pub gpu_device: Option<String>,
-    /// Bind mounts (see [Mounts](#mounts)).
+    /// Bind mounts. See [Mounts](#mounts).
     pub mounts: Option<Vec<RawContainerMount>>,
-    /// Port publications beyond the service endpoint (see [Extra
-    /// publications](#extra-publications)). Bridge mode only.
+    /// Ports to publish besides the service's own, in bridge mode only. See [Extra
+    /// publications](#extra-publications).
     pub extra_publications: Option<Vec<RawPortPublication>>,
-    /// Explicit environment for the container, merged over the service's own `env`.
-    /// Container services never inherit the daemon's environment: `env_inherit`
-    /// governs host processes only.
+    /// Environment variables, on top of the service's own `env`. See
+    /// [Environment](#environment).
     pub env: Option<BTreeMap<String, String>>,
-    /// Names of host environment variables forwarded into the container by name,
-    /// e.g. `["HF_TOKEN"]`. Values are read from the daemon's environment at launch
-    /// and never rendered into the API, previews, or logs.
+    /// Names of variables to forward from the daemon's environment, such as
+    /// `["HF_TOKEN"]`.
     pub env_passthrough: Option<Vec<String>>,
-    /// User labels applied to the container. The whole `io.ananke.*` namespace is
-    /// reserved for ananke's ownership labels and rejected here.
+    /// Labels for the container. Names that start with `io.ananke.` are reserved.
     pub labels: Option<BTreeMap<String, String>>,
 }
 

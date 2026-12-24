@@ -31,9 +31,9 @@ let
   };
   DefaultsConfig = table {
     idle_timeout = optional string "Default idle timeout for on-demand services.";
-    priority = optional types.ints.u8 "Default eviction priority (higher wins eviction contests).";
-    start_queue_depth = optional types.ints.u32 "Default concurrency cap on pending start requests waiting for the same supervisor before they are rejected with `QueueFull`.";
-    auto_restart = optional RawAutoRestart "Default auto-restart policy, for services without an `auto_restart` block of their own.";
+    priority = optional types.ints.u8 "Default eviction priority.";
+    start_queue_depth = optional types.ints.u32 "Default for how many requests may wait for one service to start.";
+    auto_restart = optional RawAutoRestart "Auto-restart settings for services without an `auto_restart` table of their own.";
   };
   DevicesConfig = table {
     gpu_ids = optional (types.listOf types.ints.u32) "GPU ids that the length of `tensor_split_weights` is checked against. This does not limit where services are placed: `devices.gpu_allow` on a service does.";
@@ -42,8 +42,8 @@ let
     cpu = optional CpuConfig "Host RAM settings.";
   };
   EstimationConfig = table {
-    compute_buffer_mb = optional types.ints.u32 "Override the estimated compute buffer size (MiB).";
-    safety_factor = optional types.number "Multiplier applied to the estimated VRAM footprint.";
+    compute_buffer_mb = optional types.ints.u32 "The size of the compute buffer on each GPU, in MiB, instead of the estimate.";
+    safety_factor = optional types.number "Accepted, but not used yet. To keep more memory free, set `devices.gpu_headroom_mb`.";
   };
   OpenAiApiConfig = table {
     listen = optional string "Bind address for the OpenAI-compatible API.";
@@ -53,40 +53,40 @@ let
     max_body_mb = optional types.ints.unsigned "Max request body size in MiB. Raise for large or many images (vision payloads are base64-encoded).";
   };
   RawAllocation = table {
-    mode = optional string "`\"static\"` or `\"dynamic\"`. A `llama-cpp` service has no `allocation` block, because the estimator sizes it.";
-    reserve_gb = optional types.number "`static` only. Memory to reserve, in GiB — host RAM for a cpu-only service, VRAM otherwise. Required for `static`. Accepted as `vram_gb` for pre-rename configs.";
+    mode = optional string "`\"static\"` or `\"dynamic\"`.";
+    reserve_gb = optional types.number "Memory to reserve, in GiB. Required for `static`. `vram_gb` is its old name.";
     vram_gb = optional types.number "Alias of `reserve_gb`.";
-    min_reserve_gb = optional types.number "`dynamic` only. Minimum reservation in GiB. Required for `dynamic`. Accepted as `min_vram_gb` for pre-rename configs.";
+    min_reserve_gb = optional types.number "Smallest reservation, in GiB. Required for `dynamic`. `min_vram_gb` is its old name.";
     min_vram_gb = optional types.number "Alias of `min_reserve_gb`.";
-    max_reserve_gb = optional types.number "`dynamic` only. Maximum reservation in GiB. Required for `dynamic`; must be > `min_reserve_gb`. Accepted as `max_vram_gb` for pre-rename configs.";
+    max_reserve_gb = optional types.number "Largest reservation, in GiB, and more than `min_reserve_gb`. Required for `dynamic`. `max_vram_gb` is its old name.";
     max_vram_gb = optional types.number "Alias of `max_reserve_gb`.";
     min_borrower_runtime = optional string "`dynamic` only. Accepted, but not used yet.";
   };
   RawAutoRestart = table {
-    error_rate = optional (types.either types.bool RawErrorRateSettings) "Error-rate watchdog. `false` disables it; a table enables it and overrides individual thresholds.";
-    periodic = optional (types.either types.bool RawPeriodicSettings) "Periodic restart. Absent or `false` disables it; a table (with an `interval`) enables it.";
-    ttft_stall = optional (types.either types.bool RawTtftStallSettings) "Time-to-first-token stall watchdog. `false` disables it; a table enables it and overrides the timeout. Catches a wedged child that accepts a streaming request but never emits a frame — a failure the error-rate watchdog cannot see, because the request never completes. Restarts only when the whole service has gone silent, so it never fights healthy concurrent traffic.";
-    generation_stall = optional (types.either types.bool RawGenerationStallSettings) "Generation-stall watchdog. Polls the child's `/metrics` progress counters and restarts when they stay flat while requests are in flight — the wedge `ttft_stall` cannot see, because non-streaming requests give the proxy nothing to watch. Needs the child's `--metrics` endpoint.";
-    spec_collapse = optional (types.either types.bool RawSpecCollapseSettings) "Speculative-decoding collapse watchdog. Fires when a run that previously accepted draft tokens stops accepting any across a full window of drafting requests, which indicates corrupted inference state (e.g. all-NaN logits) that still returns HTTP 200 and is invisible to the other watchdogs. On by default only when `spec_type` is set; an explicit per-service enable without `spec_type` is rejected.";
-    min_uptime = optional string "Minimum uptime a fresh run must reach before an error-rate, generation-stall, or spec-collapse restart may fire — the anti-flap cooldown.";
-    max_restarts = optional types.ints.u32 "Watchdog restarts (error-rate, stall, generation-stall, and spec-collapse) tolerated within `flap_window` before the service is disabled with reason `auto_restart_loop` instead of restarted again. Periodic restarts are intentional and do not count toward this cap.";
-    flap_window = optional string "Sliding window over which `max_restarts` is counted.";
+    error_rate = optional (types.either types.bool RawErrorRateSettings) "Restart when too many requests fail.";
+    periodic = optional (types.either types.bool RawPeriodicSettings) "Restart after a fixed time.";
+    ttft_stall = optional (types.either types.bool RawTtftStallSettings) "Restart when streaming requests get no answer.";
+    generation_stall = optional (types.either types.bool RawGenerationStallSettings) "Restart when llama.cpp stops making progress on its requests. Needs its `/metrics` endpoint, which ananke turns on for a `llama-cpp` service unless `metrics = false`.";
+    spec_collapse = optional (types.either types.bool RawSpecCollapseSettings) "Restart when speculative decoding stops accepting any draft tokens. A service without `spec_type` cannot turn it on.";
+    min_uptime = optional string "How long a service has to run before `error_rate`, `generation_stall`, or `spec_collapse` may restart it.";
+    max_restarts = optional types.ints.u32 "How many restarts the watchdogs may make within `flap_window`. The next one disables the service instead, with the reason `auto_restart_loop`. Periodic restarts do not count.";
+    flap_window = optional string "The time over which `max_restarts` is counted.";
   };
   RawContainerConfig = table {
     runtime = optional string "Container runtime to drive. One of `\"docker\"`, `\"podman\"`.";
-    runtime_executable = optional string "Absolute path to the runtime binary. Set this when the binary isn't on the daemon's `$PATH` (e.g. a Nix store path). The value is recorded in the launch intent, so a container stays reconcilable across a runtime change.";
-    image = optional string "Image reference to run, e.g. `vllm/vllm-openai:v0.26.0`. Must already be in the runtime's local store: ananke neither pulls nor builds, and a missing image fails the start with the runtime's own error.";
-    entrypoint = optional string "Replaces the image ENTRYPOINT. Unset, the image's own applies, including for `llama-cpp` services, whose `llama_server` is a host-side path and is not used inside the container.";
+    runtime_executable = optional string "Path to the runtime's program, when it is not on the daemon's `$PATH`.";
+    image = optional string "Image to run, such as `vllm/vllm-openai:v0.26.0`. ananke neither pulls nor builds images, so it has to be in the runtime's local store already.";
+    entrypoint = optional string "Replaces the image's entrypoint. `llama_server` has no effect in a container, so this is also how to choose the program for a `llama-cpp` service.";
     workdir = optional string "Working directory inside the container.";
-    network = optional string "Network mode, one of `\"bridge\"`, `\"host\"`. See Networking for what each resolves the service endpoint to.";
-    container_port = optional types.ints.u16 "Port the workload binds inside the container. ananke publishes `127.0.0.1:<private_port>:<container_port>`. Rejected as meaningless under host networking.";
+    network = optional string "`\"bridge\"` or `\"host\"`. See Networking.";
+    container_port = optional types.ints.u16 "Port the program listens on inside a bridge-networked container. Rejected with host networking.";
     ipc = optional string "IPC namespace, one of `\"private\"`, `\"host\"`. `host` shares the host `/dev/shm`, which vLLM and other multi-worker runtimes need.";
-    gpu_device = optional string "CDI device template expanded once per GPU ananke's placement picked, e.g. `nvidia.com/gpu=\${id}`. Must contain `\${id}` exactly once. Unset means no GPU is injected; there is no `/dev/nvidia*` fallback.";
-    mounts = optional (types.listOf RawContainerMount) "Bind mounts (see Mounts).";
-    extra_publications = optional (types.listOf RawPortPublication) "Port publications beyond the service endpoint (see Extra publications). Bridge mode only.";
-    env = optional (types.attrsOf string) "Explicit environment for the container, merged over the service's own `env`. Container services never inherit the daemon's environment: `env_inherit` governs host processes only.";
-    env_passthrough = optional (types.listOf string) "Names of host environment variables forwarded into the container by name, e.g. `[\"HF_TOKEN\"]`. Values are read from the daemon's environment at launch and never rendered into the API, previews, or logs.";
-    labels = optional (types.attrsOf string) "User labels applied to the container. The whole `io.ananke.*` namespace is reserved for ananke's ownership labels and rejected here.";
+    gpu_device = optional string "CDI name of a GPU, such as `nvidia.com/gpu=\${id}`, with `\${id}` exactly once. Unset, the container gets no GPU. See GPUs.";
+    mounts = optional (types.listOf RawContainerMount) "Bind mounts. See Mounts.";
+    extra_publications = optional (types.listOf RawPortPublication) "Ports to publish besides the service's own, in bridge mode only. See Extra publications.";
+    env = optional (types.attrsOf string) "Environment variables, on top of the service's own `env`. See Environment.";
+    env_passthrough = optional (types.listOf string) "Names of variables to forward from the daemon's environment, such as `[\"HF_TOKEN\"]`.";
+    labels = optional (types.attrsOf string) "Labels for the container. Names that start with `io.ananke.` are reserved.";
   };
   RawContainerMount = table {
     source = required string "Absolute host path. Must exist when the container is created.";
@@ -95,19 +95,19 @@ let
     selinux = optional string "SELinux relabel policy, one of `\"z\"`, `\"Z\"` (`z` is shared, `Z` is private). Omit on systems without SELinux.";
   };
   RawErrorRateSettings = table {
-    window = optional string "Rolling window over which the error rate is measured. Scoped to the current run, so a fresh process starts from zero.";
-    max_error_rate = optional types.number "Fraction of requests in the window that must be errors to trigger, in (0.0, 1.0].";
-    min_requests = optional types.ints.u32 "Minimum request count in the window before the ratio is trusted — stops a 2-of-2-failed service from restarting.";
-    poll_interval = optional string "How often the watchdog queries the metrics store.";
-    error_statuses = optional string "Which HTTP statuses count as errors. `\"5xx\"` (server errors only) is the default because a 4xx is usually the client's fault, not the service's. `\"4xx+5xx\"` counts any status ≥ 400.";
+    window = optional string "How far back to look, within the current run.";
+    max_error_rate = optional types.number "The share of requests that have to fail: more than 0, and at most 1.";
+    min_requests = optional types.ints.u32 "How many requests the window needs before the share means anything.";
+    poll_interval = optional string "Time between checks.";
+    error_statuses = optional string "Which HTTP statuses count as failures: `\"5xx\"` or `\"4xx+5xx\"`.";
   };
   RawFilters = table {
-    strip_params = optional (types.listOf string) "JSON keys to remove from the request body before forwarding.";
-    set_params = optional (types.attrsOf types.anything) "JSON key/value pairs to set on the request body before forwarding.";
+    strip_params = optional (types.listOf string) "JSON keys to remove from the request body.";
+    set_params = optional (types.attrsOf types.anything) "JSON keys to set in the request body, after `strip_params`.";
   };
   RawGenerationStallSettings = table {
-    timeout = optional string "How long the child's `/metrics` progress counters may stay flat, with at least one request in flight, before the service is restarted. Healthy prefill and decode both advance the counters every batch, so the default is unambiguous under load. An idle service (nothing in flight) never trips it.";
-    poll_interval = optional string "How often the child's `/metrics` endpoint is polled.";
+    timeout = optional string "How long the counters may stand still while a request is in flight.";
+    poll_interval = optional string "Time between checks.";
   };
   RawHealth = table {
     http = optional string "HTTP path that has to answer with a 2xx status before the service counts as running. An empty string disables the check, and the service counts as running as soon as it is spawned.";
@@ -115,11 +115,11 @@ let
     probe_interval = optional string "Time between probes. Each probe waits up to 2 seconds for an answer.";
   };
   RawOpenAiProxy = table {
-    upstream_model = optional string "Model name the upstream server was started with (e.g. via `--served-model-name`). ananke rewrites the JSON `model` field to this value before forwarding.";
+    upstream_model = optional string "The name the program knows the model by, such as the one given to vLLM with `--served-model-name`.";
   };
   RawPeriodicSettings = table {
-    interval = optional string "How long a run may live before a periodic restart is due, measured from when it entered `Running`.";
-    mode = optional string "How the restart is timed once the interval elapses. `immediate` drains and respawns at once (interrupting in-flight traffic gracefully). `on-idle` waits for a quiet window with no in-flight requests, then restarts — zero disruption, but may never fire under continuous load. `on-request` marks the run stale and lets the next request drive the restart, blocking that request on the fresh process; it guarantees the restart happens even under continuous load.";
+    interval = optional string "How long the service runs, once it is ready, before a restart is due.";
+    mode = optional string "When to restart after that. `\"immediate\"` finishes the requests in flight and restarts. `\"on-idle\"` waits until there are none, which may never happen on a busy service. `\"on-request\"` restarts for the next request, which waits for the new process.";
   };
   RawPortPublication = table {
     host_ip = optional string "Host address to bind. The default keeps the port off the network, matching the service endpoint's own publication.";
@@ -137,35 +137,35 @@ let
   RawService = table {
     template = required (types.enum [ "llama-cpp" "command" ]) "Selects which of the other options apply.";
     name = optional string "Unique service identifier.";
-    extends = optional string "Name of a parent service to inherit from. See Service Inheritance.";
-    migrate_from = optional string "Old service name to preserve database history from. See Service Migration.";
-    port = optional types.ints.u16 "Public-facing port for the service's reverse proxy.";
-    lifecycle = optional (types.enum [ "persistent" "on_demand" ]) "`\"on_demand\"` or `\"persistent\"` (see Lifecycle).";
-    priority = optional types.ints.u8 "Eviction priority; higher wins eviction contests.";
-    idle_timeout = optional string "Idle timeout for on-demand services.";
-    description = optional string "Human-readable description exposed through `/v1/models` and `/api/services`.";
-    modality = optional (types.enum [ "chat" "embedding" ]) "`\"chat\"` or `\"embedding\"` (see Embedding Services). On `llama-cpp` services, `\"embedding\"` also passes `--embeddings` to llama-server. Any other string is a hard config error.";
-    filters = optional RawFilters "Changes made to each request before forwarding (see Request Filters).";
-    metadata = optional (types.attrsOf types.anything) "Arbitrary values exposed through the API (see Metadata).";
-    devices = optional RawServiceDevices "Which devices the service may use, and how it is split across them (see Placement).";
-    extra_args = optional (types.listOf string) "Extra argv appended to the service's launch command.";
-    extra_args_append = optional (types.listOf string) "Extra argv appended to the inherited list (use with `extends`; concatenated with parent's list).";
-    env = optional (types.attrsOf string) "Environment variables set on the spawned process. Accepts `\${port}`, `\${gpu_ids}`, `\${reserve_mb}`, `\${model}`, `\${name}` placeholders.";
-    env_inherit = optional types.bool "Whether the child process inherits the daemon's environment (`$PATH`, `$HOME`, locale, …). Per-service `env` entries override individual inherited keys. Set `false` to start with a clean environment containing only the variables in `env` plus `CUDA_VISIBLE_DEVICES`.";
-    health = optional RawHealth "Readiness probe (see Health Checks).";
-    drain_timeout = optional string "Tail grace after in-flight requests end, before SIGTERM; skipped when drain starts idle.";
-    stop_grace = optional string "Time from SIGTERM to SIGKILL for running-service stops, evictions, idle expiry and daemon shutdown. Startup and watchdog fast-kill grace periods are unchanged. `daemon.shutdown_timeout` remains the overall daemon shutdown bound.";
-    extended_stream_drain = optional string "Extra grace granted to in-flight streaming requests during drain.";
-    max_request_duration = optional string "Cap on wall-clock duration of a single proxied request. Falls back to `[openai_api] max_request_duration`.";
-    start_queue_depth = optional types.ints.unsigned "Concurrency cap on pending start requests before `QueueFull` rejection.";
-    tracking = optional RawTracking "How memory use is attributed to the service (see Tracking).";
-    auto_restart = optional RawAutoRestart "Self-healing restart policy (see Auto-restart). A service that sets any `auto_restart` field replaces `[defaults.auto_restart]` entirely.";
-    runtime = optional RawRuntime "Serving runtime, tagged by `kind`: `{ kind = \"ik-llama\", mla = 1, dsa = true, attn_max_batch = 512, runtime_repack = false }` selects the ik_llama.cpp fork and its options (`-mla`, `-dsa -fidx`, `-amb`, `-rtr`). Absent means mainline. `dsa` requires f16 KV. Point `llama_server` at a matching binary. ik services use ik's `--spec-type` dialect (`\"mtp:n_max=4,p_min=0.5\"`).";
+    extends = optional string "Name of the service to take unset settings from. See Share settings between services.";
+    migrate_from = optional string "The service's previous name. Its history moves to the new name when the daemon starts. See Rename or replace a service.";
+    port = optional types.ints.u16 "Port that clients can reach this service on directly.";
+    lifecycle = optional (types.enum [ "persistent" "on_demand" ]) "`\"on_demand\"` starts the service for a request and stops it when idle. `\"persistent\"` keeps it running. See Eviction, priorities, and lifecycles.";
+    priority = optional types.ints.u8 "Which services this one may evict while they are busy: those with a lower number.";
+    idle_timeout = optional string "How long an on-demand service stays loaded without a request.";
+    description = optional string "Description shown in `/v1/models`, `/api/services`, and the web dashboard.";
+    modality = optional (types.enum [ "chat" "embedding" ]) "`\"chat\"` or `\"embedding\"`, shown to clients and in the web dashboard. The API leaves the field out for `\"chat\"`. On a `llama-cpp` service, `\"embedding\"` also passes `--embeddings`, and the GGUF decides the pooling.";
+    filters = optional RawFilters "Changes made to each request. See Request filters.";
+    metadata = optional (types.attrsOf types.anything) "Values returned through the API. See Metadata.";
+    devices = optional RawServiceDevices "Which devices the service may use, and how it is split across them. See Devices.";
+    extra_args = optional (types.listOf string) "Arguments added to the end of the launch command.";
+    extra_args_append = optional (types.listOf string) "Arguments added after the `extra_args` that this service inherits through `extends`, rather than replacing them.";
+    env = optional (types.attrsOf string) "Environment variables for the process. The values accept placeholders.";
+    env_inherit = optional types.bool "Whether the process also gets the daemon's environment, which `env` overrides. With `false`, it gets only `env` and `CUDA_VISIBLE_DEVICES`. Containers never inherit it.";
+    health = optional RawHealth "How ananke tells that the service is ready. See Health check.";
+    drain_timeout = optional string "How long to wait after the last request in flight ends before sending SIGTERM. Skipped when there was none.";
+    stop_grace = optional string "How long a running service has to exit after SIGTERM before SIGKILL. A service that is still starting, or that ananke stops for using too much memory, gets a fixed, short time instead. `daemon.shutdown_timeout` still limits the whole of a daemon shutdown.";
+    extended_stream_drain = optional string "Extra time for requests that are still in flight after `drain_timeout`.";
+    max_request_duration = optional string "How long one request may take. Unset, `[openai_api] max_request_duration` applies.";
+    start_queue_depth = optional types.ints.unsigned "How many requests may wait for this service to start. Further ones are rejected.";
+    tracking = optional RawTracking "Where to measure the service's memory use. See Tracking.";
+    auto_restart = optional RawAutoRestart "Watchdogs that restart a service which has stopped working. See Auto-restart settings.";
+    runtime = optional RawRuntime "Which build of llama.cpp the service uses. See Runtime.";
     model = optional string "Path to the GGUF model file.";
-    mmproj = optional string "Path to an optional vision projector GGUF. Services with an `mmproj` render a purple `vision` badge.";
+    mmproj = optional string "Path to a vision projector GGUF, for a model that accepts images.";
     context = optional types.ints.u32 "Context window in tokens (`-c`). Always set it: when it is unset, the estimate assumes 4096 tokens, but llama-server picks its own size.";
     n_gpu_layers = optional types.ints.s32 "Number of layers to offload to GPU. Negative or unset offloads all layers. Must be `0` under `placement = \"cpu-only\"`.";
-    expert_offload = optional (types.oneOf [ types.ints.u32 string ]) "MoE expert-offload policy (see MoE Expert Offload).";
+    expert_offload = optional (types.oneOf [ types.ints.u32 string ]) "How many of a mixture-of-experts model's experts go to host memory: `\"off\"`, `\"auto\"`, or a number of layers. See Expert offload.";
     flash_attn = optional types.bool "Enable flash attention. Required for quantised KV cache types (`cache_type_k`/`cache_type_v` other than `f16`) on mainline llama.cpp; ik_llama handles quantised caches without this flag.";
     cache_type_k = optional string "KV cache type for keys. Non-`f16` values require `flash_attn = true` (mainline only; ik_llama is exempt).";
     cache_type_v = optional string "KV cache type for values. Non-`f16` values require `flash_attn = true` (mainline only; ik_llama is exempt).";
@@ -187,37 +187,37 @@ let
     numa = optional string "NUMA thread-and-memory placement strategy (`--numa`): `\"distribute\"`, `\"isolate\"`, `\"numactl\"`. Unset leaves llama.cpp's default.";
     jinja = optional types.bool "Use Jinja chat templates.";
     chat_template_file = optional string "Path to a custom chat template file.";
-    override_tensor = optional (types.listOf string) "Manual tensor placement rules (e.g. `[ \".ffn_(up|down)_exps.=CPU\" ]`). Incompatible with sharded split modes (`row`/`tensor`).";
-    sampling = optional SamplingConfig "Sampling parameters (see Sampling).";
-    estimation = optional EstimationConfig "Estimator overrides (see Estimation Overrides).";
+    override_tensor = optional (types.listOf string) "Tensor placement rules (`-ot`), such as `[ \"blk\\\\.(1[6-9])\\\\.ffn_(up|down)_exps\\\\.=CPU\" ]`. Rejected with the `row` and `tensor` split modes.";
+    sampling = optional SamplingConfig "Default sampling parameters. See Sampling.";
+    estimation = optional EstimationConfig "Corrections to the memory estimate. See Estimation.";
     llama_server = optional string "Per-service override of the llama-server executable. Has no effect when `launcher` is set.";
-    launcher = optional (types.listOf string) "Full argv template that replaces the default `llama-server -m <model> ...` invocation (see Custom llama-server Binary or Wrapper). Rejected alongside `[service.container]`.";
-    container = optional RawContainerConfig "Run the service in a container (see Container Workloads).";
-    command = optional (types.listOf string) "argv to execute. Accepts placeholders (see below).";
+    launcher = optional (types.listOf string) "A command line that replaces `llama-server -m <model> ...`. See Launching llama-server.";
+    container = optional RawContainerConfig "Run the service in a container. See Container settings.";
+    command = optional (types.listOf string) "The program and its arguments. Accepts placeholders.";
     workdir = optional string "Working directory for the spawned process.";
-    allocation = optional RawAllocation "Memory reservation (see Resource Allocation). Required for command services.";
-    private_port = optional types.ints.u16 "Upstream port ananke's reverse proxy should forward to. When absent, ananke picks one from the daemon's private-port pool and substitutes it into `command`/`env` via the `\${port}` placeholder. Set explicitly when the external service binds a fixed port (e.g. a docker container exposing 18188 on the host).";
-    shutdown_command = optional (types.listOf string) "Optional argv run at drain time after SIGTERM-then-SIGKILL completes. Useful for external services that don't stop via signal - e.g. a docker-run wrapper where SIGTERM reaches the host shell but the container needs an explicit `docker stop`. Accepts the same placeholder substitutions as `command`. Rejected alongside `[service.container]`, whose runtime does its own cleanup.";
-    openai_proxy = optional RawOpenAiProxy "Opt the service into the OpenAI-compatible multiplexer (see OpenAI Proxy).";
+    allocation = optional RawAllocation "Memory to reserve. See Allocation.";
+    private_port = optional types.ints.u16 "The port the program listens on. Set it for a program whose port is fixed. Unset, ananke picks one and passes it as `\${port}`.";
+    shutdown_command = optional (types.listOf string) "A command to run after the process has been stopped, for a wrapper that leaves something running, such as a script that calls `docker run`. Accepts the same placeholders as `command`.";
+    openai_proxy = optional RawOpenAiProxy "Serve this program through the OpenAI API too. See OpenAI proxy.";
   };
   RawServiceDevices = table {
-    placement = optional (types.enum [ "gpu-only" "cpu-only" "hybrid" ]) "Placement policy (see below).";
-    gpu_allow = optional (types.listOf types.ints.u32) "Restrict the service to these GPU ids.";
-    placement_override = optional (types.attrsOf types.ints.unsigned) "Hand-pin VRAM (MiB) per device slot. Keys: `\"cpu\"` or `\"gpu:N\"`. Overrides the estimator's per-slot distribution. Must be non-empty if present; zero values and `cpu` keys under `gpu-only` are rejected.";
-    gpu_headroom_mb = optional types.ints.unsigned "Extra per-GPU VRAM (MiB) to keep free when placing *this* service, added on top of the global `[devices]` reserve. Lets a single model be packed more conservatively without bypassing the estimator.";
-    split = optional (types.enum [ "layer" "row" "tensor" ]) "Multi-GPU split mode for llama.cpp services: `\"layer\"`, `\"row\"`, `\"tensor\"`. Maps to llama.cpp's `--split-mode`. See Multi-GPU split modes for constraints.";
-    tensor_split_weights = optional (types.listOf types.number) "Optional per-GPU weights for the `--tensor-split` ratio in sharded (`row`/`tensor`) modes. One positive weight per allowed GPU, in ascending GPU-id order. Unset gives an equal `1,1,...` split. Use this for heterogeneous GPUs (e.g. weight by relative memory bandwidth). Weights are meaningful to four decimal places; additional precision is rounded when converting to the integer `--tensor-split` ratio. See Multi-GPU split modes.";
+    placement = optional (types.enum [ "gpu-only" "cpu-only" "hybrid" ]) "Whether the service may use GPUs, host memory, or both. The policies are below.";
+    gpu_allow = optional (types.listOf types.ints.u32) "The GPUs the service may use, by id.";
+    placement_override = optional (types.attrsOf types.ints.unsigned) "Memory to reserve on each device, in MiB, instead of the estimate. The keys are `\"cpu\"` and `\"gpu:N\"`. It cannot be empty or hold a zero, and `gpu-only` rejects `\"cpu\"`.";
+    gpu_headroom_mb = optional types.ints.unsigned "VRAM (MiB) to keep free on each GPU when placing this service, on top of what `[devices]` reserves.";
+    split = optional (types.enum [ "layer" "row" "tensor" ]) "How a `llama-cpp` service is divided across GPUs: `\"layer\"`, `\"row\"`, or `\"tensor\"` (`--split-mode`). See Split modes.";
+    tensor_split_weights = optional (types.listOf types.number) "Each GPU's share in the `row` and `tensor` modes: one positive number per allowed GPU, in order of GPU id. Only the ratio matters, to four decimal places. Unset, the shares are equal.";
   };
   RawSpecCollapseSettings = table {
-    window = optional string "Rolling window over which draft acceptance is measured, keyed on request completion time and scoped to the current run. Only requests that actually drafted (`draft_n > 0` in the engine's `timings`) count; a single accepted draft token anywhere in the window vetoes the restart.";
-    min_draft_tokens = optional types.ints.unsigned "Minimum count of drafted tokens in the window before an all-zero acceptance is trusted. Counted in tokens rather than requests so that slow-arriving long generations — which draft thousands of tokens each — reach the floor on their own; one short unlucky generation stays under it.";
-    poll_interval = optional string "How often the watchdog queries the metrics store.";
+    window = optional string "How far back to look, within the current run, by when each request ended.";
+    min_draft_tokens = optional types.ints.unsigned "How many draft tokens the window needs before the absence of accepted ones means anything.";
+    poll_interval = optional string "Time between checks.";
   };
   RawTracking = table {
-    cgroup_parent = optional string "Cgroup v2 path under which the service's actual workload pids live. Used by services whose workload runs in a container and is therefore reparented out of the daemon's process tree, so descendant-pid attribution can't reach it. Pids whose `/proc/<pid>/cgroup` path equals this value or sits inside its subtree are summed into the service's observed peak. Must be an absolute cgroup path (no trailing slash).";
+    cgroup_parent = optional string "Cgroup v2 path to measure, including every cgroup below it. It has to be absolute and have no trailing slash, such as `/system.slice/ananke-comfyui.slice`.";
   };
   RawTtftStallSettings = table {
-    timeout = optional string "How long a streaming request may stay in-flight with no response frame before the service is restarted. A restart fires only if the *whole service* produced no frame in that window — a request merely queued behind a healthy generation does not trip it. Only streaming requests are watched (non-streaming and embeddings are bounded by `max_request_duration` instead). Does not gate on `min_uptime`; the flap cap still applies.";
+    timeout = optional string "How long a streaming request may wait while the whole service sends nothing.";
   };
   SamplingConfig = table {
     temperature = optional types.number "Sampling temperature.";

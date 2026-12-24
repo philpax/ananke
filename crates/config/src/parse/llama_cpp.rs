@@ -16,19 +16,13 @@ pub struct RawLlamaCppService {
     /// Fields shared with every template variant, flattened at top level.
     #[serde(flatten)]
     pub common: RawServiceCommon,
-    /// Serving runtime, tagged by `kind`: `{ kind = "ik-llama", mla = 1, dsa =
-    /// true, attn_max_batch = 512, runtime_repack = false }` selects the
-    /// ik_llama.cpp fork and its options (`-mla`, `-dsa -fidx`, `-amb`, `-rtr`).
-    /// Absent means mainline. `dsa` requires f16 KV. Point `llama_server` at a
-    /// matching binary. ik services use ik's `--spec-type` dialect
-    /// (`"mtp:n_max=4,p_min=0.5"`).
+    /// Which build of llama.cpp the service uses. See [Runtime](#runtime).
     #[config_schema(doc_default = "mainline llama.cpp")]
     pub runtime: Option<RawRuntime>,
     /// Path to the GGUF model file.
     #[config_schema(doc_default = "*required*")]
     pub model: Option<PathBuf>,
-    /// Path to an optional vision projector GGUF. Services with an `mmproj` render
-    /// a purple `vision` badge.
+    /// Path to a vision projector GGUF, for a model that accepts images.
     pub mmproj: Option<PathBuf>,
     /// Context window in tokens (`-c`). Always set it: when it is unset, the
     /// estimate assumes 4096 tokens, but llama-server picks its own size.
@@ -38,7 +32,8 @@ pub struct RawLlamaCppService {
     /// Must be `0` under `placement = "cpu-only"`.
     #[config_schema(doc_default = "all layers")]
     pub n_gpu_layers: Option<i32>,
-    /// MoE expert-offload policy (see [MoE Expert Offload](#moe-expert-offload)).
+    /// How many of a mixture-of-experts model's experts go to host memory: `"off"`,
+    /// `"auto"`, or a number of layers. See [Expert offload](#expert-offload).
     #[config_schema(default = crate::flags::expert_offload::OFF)]
     pub expert_offload: Option<RawExpertOffload>,
     /// Enable flash attention. Required for quantised KV cache types
@@ -116,24 +111,22 @@ pub struct RawLlamaCppService {
     pub jinja: Option<bool>,
     /// Path to a custom chat template file.
     pub chat_template_file: Option<PathBuf>,
-    /// Manual tensor placement rules (e.g. `[ ".ffn_(up|down)_exps.=CPU" ]`).
-    /// Incompatible with sharded split modes (`row`/`tensor`).
+    /// Tensor placement rules (`-ot`), such as
+    /// `[ "blk\\.(1[6-9])\\.ffn_(up|down)_exps\\.=CPU" ]`. Rejected with the `row`
+    /// and `tensor` split modes.
     pub override_tensor: Option<Vec<String>>,
-    /// Sampling parameters (see [Sampling](#sampling)).
+    /// Default sampling parameters. See [Sampling](#sampling).
     pub sampling: Option<SamplingConfig>,
-    /// Estimator overrides (see [Estimation Overrides](#estimation-overrides)).
+    /// Corrections to the memory estimate. See [Estimation](#estimation).
     pub estimation: Option<EstimationConfig>,
     /// Per-service override of the llama-server executable. Has no effect when
     /// `launcher` is set.
     #[config_schema(doc_default = "daemon's `llama_server` or `$PATH`")]
     pub llama_server: Option<PathBuf>,
-    /// Full argv template that replaces the default `llama-server -m <model> ...`
-    /// invocation (see [Custom llama-server Binary or
-    /// Wrapper](#custom-llama-server-binary-or-wrapper)). Rejected alongside
-    /// `[service.container]`.
+    /// A command line that replaces `llama-server -m <model> ...`. See [Launching
+    /// llama-server](#launching-llama-server).
     pub launcher: Option<Vec<String>>,
-    /// Run the service in a container (see [Container
-    /// Workloads](#container-workloads)).
+    /// Run the service in a container. See [Container settings](containers.md).
     pub container: Option<RawContainerConfig>,
 }
 
@@ -174,7 +167,7 @@ pub struct RawIkSettings {
 #[derive(Debug, Clone, Deserialize, ConfigSchema)]
 #[serde(untagged)]
 pub enum RawExpertOffload {
-    /// `expert_offload = N` — offload exactly N tail-most expert layers.
+    /// `expert_offload = N` — pass `--n-cpu-moe N` to llama-server.
     Layers(u32),
     /// `expert_offload = "off" | "auto"`.
     Mode(SmolStr),
@@ -185,9 +178,10 @@ pub enum RawExpertOffload {
 #[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct EstimationConfig {
-    /// Override the estimated compute buffer size (MiB).
+    /// The size of the compute buffer on each GPU, in MiB, instead of the estimate.
     pub compute_buffer_mb: Option<u32>,
-    /// Multiplier applied to the estimated VRAM footprint.
+    /// Accepted, but not used yet. To keep more memory free, set
+    /// [`devices.gpu_headroom_mb`](services.md#devices).
     pub safety_factor: Option<f32>,
 }
 

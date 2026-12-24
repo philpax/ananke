@@ -157,11 +157,11 @@ fn type_expr(ty: ConfigType, bindings: &mut Bindings) -> Result<String, String> 
     })
 }
 
-/// Reduce links to their text: they point into `docs/configuration.md`.
+/// Reduce links to their text: they are relative to `docs/reference/`.
 fn plain_links(docs: &str) -> String {
     let mut out = String::new();
     let mut rest = docs;
-    while let Some((before, link)) = rest.split_once("](#") {
+    while let Some((before, link)) = rest.split_once("](") {
         let (_, after) = link.split_once(')').unwrap_or_default();
         let (before, text) = before.rsplit_once('[').unwrap_or((before, ""));
         out.push_str(before);

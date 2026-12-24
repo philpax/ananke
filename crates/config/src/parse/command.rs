@@ -17,33 +17,27 @@ pub struct RawCommandService {
     /// Fields shared with every template variant, flattened at top level.
     #[serde(flatten)]
     pub common: RawServiceCommon,
-    /// argv to execute. Accepts placeholders (see below).
+    /// The program and its arguments. Accepts
+    /// [placeholders](services.md#placeholders).
     #[config_schema(doc_default = "*required*")]
     pub command: Option<Vec<String>>,
     /// Working directory for the spawned process.
     pub workdir: Option<PathBuf>,
-    /// Memory reservation (see [Resource Allocation](#resource-allocation)).
-    /// Required for command services.
+    /// Memory to reserve. See [Allocation](#allocation).
+    #[config_schema(doc_default = "*required*")]
     pub allocation: Option<RawAllocation>,
-    /// Upstream port ananke's reverse proxy should forward to. When absent, ananke
-    /// picks one from the daemon's private-port pool and substitutes it into
-    /// `command`/`env` via the `${port}` placeholder. Set explicitly when the
-    /// external service binds a fixed port (e.g. a docker container exposing 18188
-    /// on the host).
+    /// The port the program listens on. Set it for a program whose port is fixed.
+    /// Unset, ananke picks one and passes it as `${port}`.
     #[config_schema(doc_default = "auto-assigned")]
     pub private_port: Option<u16>,
-    /// Optional argv run at drain time after SIGTERM-then-SIGKILL completes. Useful
-    /// for external services that don't stop via signal - e.g. a docker-run wrapper
-    /// where SIGTERM reaches the host shell but the container needs an explicit
-    /// `docker stop`. Accepts the same placeholder substitutions as `command`.
-    /// Rejected alongside `[service.container]`, whose runtime does its own
-    /// cleanup.
+    /// A command to run after the process has been stopped, for a wrapper that
+    /// leaves something running, such as a script that calls `docker run`. Accepts
+    /// the same placeholders as `command`.
     pub shutdown_command: Option<Vec<String>>,
-    /// Opt the service into the OpenAI-compatible multiplexer (see [OpenAI
-    /// Proxy](#openai-proxy)).
+    /// Serve this program through the OpenAI API too. See [OpenAI
+    /// proxy](#openai-proxy).
     pub openai_proxy: Option<RawOpenAiProxy>,
-    /// Run the service in a container (see [Container
-    /// Workloads](#container-workloads)).
+    /// Run the service in a container. See [Container settings](containers.md).
     pub container: Option<RawContainerConfig>,
 }
 
@@ -53,8 +47,7 @@ pub struct RawCommandService {
 #[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawOpenAiProxy {
-    /// Model name the upstream server was started with (e.g. via
-    /// `--served-model-name`). ananke rewrites the JSON `model` field to this value
-    /// before forwarding.
+    /// The name the program knows the model by, such as the one given to vLLM with
+    /// `--served-model-name`.
     pub upstream_model: Option<SmolStr>,
 }
