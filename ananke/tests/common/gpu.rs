@@ -1,5 +1,6 @@
 //! A fake 24 GiB GPU for tests that run supervisors on `FakeSpawner`: each
-//! child holds the VRAM its service reserved, for as long as it lives.
+//! child holds the VRAM its service reserved, for as long as it lives. A second
+//! GPU of the same size is there to be pledged, but its use is not simulated.
 
 use std::{sync::Arc, time::Duration};
 
@@ -51,15 +52,17 @@ pub fn live_vram(spawner: &FakeSpawner) -> u64 {
         * GIB
 }
 
+/// Both GPUs, with `used` bytes in use on GPU 0.
 pub fn snapshot_with_used(used: u64) -> DeviceSnapshot {
+    let gpu = |id, used| GpuSnapshot {
+        id,
+        name: format!("GPU {id}"),
+        total_bytes: GPU_TOTAL,
+        driver_reserved_bytes: 0,
+        free_bytes: GPU_TOTAL.saturating_sub(used),
+    };
     DeviceSnapshot {
-        gpus: vec![GpuSnapshot {
-            id: 0,
-            name: "GPU 0".into(),
-            total_bytes: GPU_TOTAL,
-            driver_reserved_bytes: 0,
-            free_bytes: GPU_TOTAL.saturating_sub(used),
-        }],
+        gpus: vec![gpu(0, used), gpu(1, 0)],
         cpu: Some(CpuSnapshot {
             total_bytes: 64 * GIB,
             available_bytes: 64 * GIB,

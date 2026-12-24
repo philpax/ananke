@@ -20,7 +20,7 @@ use std::{
 };
 
 use ananke::{
-    config::{AllocationMode, DeviceSlot, ServiceConfig},
+    config::{AllocationMode, DeviceSlot, ServiceConfig, TemplateConfig},
     supervise::{
         EnsureOutcome, SupervisorHandle, await_ensure, drain::DrainReason, state::ServiceState,
     },
@@ -642,6 +642,67 @@ async fn a_busy_peer_is_named_even_if_another_could_be_evicted() {
     drop((busy, busy_victim));
     evictor.await.unwrap().unwrap();
     card.finish(&["busy", "evictable", "evictor"]).await;
+}
+
+/// An eviction is worth waiting for only if it can help. `holder` outranks the
+/// start and keeps too much of GPU 0 for it, however the eviction ends, on that
+/// GPU or on another. The start is refused at once, whether or not it could
+/// evict someone itself, and whether the packer or the config places it.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_that_an_eviction_cannot_help_is_refused_at_once() {
+    for case in 0..8 {
+        let [other_gpu, evictable, fixed] = [1, 2, 4].map(|bit| case & bit != 0);
+        let case = format!("other_gpu: {other_gpu}, evictable: {evictable}, fixed: {fixed}");
+        let [mut victim, mut evictor] = if other_gpu {
+            [service("victim", 14, 40), service("evictor", 14, 60)]
+        } else {
+            [service("victim", 2, 40), service("evictor", 9, 60)]
+        };
+        if other_gpu {
+            for svc in [&mut victim, &mut evictor] {
+                svc.gpu_allow = vec![1];
+                // Its child is not on the simulated GPU 0.
+                if let TemplateConfig::Command(command) = &mut svc.template_config {
+                    command.command.truncate(1);
+                }
+            }
+        }
+        let mut start = service("start", 12, 60);
+        if fixed {
+            start.template_config = minimal_llama_service("start", 0).template_config;
+            start.allocation_mode = AllocationMode::None;
+            start.placement_override = BTreeMap::from([(DeviceSlot::Gpu(0), 12 * 1024)]);
+        }
+        let holder = service("holder", 14, 70);
+        let idle = service("idle", 1, 40);
+        let card = Card::new(vec![victim, evictor, start, holder, idle]).await;
+
+        card.start("victim").await;
+        card.start("holder").await;
+        let mut running = vec!["holder", "evictor"];
+        if evictable {
+            card.start("idle").await;
+            running.push("idle");
+        }
+        let busy_holder = card.keep_busy("holder");
+        let busy_victim = card.keep_busy("victim");
+        let evictor = card.request("evictor").await;
+        assert_eq!(card.state_of("victim"), ServiceState::Draining, "{case}");
+
+        let start = card.request("start").await;
+        let refused = tokio::time::timeout(Duration::from_secs(1), start)
+            .await
+            .unwrap_or_else(|_| panic!("waits for the drain: {case}"));
+        let refused = refused.unwrap().unwrap_err();
+        assert!(
+            refused.contains("InsufficientCapacity"),
+            "{refused}: {case}"
+        );
+
+        drop((busy_holder, busy_victim));
+        evictor.await.unwrap().unwrap();
+        card.finish(&running).await;
+    }
 }
 
 /// A victim with more memory than its evictor takes is still a peer to wait
