@@ -205,6 +205,43 @@ async fn an_addition_uses_the_config_as_it_is_after_the_drains() {
     h.cleanup().await;
 }
 
+/// Reading the config again for an addition means reading it again for the
+/// removals too. Here the second edit gives the addition the port of a service
+/// that the first had kept, and a proxy that fails to bind does not try again.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_addition_can_take_a_port_that_a_later_edit_frees() {
+    let h = build_harness(vec![]).await;
+    let mut leaving = minimal_llama_service("leaving", common::free_port());
+    leaving.private_port = h.echo_port;
+    reload(&h, vec![leaving.clone()], &["leaving"]);
+    wait_until("leaving to be added", || {
+        h.state.registry.get("leaving").is_some()
+    })
+    .await;
+    add_slow_to_stop(&h, "slow").await;
+    let mut added = minimal_llama_service("added", common::free_port());
+    added.private_port = h.echo_port;
+
+    reload(&h, vec![leaving.clone(), added.clone()], &["added", "slow"]);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(live_children(&h), 1, "slow should still be draining");
+    added.port = leaving.port;
+    reload(&h, vec![added.clone()], &["leaving"]);
+
+    wait_until("the addition", || {
+        h.state.registry.get("added").is_some() && h.state.registry.get("leaving").is_none()
+    })
+    .await;
+    let client = reqwest::Client::new();
+    assert_eq!(
+        first_answer(&client, added.port).await,
+        Some(200),
+        "the added service never bound the port it was given"
+    );
+
+    h.cleanup().await;
+}
+
 /// One removal that is slow to drain holds up neither the others' ports nor
 /// their drains.
 #[tokio::test(flavor = "current_thread", start_paused = true)]

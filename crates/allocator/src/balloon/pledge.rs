@@ -98,12 +98,19 @@ pub fn should_update_pledge(current_mb: Option<u64>, desired_mb: u64, min_mb: u6
 /// The slot the service holds is read from its own row in
 /// [`AllocationTable`]. Command-template services hold a single slot at a
 /// time, so the first non-CPU entry (or the only entry) is the one to
-/// update. No-op when the service has no row (idle, draining, or never
-/// started). Returns whether the pledge rose.
+/// update. No-op when the service has no row (idle or never started).
+///
+/// A service that is stopping can still grow, so its pledge follows it to the
+/// end. `handed_over_mb` is how much of its use on a slot is covered by the
+/// pledges of its evictors, and the service keeps the rest. It is read under
+/// the table lock, where it and the row agree.
+///
+/// Returns whether the pledge rose.
 pub(crate) fn reconcile_pledge(
     service_name: &SmolStr,
     window: &VecDeque<u64>,
     cfg: &BalloonConfig,
+    handed_over_mb: impl FnOnce(&DeviceSlot) -> u64,
     allocations: &Mutex<AllocationTable>,
     events: &EventBus,
 ) -> bool {
@@ -119,7 +126,13 @@ pub(crate) fn reconcile_pledge(
         return false;
     };
     let current_mb = row.get(&slot).copied();
-    if !should_update_pledge(current_mb, desired_mb, cfg.min_mb) {
+    let handed_over_mb = handed_over_mb(&slot);
+    let whole_mb = current_mb.map(|mb| mb + handed_over_mb);
+    if !should_update_pledge(whole_mb, desired_mb, cfg.min_mb) {
+        return false;
+    }
+    let desired_mb = desired_mb.saturating_sub(handed_over_mb);
+    if current_mb == Some(desired_mb) {
         return false;
     }
     debug!(

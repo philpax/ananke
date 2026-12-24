@@ -11,6 +11,7 @@ use arc_swap::ArcSwap;
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use parking_lot::{Mutex, RwLock};
 use sha2::{Digest, Sha256};
+use smol_str::SmolStr;
 use tracing::{info, warn};
 
 use crate::{EffectiveConfig, Migration, load_config_with_fs};
@@ -25,8 +26,17 @@ pub struct ConfigManager {
     path: PathBuf,
     events: EventBus,
     _watcher: RwLock<Option<notify::RecommendedWatcher>>,
-    boot_migrations: Mutex<Option<Vec<Migration>>>,
+    renames: Mutex<Renames>,
     fs: Arc<dyn ananke_fs::Fs>,
+}
+
+/// The renames that `migrate_from` fields declare.
+#[derive(Default)]
+struct Renames {
+    /// Those of the current config, whether or not they have been applied.
+    declared: Vec<Migration>,
+    /// Those not taken yet, oldest first.
+    pending: Vec<Migration>,
 }
 
 /// Failure modes from `ConfigManager::apply`.
@@ -90,7 +100,10 @@ impl ConfigManager {
             path: path.clone(),
             events,
             _watcher: RwLock::new(None),
-            boot_migrations: Mutex::new(Some(migrations)),
+            renames: Mutex::new(Renames {
+                declared: migrations.clone(),
+                pending: migrations,
+            }),
             fs,
         });
         this.spawn_watcher();
@@ -107,7 +120,7 @@ impl ConfigManager {
             path: std::path::PathBuf::from("<in-memory>"),
             events,
             _watcher: RwLock::new(None),
-            boot_migrations: Mutex::new(Some(Vec::new())),
+            renames: Mutex::default(),
             fs: Arc::new(ananke_fs::InMemoryFs::new()),
         })
     }
@@ -154,12 +167,18 @@ impl ConfigManager {
         validate_toml(self.fs.as_ref(), &self.path, toml)
     }
 
-    /// Take the migrations that were produced at boot. Returns them exactly
-    /// once; subsequent calls return an empty vec. This lets `daemon::run`
-    /// apply the initial migrations without `ConfigManager::open` needing to
-    /// return them directly.
-    pub fn take_boot_migrations(&self) -> Vec<Migration> {
-        self.boot_migrations.lock().take().unwrap_or_default()
+    /// Take the renames that the config has brought about since the last call:
+    /// all that it declares at first, and then those of each reload. After
+    /// reading [`Self::effective`], this returns the renames of every service
+    /// seen there.
+    pub fn take_renames(&self) -> Vec<Migration> {
+        std::mem::take(&mut self.renames.lock().pending)
+    }
+
+    /// Put `renames` back in front of any that have come up since they were
+    /// taken, for the next [`Self::take_renames`].
+    pub fn requeue_renames(&self, renames: Vec<Migration>) {
+        self.renames.lock().pending.splice(0..0, renames);
     }
 
     /// Validate the new TOML, hash-check it against `if_match`, persist it
@@ -203,16 +222,35 @@ impl ConfigManager {
                 return;
             }
         }
-        let (effective, _migs) = match load_config_with_fs(&self.path, self.fs.as_ref(), &raw) {
+        let (effective, migrations) = match load_config_with_fs(&self.path, self.fs.as_ref(), &raw)
+        {
             Ok(v) => v,
             Err(e) => {
                 warn!(error = %e, "config reload: validate failed; keeping live config");
                 return;
             }
         };
-        let changed = diff_services(&self.effective.load(), &effective);
+        let previous = self.effective.load_full();
+        let changed = diff_services(&previous, &effective);
         *self.raw.write() = raw;
-        self.effective.store(Arc::new(effective));
+        {
+            // Held across the store, so that nobody can see the new services
+            // and find their renames missing.
+            let mut renames = self.renames.lock();
+            let brought = renames_of_reload(
+                &Declared {
+                    config: &previous,
+                    renames: &renames.declared,
+                },
+                &Declared {
+                    config: &effective,
+                    renames: &migrations,
+                },
+            );
+            renames.pending.extend(brought);
+            renames.declared = migrations;
+            self.effective.store(Arc::new(effective));
+        }
         info!(?changed, "config reloaded");
         self.events.publish(Event::ConfigReloaded {
             at_ms: ananke_time::now_unix_ms(),
@@ -265,6 +303,76 @@ impl ConfigManager {
                 }
             }
         });
+    }
+}
+
+/// The renames that a reload brings about: those that it declares, and those
+/// that follow from an earlier one that it no longer declares.
+///
+/// A rename that the config declared already is a new one if the service under
+/// its old name has left the config or been renamed onto: `migrate_from` then
+/// refers to another service than before.
+///
+/// Taking back `old` -> `new` leaves the service that was `new` to whichever
+/// service now has the name `old` or is renamed from it: the edit was undone,
+/// or the new name corrected. That holds for a service that the edit adds, or
+/// redefines while removing `new`. Dropping `migrate_from` from a service that
+/// stays, or removing the service, takes nothing back.
+fn renames_of_reload(previous: &Declared<'_>, next: &Declared<'_>) -> Vec<Migration> {
+    // From sources to dependents, to see which old names have changed hands.
+    let mut declared: Vec<&Migration> = Vec::new();
+    for m in next.renames.iter().rev() {
+        let left = previous.has(&m.old_name) && !next.has(&m.old_name);
+        let renamed_onto = declared.iter().any(|d| d.new_name == m.old_name);
+        if !previous.renames.contains(m) || left || renamed_onto {
+            declared.insert(0, m);
+        }
+    }
+    // Undoing renames undoes their order too.
+    let taken_back = previous
+        .renames
+        .iter()
+        .rev()
+        .filter(|m| !next.renames.contains(m));
+    let implied = taken_back.flat_map(|m| {
+        next.config
+            .services
+            .iter()
+            .map(|s| &s.name)
+            .filter(|name| **name == m.old_name || next.origin(name) == Some(&m.old_name))
+            .filter(|name| {
+                let redefined = previous.origin(name) != next.origin(name);
+                !previous.has(name) || (redefined && !next.has(&m.new_name))
+            })
+            .map(|name| Migration {
+                old_name: m.new_name.clone(),
+                new_name: name.clone(),
+            })
+    });
+    let mut brought: Vec<_> = declared.into_iter().cloned().collect();
+    for rename in implied {
+        if !brought.contains(&rename) {
+            brought.push(rename);
+        }
+    }
+    brought
+}
+
+/// A config with the renames that it declares.
+struct Declared<'a> {
+    config: &'a EffectiveConfig,
+    renames: &'a [Migration],
+}
+
+impl Declared<'_> {
+    fn has(&self, name: &str) -> bool {
+        self.config.services.iter().any(|s| s.name == name)
+    }
+
+    /// The name that `name` says it was renamed from.
+    fn origin(&self, name: &str) -> Option<&SmolStr> {
+        let rename = self.renames.iter().find(|m| m.new_name == name)?;
+        Some(&rename.old_name)
     }
 }
 
@@ -414,6 +522,73 @@ lifecycle = "on_demand"
         assert_eq!(raw_after, new_toml);
         let eff = manager.effective();
         assert_eq!(eff.services[0].name.as_str(), "demo2");
+    }
+
+    /// Each case is the services before and after an edit, as `name` or
+    /// `name<migrate_from`, and the renames that the edit brings about.
+    #[tokio::test]
+    async fn a_reload_brings_the_renames_that_are_new() {
+        for (before, after, want) in [
+            ("a", "b<a", "a>b"),
+            // Declared before, so not new.
+            ("b<a", "b<a c", ""),
+            ("c<a a<b", "c<a a<b d", ""),
+            // Declared before, but the old name has changed hands since: a
+            // second promotion, and a service that leaves the old name free.
+            ("c<a a<b b", "c<a a<b", "a>c b>a"),
+            ("b<a a", "b<a", "a>b"),
+            // A promotion, and back. `b<a` could also be a correction of `c<a`,
+            // so what was `c` counts as both.
+            ("a b", "c<a a<b", "a>c b>a"),
+            ("c<a a<b", "a<c b<a", "a>b c>a c>b"),
+            // Taken back, or corrected, without naming the service in between.
+            ("b<a", "a", "b>a"),
+            ("b<a", "c<a", "a>c b>c"),
+            ("b<a a", "c<a a", "a>c b>c"),
+            ("c<a a<b", "a b", "a>b c>a"),
+            // The second of two renames, back to the first.
+            ("c<b", "b<a", "a>b c>b"),
+            // Nothing is taken back by tidying up, or by a removal.
+            ("b<a", "b", ""),
+            ("c<a a<b", "c a", ""),
+            ("b<a a", "a", ""),
+            // A new service that takes a free name is no rename either.
+            ("b<a", "b<a a", ""),
+        ] {
+            let (fs, toml, path) = fixture();
+            let (head, service) = toml.split_once("[[service]]").unwrap();
+            let config = |services: &str| {
+                services
+                    .split_whitespace()
+                    .enumerate()
+                    .fold(head.to_string(), |toml, (i, s)| {
+                        let (name, old) = s.split_once('<').unwrap_or((s, ""));
+                        let mut service = service
+                            .replace("demo\"", &format!("{name}\""))
+                            .replace("11435", &(11_435 + i).to_string());
+                        if !old.is_empty() {
+                            service += &format!("migrate_from = \"{old}\"\n");
+                        }
+                        format!("{toml}[[service]]{service}")
+                    })
+            };
+            fs.write(&path, config(before).as_bytes()).unwrap();
+            let manager = ConfigManager::open_with_fs(path, EventBus::new(), fs)
+                .await
+                .unwrap();
+            manager.take_renames();
+
+            let (_, hash) = manager.raw();
+            let result = manager.apply(config(after), hash).await;
+            assert!(matches!(result, Ok(())), "{result:?}");
+            let renames: Vec<_> = manager
+                .take_renames()
+                .iter()
+                .map(|m| format!("{}>{}", m.old_name, m.new_name))
+                .collect();
+            assert_eq!(renames.join(" "), want, "{before} to {after}");
+            assert!(manager.take_renames().is_empty(), "each is taken once");
+        }
     }
 
     #[tokio::test]

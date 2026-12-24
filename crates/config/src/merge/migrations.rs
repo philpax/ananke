@@ -19,8 +19,8 @@ pub struct Migration {
 
 /// Resolve `migrate_from` chains into an ordered list of (old, new) pairs.
 ///
-/// Returns pairs in topological order (sources before dependents) so the
-/// database layer can reparent sequentially. Cycles are errors.
+/// Returns pairs with dependents before sources, so that applying them in turn
+/// moves a name's own row out before another moves in. Cycles are errors.
 pub fn resolve_migrations(cfg: &mut RawConfig) -> Result<Vec<Migration>, ExpectedError> {
     let mut out: Vec<Migration> = Vec::new();
     let mut by_name: BTreeMap<SmolStr, &RawService> = BTreeMap::new();
@@ -74,6 +74,8 @@ pub fn resolve_migrations(cfg: &mut RawConfig) -> Result<Vec<Migration>, Expecte
         visit(n, &by_name, &mut visiting, &mut visited, &mut out)?;
     }
 
+    out.reverse();
+
     // Clear the migrate_from field on services so downstream code doesn't re-process.
     for svc in cfg.services.iter_mut() {
         svc.common_mut().migrate_from = None;
@@ -110,9 +112,47 @@ migrate_from = "a"
         let migrations = resolve_migrations(&mut cfg).unwrap();
         let b_idx = migrations.iter().position(|m| m.new_name == "b").unwrap();
         let c_idx = migrations.iter().position(|m| m.new_name == "c").unwrap();
-        assert!(b_idx < c_idx);
+        assert!(
+            c_idx < b_idx,
+            "b's own row has to leave before a's moves in"
+        );
         assert_eq!(migrations[b_idx].old_name, "a");
         assert_eq!(migrations[c_idx].old_name, "b");
+    }
+
+    #[test]
+    fn migrate_from_belongs_to_the_service_that_sets_it() {
+        let mut cfg = parse(
+            r#"
+[[service]]
+name = "base"
+template = "llama-cpp"
+model = "/m/x.gguf"
+port = 12000
+migrate_from = "old-base"
+
+[[service]]
+name = "child"
+extends = "base"
+template = "llama-cpp"
+port = 12001
+migrate_from = "old-child"
+
+[[service]]
+name = "plain"
+extends = "base"
+template = "llama-cpp"
+port = 12002
+"#,
+        );
+        resolve_inheritance(&mut cfg).unwrap();
+        let migrations = resolve_migrations(&mut cfg).unwrap();
+        let mut renames: Vec<_> = migrations
+            .iter()
+            .map(|m| (m.old_name.as_str(), m.new_name.as_str()))
+            .collect();
+        renames.sort();
+        assert_eq!(renames, [("old-base", "base"), ("old-child", "child")]);
     }
 
     #[test]

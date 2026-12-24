@@ -123,10 +123,17 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 14,
+        name: "disabled_services",
+        source_path: "migrations/0014_disabled_services.sql",
+        digest: "4bdac1974dcbdb0374f34b830f943193fa8403e07bc504a95ce030e34f21da67",
+        sql: include_str!("migrations/0014_disabled_services.sql"),
+    },
+    Migration {
+        version: 15,
         name: "manual_reservations",
-        source_path: "migrations/0014_manual_reservations.sql",
-        digest: "760ae04abefd1a537c988b8c52a58a87762f89e0d93f014cc2e75e9799511060",
-        sql: include_str!("migrations/0014_manual_reservations.sql"),
+        source_path: "migrations/0015_manual_reservations.sql",
+        digest: "65e9350e9b6451a6df0933a21b46b377a919ca86046d9a90b2da833f2c2eaaf5",
+        sql: include_str!("migrations/0015_manual_reservations.sql"),
     },
 ];
 
@@ -147,7 +154,7 @@ fn validate_integrity(conn: &Connection) -> Result<(), rusqlite::Error> {
 /// Migrations above the target are retained, never downgraded, and remain part
 /// of the validated history.
 pub fn apply_pending(conn: &mut Connection, now_ms: i64) -> Result<Vec<u32>, rusqlite::Error> {
-    apply_pending_to(conn, now_ms, 14)
+    apply_pending_to(conn, now_ms, 15)
 }
 
 pub fn apply_pending_to(
@@ -225,7 +232,9 @@ pub fn apply_pending_to(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::collections::{BTreeMap, HashSet};
+
+    use rusqlite::types::Value;
 
     use super::*;
 
@@ -588,6 +597,68 @@ mod tests {
             })
             .unwrap();
         assert_eq!(fk_violations, 0);
+    }
+
+    /// Every row of every table, except the record of the migrations.
+    fn all_rows(conn: &Connection) -> BTreeMap<String, Vec<String>> {
+        let tables: Vec<String> = conn
+            .prepare(
+                "SELECT name FROM sqlite_schema
+                 WHERE type = 'table' AND name NOT IN ('schema_version', 'sqlite_schema')",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let rows_of = |table: &String| {
+            let mut stmt = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let columns = stmt.column_count();
+            stmt.query_map([], |row| {
+                let values: Vec<Value> = (0..columns)
+                    .map(|i| row.get(i))
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok(format!("{values:?}"))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+        };
+        tables.iter().map(|t| (t.clone(), rows_of(t))).collect()
+    }
+
+    /// Both releases of the daemon that a reservation can arrive after: one
+    /// that knows nothing of disabled services, and one that has stored some.
+    #[test]
+    fn manual_reservations_migration_keeps_what_is_there() {
+        for (at, pending) in [(13, vec![14, 15]), (14, vec![15])] {
+            let mut conn = Connection::open_in_memory().unwrap();
+            apply_migrations_through(&mut conn, 11);
+            seed_v11_database(&conn);
+            apply_pending_to(&mut conn, 2_000, at).unwrap();
+            if at == 14 {
+                conn.execute("INSERT INTO disabled_services VALUES (1, 1500)", [])
+                    .unwrap();
+            }
+            let before = all_rows(&conn);
+            assert!(before["services"].len() == 1 && before["service_logs"].len() == 1);
+
+            assert_eq!(apply_pending(&mut conn, 3_000).unwrap(), pending);
+            let mut after = all_rows(&conn);
+            after.retain(|table, _| before.contains_key(table));
+            assert_eq!(after, before, "from {at}");
+            validate_integrity(&conn).unwrap();
+
+            // Ids count from 1; the daemon keeps 0 for one it has not stored.
+            conn.execute_batch(
+                "INSERT INTO manual_reservations(label, created_at) VALUES ('train', 3000);
+                 INSERT INTO manual_reservation_devices VALUES (1, 'gpu:0', 1024);",
+            )
+            .unwrap();
+            assert!(apply_pending(&mut conn, 4_000).unwrap().is_empty());
+            conn.execute("DELETE FROM manual_reservations", []).unwrap();
+            assert!(all_rows(&conn)["manual_reservation_devices"].is_empty());
+        }
     }
 
     fn apply_migrations_through(conn: &mut Connection, version: u32) {

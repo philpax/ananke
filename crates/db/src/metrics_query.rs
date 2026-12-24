@@ -87,7 +87,7 @@ impl Database {
                 // 0 for a wedged run, while the decode/prefill tiers correctly
                 // go null — an inconsistency across the three lines.
                 let tps = |tokens: i64, ms: i64| {
-                    (ms > 0 && tokens > 0).then(|| tokens as f64 / (ms as f64 / 1000.0))
+                    (ms > 0 && tokens > 0).then_some(tokens as f64 / (ms as f64 / 1000.0))
                 };
                 let output_tokens: i64 = row.get(8)?;
                 let output_ms: i64 = row.get(9)?;

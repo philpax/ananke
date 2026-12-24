@@ -11,6 +11,7 @@
 
 mod container;
 mod devices;
+mod disabled;
 #[cfg(target_os = "linux")]
 mod lock;
 mod metrics;
@@ -38,6 +39,7 @@ use parking_lot::Mutex;
 pub use restarts::SpecAcceptance;
 use rusqlite::Connection;
 pub use service_logs::{LogFilter, LogsAfter};
+pub use services::{History, Rename, Renamed};
 
 /// Cloneable database handle. All queries go through the shared
 /// `Connection` behind a `parking_lot::Mutex`. Lock durations stay in

@@ -598,22 +598,16 @@ async fn growth_beside_a_service_that_is_leaving_kills_nobody() {
     resolver.abort();
 }
 
-/// The start that evicts a service takes over its pledge while it drains.
-/// Tracking the memory it still uses would pledge that memory twice.
+/// A service that has been told to stop can grow until its last request is
+/// done. Its pledge has to follow, or that memory is given away twice.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-async fn a_service_that_is_leaving_does_not_take_its_pledge_back() {
-    let h = build_harness(0, 12 * 1024, mb(2 * 1024));
-    let leaving = h.registry_handles[0].announce_drain();
-    for _ in 0..3 {
-        h.observation
-            .record_sample(&h.svc, mb(10 * 1024), ananke_system::Rss::default());
-        step().await;
-    }
-    assert_eq!(pledge_mb(&h.allocations, "comfy"), 0);
-
-    drop(leaving);
+async fn growth_while_draining_stays_pledged() {
+    let h = build_harness(2 * 1024, 10 * 1024, mb(12 * 1024));
+    let _leaving = h.registry_handles[0].announce_drain();
+    h.observation
+        .record_sample(&h.svc, mb(14 * 1024), ananke_system::Rss::default());
     step().await;
-    assert_eq!(pledge_mb(&h.allocations, "comfy"), 10 * 1024);
+    assert_eq!(pledge_mb(&h.allocations, "comfy"), 14 * 1024);
 
     let _ = h.shutdown.send(true);
 }

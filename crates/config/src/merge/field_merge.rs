@@ -173,9 +173,10 @@ fn merge_common(
 
     merged.name = child.name.clone();
     merged.port = child.port;
-    // `extends` and `migrate_from` are not propagated to children of children.
+    // Neither `extends` nor `migrate_from` is inherited: each names something
+    // about one service. The chain is resolved here, and the rename later.
     merged.extends = None;
-    merged.migrate_from = None;
+    merged.migrate_from = child.migrate_from.clone();
 
     take!(lifecycle);
     take!(priority);

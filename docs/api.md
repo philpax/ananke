@@ -901,6 +901,7 @@ Disable a service
 | --- | --- | --- |
 | 200 |  | `DisableResponse` |
 | 404 | service_not_found | `ApiError` |
+| 500 | persist_failed | `ApiError` |
 
 **Response (200)**:
 
@@ -927,6 +928,7 @@ Enable a disabled service
 | --- | --- | --- |
 | 200 |  | `EnableResponse` |
 | 404 | service_not_found | `ApiError` |
+| 500 | persist_failed | `ApiError` |
 
 **Response (200)**:
 
@@ -1165,6 +1167,8 @@ A `disabled` service says why in `disabled_reason`, which the service list, the 
 | `user_disabled` | An operator disabled the service via the management API. |
 | `auto_restart_loop` | Auto-restart fired more times than its flap cap allowed within the flap window; the service launched but kept degrading in service (as opposed to `launch_failed`, where it never launched), so it is disabled rather than restarted again. |
 
+`user_disabled` is stored in the database, so it outlasts a daemon restart and ends only when the service is enabled. The other reasons clear on a restart, unless an operator disables the service again on top of one, which changes the reason to `user_disabled`.
+
 ### Transitions
 
 - `idle → starting`: spawn requested (first request or persistent watcher).
@@ -1402,7 +1406,7 @@ The `POST /api/services/{name}/start` endpoint returns `202 Accepted` even when 
 | `invalid_cursor` | Log-paging cursor failed to decode. |
 | `if_match_required` | Config PUT arrived without an If-Match header. |
 | `hash_mismatch` | Config PUT's If-Match didn't match the current hash. |
-| `persist_failed` | Config write failed at the IO layer. |
+| `persist_failed` | A durable write failed: the config file or a local-store row. |
 | `query_failed` | The daemon could not read the metrics, restart, or device history you asked for. |
 | `preview_failed` | The launch command for this service could not be built. |
 | `invalid_live_request` | A `/api/live` frame could not be parsed as a request. |

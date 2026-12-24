@@ -1,4 +1,4 @@
--- 0014_manual_reservations: operator-placed capacity reservations.
+-- 0015_manual_reservations: operator-placed capacity reservations.
 --
 -- A manual reservation holds memory on one or more devices that no service
 -- may be placed into. Each row survives daemon restarts until an operator

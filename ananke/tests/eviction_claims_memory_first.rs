@@ -20,7 +20,7 @@ use std::{
 };
 
 use ananke::{
-    config::{AllocationMode, DeviceSlot, ServiceConfig},
+    config::{AllocationMode, DeviceSlot, ServiceConfig, TemplateConfig},
     supervise::{
         EnsureOutcome, SupervisorHandle, await_ensure, drain::DrainReason, state::ServiceState,
     },
@@ -29,8 +29,11 @@ use ananke_api::events::Event;
 use ananke_proxy::InflightGuard;
 use common::{
     TestHarness, build_harness,
-    gpu::{GIB, GPU_TOTAL, gpu_service, live_vram, sample_now, spawn_on_demand_sampler},
-    minimal_llama_service, wait_until,
+    gpu::{
+        GIB, GPU_TOTAL, gpu_service, live_vram, sample_now, snapshot_with_used,
+        spawn_on_demand_sampler,
+    },
+    minimal_llama_service, reload, wait_until,
 };
 use smol_str::SmolStr;
 use tokio::task::JoinHandle;
@@ -88,6 +91,38 @@ impl Card {
     async fn start(&self, name: &str) {
         self.request(name).await.await.unwrap().unwrap();
         sample_now(&self.h).await;
+    }
+
+    /// Add a dynamic service the way a config reload does, which gives it the
+    /// balloon resolver that tracks its pledge.
+    async fn add_dynamic(&self, name: &str, min_gib: u64, max_gib: u64, priority: u8) {
+        let mut svc = service(name, min_gib, priority);
+        svc.private_port = self.h.echo_port;
+        svc.allocation_mode = AllocationMode::Dynamic {
+            min_mb: min_gib * 1024,
+            max_mb: max_gib * 1024,
+            min_borrower_runtime_ms: 60_000,
+        };
+        let mut services = self.h.state.config.effective().services.clone();
+        services.push(svc);
+        reload(&self.h, services, &[name]);
+        wait_until("the service to be added", || {
+            self.h.state.registry.get(name).is_some()
+        })
+        .await;
+    }
+
+    /// Let the resolver see that `name` uses `gib` GiB.
+    async fn observe(&self, name: &str, gib: u64) {
+        self.h
+            .state
+            .observation
+            .record_sample(&name.into(), gib * GIB, Default::default());
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+
+    fn pledged_gib(&self, name: &str) -> u64 {
+        self.h.state.allocations.lock()[name][&DeviceSlot::Gpu(0)] / 1024
     }
 
     /// Keep a request in flight on `name`, which holds its drain open.
@@ -330,8 +365,8 @@ async fn a_victim_hands_its_pledge_to_its_evictor() {
     let mut events = card.h.state.events.subscribe();
     let evictor = card.request("evictor").await;
 
-    let pledged = |name: &str| card.h.state.allocations.lock()[name][&DeviceSlot::Gpu(0)] / 1024;
-    assert_eq!((pledged("victim"), pledged("evictor")), (6, 14));
+    assert_eq!(card.pledged_gib("victim"), 6);
+    assert_eq!(card.pledged_gib("evictor"), 14);
     let mut announced = BTreeMap::new();
     while let Ok(event) = events.try_recv() {
         if let Event::AllocationChanged {
@@ -473,4 +508,290 @@ async fn a_queued_start_whose_own_eviction_fails_is_told_why() {
     card.h.state.allocations.lock().remove("grown");
     card.start("queued").await;
     card.finish(&["queued"]).await;
+}
+
+/// A dynamic service can grow while it finishes its last requests, whoever
+/// told it to stop. Two starts that each fit beside its old pledge do not fit
+/// beside what it uses, and free memory shows neither of them yet.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_service_that_grows_while_it_stops_is_counted_in_full() {
+    let card = Card::new(vec![service("a", 8, 50), service("b", 8, 50)]).await;
+    card.add_dynamic("comfy", 2, 20, 40).await;
+    card.start("comfy").await;
+    card.observe("comfy", 2).await;
+    let busy = card.keep_busy("comfy");
+    let comfy = card.handle("comfy");
+    let stop = tokio::spawn(async move { comfy.begin_drain(DrainReason::UserKilled).await });
+
+    card.observe("comfy", 14).await;
+    assert_eq!(card.pledged_gib("comfy"), 14);
+    *card.h.state.snapshot.write() = snapshot_with_used(14 * GIB);
+    card.request("a").await.await.unwrap().unwrap();
+    let b = card.request("b").await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_ne!(card.state_of("b"), ServiceState::Running);
+
+    drop(busy);
+    stop.await.unwrap();
+    // `b` was refused, or is still waiting for the room.
+    if b.await.unwrap().is_err() {
+        card.start("b").await;
+    }
+    card.finish(&["a", "b"]).await;
+}
+
+/// A dynamic service goes on using its memory while it is evicted, and may
+/// grow. The evictor's claim covers it up to the size of the claim, so a start
+/// that fits beside the evictor is still served. Only the rest is pledged.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_dynamic_victim_is_pledged_for_what_its_evictor_does_not_cover() {
+    let card = Card::new(vec![service("evictor", 16, 60), service("small", 8, 30)]).await;
+    card.add_dynamic("comfy", 2, 20, 40).await;
+    card.start("comfy").await;
+    card.observe("comfy", 10).await;
+    let busy = card.keep_busy("comfy");
+    let evictor = card.request("evictor").await;
+    let pledged = |card: &Card| (card.pledged_gib("comfy"), card.pledged_gib("evictor"));
+    assert_eq!(pledged(&card), (0, 16));
+
+    card.observe("comfy", 10).await;
+    assert_eq!(pledged(&card), (0, 16), "10 GiB, all of it taken over");
+    card.observe("comfy", 14).await;
+    assert_eq!(pledged(&card), (0, 16), "grew into the rest of the claim");
+    *card.h.state.snapshot.write() = snapshot_with_used(14 * GIB);
+    card.request("small").await.await.unwrap().unwrap();
+    card.observe("comfy", 18).await;
+    assert_eq!(pledged(&card), (2, 16), "grew 2 GiB past the claim");
+
+    drop(busy);
+    evictor.await.unwrap().unwrap();
+    card.handle("small")
+        .begin_drain(DrainReason::UserKilled)
+        .await;
+    // The next run owes the evictor nothing. The pause lets the resolver see
+    // that the last one is over.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    card.start("comfy").await;
+    card.observe("comfy", 6).await;
+    assert_eq!(pledged(&card), (6, 16));
+    card.finish(&["comfy", "evictor"]).await;
+}
+
+/// Only the evictions a start waits for stop its clock. One that goes on
+/// beside the peer that really blocks it is no reason to wait longer.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_eviction_elsewhere_does_not_extend_the_wait_for_a_busy_peer() {
+    let card = Card::new(vec![
+        service("busy", 14, 60),
+        service("victim", 2, 40),
+        service("evictor", 9, 60),
+        service("blocked", 10, 60),
+    ])
+    .await;
+    card.start("victim").await;
+    card.start("busy").await;
+    let busy = card.keep_busy("busy");
+    let busy_victim = card.keep_busy("victim");
+    let evictor = card.request("evictor").await;
+    assert_eq!(card.state_of("victim"), ServiceState::Draining);
+
+    let blocked = card.request("blocked").await;
+    let refused = tokio::time::timeout(Duration::from_secs(15), blocked)
+        .await
+        .expect("the grace should run out")
+        .unwrap()
+        .unwrap_err();
+    assert!(refused.contains("Blocked"), "{refused}");
+    assert!(refused.contains("busy"), "{refused}");
+
+    drop((busy, busy_victim));
+    evictor.await.unwrap().unwrap();
+    card.finish(&["busy", "evictor"]).await;
+}
+
+/// The same when the start could evict someone, but not enough. The peer that
+/// can be evicted must not hide the one that cannot.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_busy_peer_is_named_even_if_another_could_be_evicted() {
+    let card = Card::new(vec![
+        service("busy", 12, 60),
+        service("victim", 2, 40),
+        service("evictable", 2, 40),
+        service("evictor", 10, 60),
+        service("blocked", 8, 60),
+    ])
+    .await;
+    for name in ["victim", "evictable", "busy"] {
+        card.start(name).await;
+    }
+    let busy = card.keep_busy("busy");
+    let busy_victim = card.keep_busy("victim");
+    let evictor = card.request("evictor").await;
+    assert_eq!(card.state_of("victim"), ServiceState::Draining);
+    assert_eq!(card.state_of("evictable"), ServiceState::Running);
+
+    let blocked = card.request("blocked").await;
+    let refused = tokio::time::timeout(Duration::from_secs(15), blocked)
+        .await
+        .expect("the grace should run out")
+        .unwrap()
+        .unwrap_err();
+    assert!(refused.contains("Blocked"), "{refused}");
+    assert!(refused.contains("busy\""), "{refused}");
+
+    drop((busy, busy_victim));
+    evictor.await.unwrap().unwrap();
+    card.finish(&["busy", "evictable", "evictor"]).await;
+}
+
+/// An eviction is worth waiting for only if it can help. `holder` outranks the
+/// start and keeps too much of GPU 0 for it, however the eviction ends, on that
+/// GPU or on another. The start is refused at once, whether or not it could
+/// evict someone itself, and whether the packer or the config places it.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_that_an_eviction_cannot_help_is_refused_at_once() {
+    for case in 0..8 {
+        let [other_gpu, evictable, fixed] = [1, 2, 4].map(|bit| case & bit != 0);
+        let case = format!("other_gpu: {other_gpu}, evictable: {evictable}, fixed: {fixed}");
+        let [mut victim, mut evictor] = if other_gpu {
+            [service("victim", 14, 40), service("evictor", 14, 60)]
+        } else {
+            [service("victim", 2, 40), service("evictor", 9, 60)]
+        };
+        if other_gpu {
+            for svc in [&mut victim, &mut evictor] {
+                svc.gpu_allow = vec![1];
+                // Its child is not on the simulated GPU 0.
+                if let TemplateConfig::Command(command) = &mut svc.template_config {
+                    command.command.truncate(1);
+                }
+            }
+        }
+        let mut start = service("start", 12, 60);
+        if fixed {
+            start.template_config = minimal_llama_service("start", 0).template_config;
+            start.allocation_mode = AllocationMode::None;
+            start.placement_override = BTreeMap::from([(DeviceSlot::Gpu(0), 12 * 1024)]);
+        }
+        let holder = service("holder", 14, 70);
+        let idle = service("idle", 1, 40);
+        let card = Card::new(vec![victim, evictor, start, holder, idle]).await;
+
+        card.start("victim").await;
+        card.start("holder").await;
+        let mut running = vec!["holder", "evictor"];
+        if evictable {
+            card.start("idle").await;
+            running.push("idle");
+        }
+        let busy_holder = card.keep_busy("holder");
+        let busy_victim = card.keep_busy("victim");
+        let evictor = card.request("evictor").await;
+        assert_eq!(card.state_of("victim"), ServiceState::Draining, "{case}");
+
+        let start = card.request("start").await;
+        let refused = tokio::time::timeout(Duration::from_secs(1), start)
+            .await
+            .unwrap_or_else(|_| panic!("waits for the drain: {case}"));
+        let refused = refused.unwrap().unwrap_err();
+        assert!(
+            refused.contains("InsufficientCapacity"),
+            "{refused}: {case}"
+        );
+
+        drop((busy_holder, busy_victim));
+        evictor.await.unwrap().unwrap();
+        card.finish(&running).await;
+    }
+}
+
+/// A victim with more memory than its evictor takes is still a peer to wait
+/// for. It is leaving, so the wait beside its evictor costs no grace either.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn waiting_for_an_evictor_and_its_victim_costs_no_grace() {
+    let mut victim = service("victim", 20, 60);
+    victim.stop_grace_ms = 30_000;
+    let card = Card::new(vec![
+        victim,
+        service("evictor", 14, 60),
+        service("next", 12, 60),
+    ])
+    .await;
+    card.h.process_spawner.set_ignore_sigterm(true);
+    card.start("victim").await;
+    card.h.process_spawner.set_ignore_sigterm(false);
+    let evictor = card.request("evictor").await;
+    let next = card.request("next").await;
+
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(card.state_of("victim"), ServiceState::Draining);
+    assert!(!next.is_finished(), "gave up during the drain");
+    evictor.await.unwrap().unwrap();
+    next.await.unwrap().unwrap();
+    card.finish(&["next"]).await;
+}
+
+/// Reserve `gib` GiB of GPU 0 without waiting for the evictions.
+async fn reserve(card: &Card, gib: u64) -> i64 {
+    let request = serde_json::json!({ "devices": { "gpu:0": gib * GIB }, "wait": false });
+    let request = serde_json::from_value(request).unwrap();
+    let placed = ananke::reservations::create(&card.h.state, request).await;
+    placed.unwrap().reservation.id
+}
+
+/// A reservation that is removed gives its victims their pledges back while
+/// they are still stopping. It may have covered more than it took, for a
+/// dynamic victim to grow into, and has to withdraw all of that: the victim's
+/// pledge follows its use, less what is still said to be covered.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_dynamic_victim_is_pledged_in_full_again_once_a_reservation_is_removed() {
+    let card = Card::new(vec![]).await;
+    card.add_dynamic("comfy", 2, 20, 40).await;
+    card.start("comfy").await;
+    card.observe("comfy", 10).await;
+    let busy = card.keep_busy("comfy");
+    let id = reserve(&card, 16).await;
+    card.observe("comfy", 12).await;
+    assert_eq!(card.pledged_gib("comfy"), 0, "12 GiB, within the 16");
+
+    ananke::reservations::remove(&card.h.state, id)
+        .await
+        .unwrap();
+    assert_eq!(card.pledged_gib("comfy"), 10, "what was taken is back");
+    card.observe("comfy", 14).await;
+    assert_eq!(card.pledged_gib("comfy"), 14, "and nothing covers the rest");
+
+    drop(busy);
+    wait_until("comfy to be gone", || !card.holds("comfy")).await;
+    card.finish(&[]).await;
+}
+
+/// Removing one of two reservations that evict the same service leaves the
+/// other's cover alone.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_victim_stays_covered_by_the_reservation_that_remains() {
+    let card = Card::new(vec![]).await;
+    card.add_dynamic("comfy", 2, 20, 40).await;
+    card.start("comfy").await;
+    card.observe("comfy", 18).await;
+    let busy = card.keep_busy("comfy");
+    let first = reserve(&card, 8).await;
+    let second = reserve(&card, 8).await;
+    assert_eq!(card.pledged_gib("comfy"), 2);
+
+    ananke::reservations::remove(&card.h.state, first)
+        .await
+        .unwrap();
+    card.observe("comfy", 18).await;
+    assert_eq!(card.pledged_gib("comfy"), 10, "8 of 18 GiB are covered");
+
+    ananke::reservations::remove(&card.h.state, second)
+        .await
+        .unwrap();
+    card.observe("comfy", 18).await;
+    assert_eq!(card.pledged_gib("comfy"), 18);
+
+    drop(busy);
+    wait_until("comfy to be gone", || !card.holds("comfy")).await;
+    card.finish(&[]).await;
 }
