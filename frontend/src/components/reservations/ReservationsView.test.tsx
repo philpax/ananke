@@ -60,6 +60,12 @@ function answer(method: string, status: number, body: unknown) {
   );
 }
 
+/// How many requests of `method` were sent.
+function sent(method: string): number {
+  return vi.mocked(fetch).mock.calls.filter(([, i]) => i?.method === method)
+    .length;
+}
+
 async function click(name: string) {
   const button = screen.getByRole("button", { name });
   // A pointer focuses the button it presses, and `click` alone does not.
@@ -162,6 +168,74 @@ describe("ReservationsView", () => {
     view.unmount();
   });
 
+  describe("when the reservation with the focus goes away", () => {
+    const rows = [1, 2, 3].map((id) => ({
+      id,
+      label: `job ${id}`,
+      created_at_ms: 0,
+      devices: { "gpu:0": GIB },
+    }));
+    const without = (...ids: number[]) => ({
+      manual: rows.filter((r) => !ids.includes(r.id)),
+      services: [],
+    });
+    const remove = (id: number) =>
+      screen.getByRole("button", { name: `Remove reservation job ${id}` });
+
+    it("focuses the next one, or the one before the last", async () => {
+      const view = await renderView(without());
+      answer("DELETE", 204, null);
+      await click("Remove reservation job 2");
+      expect(remove(2)).toHaveFocus();
+      await setReservations(view, without(2));
+      expect(remove(3)).toHaveFocus();
+      await click("Remove reservation job 3");
+      await setReservations(view, without(2, 3));
+      expect(remove(1)).toHaveFocus();
+    });
+
+    it("does the same when another client removes it", async () => {
+      const view = await renderView(without());
+      act(() => remove(1).focus());
+      await setReservations(view, without(1));
+      expect(remove(2)).toHaveFocus();
+    });
+
+    it("leaves the focus alone if it is elsewhere", async () => {
+      const view = await renderView(without());
+      act(() => remove(1).focus());
+      const open = screen.getByRole("button", { name: "New reservation" });
+      act(() => open.focus());
+      await setReservations(view, without(1));
+      expect(open).toHaveFocus();
+    });
+
+    it("stays on the button while removing, and if that fails", async () => {
+      await renderView(without());
+      await click("Remove reservation job 1");
+      // A disabled button would lose the focus, though not in jsdom.
+      expect(remove(1)).toBeEnabled();
+      expect(remove(1)).toHaveAttribute("aria-disabled", "true");
+      await click("Remove reservation job 1");
+      expect(sent("DELETE")).toBe(1);
+
+      answer("DELETE", 500, {
+        error: { code: "persist_failed", message: "x" },
+      });
+      await click("Remove reservation job 2");
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      expect(remove(2)).toHaveFocus();
+      expect(remove(2)).toHaveAttribute("aria-disabled", "false");
+    });
+
+    it("does not go on to the next one while Enter is held down", async () => {
+      await renderView(without());
+      const held = { key: "Enter", repeat: true };
+      expect(fireEvent.keyDown(remove(1), { key: "Enter" })).toBe(true);
+      expect(fireEvent.keyDown(remove(1), held)).toBe(false);
+    });
+  });
+
   it("moves the focus to the list when a reservation is removed", async () => {
     const view = await renderView();
     answer("DELETE", 204, null);
@@ -220,5 +294,42 @@ describe("ReservationsView", () => {
     expect(
       within(panel("Manual reservations")).getAllByText(/#5/),
     ).toHaveLength(1);
+  });
+
+  describe("when the daemon refuses", () => {
+    const amount = () =>
+      screen.getByRole("textbox", { name: "GiB to reserve on gpu:0" });
+    const reserve = () => screen.getByRole("button", { name: /^Reserv/ });
+
+    async function open(value: string) {
+      await renderView();
+      await click("New reservation");
+      fireEvent.change(amount(), { target: { value } });
+    }
+
+    it("keeps the button usable, and sends one request at a time", async () => {
+      await open("20");
+      await act(async () => {
+        reserve().click();
+        reserve().click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      // A disabled button would lose the focus, though not in jsdom.
+      expect(reserve()).toBeEnabled();
+      expect(reserve()).toHaveAttribute("aria-disabled", "true");
+      await click("Reserving…");
+      expect(sent("POST")).toBe(1);
+    });
+
+    it("can be asked again", async () => {
+      await open("20");
+      const error = { code: "reservation_no_fit", message: "cannot fit" };
+      answer("POST", 409, { error });
+      await click("Reserve");
+      expect(screen.getByRole("alert")).toHaveTextContent("cannot fit");
+      expect(reserve()).toHaveFocus();
+      await click("Reserve");
+      expect(sent("POST")).toBe(2);
+    });
   });
 });

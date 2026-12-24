@@ -2,7 +2,7 @@
 // each device. It checks what was typed and shows a refusal by the daemon.
 // The view decides where it appears and what happens after it closes.
 
-import { useId, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useCreateReservation } from "../../api/hooks.ts";
@@ -32,6 +32,9 @@ export function NewReservation({
   const { t } = useTranslation();
   const create = useCreateReservation();
   const [form, setForm] = useState<ReservationForm>(EMPTY_FORM);
+  // Known at once, where `create.isPending` waits for a render that a second
+  // press can beat.
+  const sending = useRef(false);
   const [problem, setProblem] = useState<FormProblem | null>(null);
   const problemId = useId();
   const hasProblem = (device: string) =>
@@ -40,17 +43,22 @@ export function NewReservation({
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (sending.current) return;
     const parsed = formRequest(form, budgets);
     if (!parsed.ok) {
       setProblem(parsed.problem);
       return;
     }
     setProblem(null);
+    sending.current = true;
     // Answer straight away: the evicted services show as stopping in the
     // live list rather than holding the button for their shutdown.
     create.mutate(
       { ...parsed.request, wait: false },
       {
+        onSettled: () => {
+          sending.current = false;
+        },
         onSuccess: ({ reservation, evicted }) => {
           const name = reservationName(reservation.id, reservation.label, t);
           onPlaced(
@@ -128,7 +136,8 @@ export function NewReservation({
         )}
         {create.error && <Message kind="error" text={create.error.message} />}
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="submit" tone="primary" disabled={create.isPending}>
+          {/* Disabling it would drop the focus when the daemon refuses. */}
+          <Button type="submit" tone="primary" aria-disabled={create.isPending}>
             {create.isPending
               ? t("reservations.placing")
               : t("reservations.place")}

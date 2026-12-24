@@ -10,7 +10,7 @@ import type { IconSize } from "../icon/Icon.tsx";
 import { toneBox } from "../tone.ts";
 
 export const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-1.5 border font-medium whitespace-nowrap hover:brightness-115 disabled:opacity-40 disabled:hover:brightness-100",
+  "inline-flex shrink-0 items-center justify-center gap-1.5 border font-medium whitespace-nowrap hover:brightness-115 disabled:opacity-40 disabled:hover:brightness-100 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:brightness-100",
   {
     variants: {
       tone: {

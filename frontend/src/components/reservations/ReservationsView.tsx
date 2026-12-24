@@ -5,7 +5,7 @@
 // service's row offers a stop as a shortcut, while its page stays the place
 // to manage it.
 
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
@@ -35,6 +35,7 @@ import { NewReservation } from "./NewReservation.tsx";
 import {
   deviceBudgets,
   deviceEntries,
+  nearestRow,
   type DeviceBudget,
 } from "./reservations.ts";
 
@@ -50,7 +51,6 @@ export function ReservationsView() {
     readonly id: number;
     readonly text: string;
   } | null>(null);
-  const manualRef = useRef<HTMLDivElement>(null);
   const budgets = deviceBudgets(devices.data ?? []);
   const manual = reservations.data?.manual ?? [];
   const services = reservations.data?.services ?? [];
@@ -115,32 +115,11 @@ export function ReservationsView() {
             </p>
           )}
           <Panel heading={t("reservations.manual")} padding="none">
-            <div
-              ref={manualRef}
-              role="group"
-              aria-label={t("reservations.manual")}
-              tabIndex={-1}
-            >
-              {reservations.isPending ? (
-                <Message kind="loading" className="px-4" />
-              ) : manual.length === 0 ? (
-                <EmptyState icon="lock" message={t("reservations.noManual")} />
-              ) : (
-                <ul className="divide-y divide-line-subtle">
-                  {manual.map((r) => (
-                    <ManualRow
-                      key={r.id}
-                      reservation={r}
-                      // The row goes away with its button, so the focus moves
-                      // to what stays.
-                      onRemove={() =>
-                        manualRef.current?.focus({ preventScroll: true })
-                      }
-                    />
-                  ))}
-                </ul>
-              )}
-            </div>
+            {reservations.isPending ? (
+              <Message kind="loading" className="px-4" />
+            ) : (
+              <ManualList manual={manual} />
+            )}
           </Panel>
           <Panel heading={t("reservations.services")} padding="none">
             {reservations.isPending ? (
@@ -217,12 +196,64 @@ function DeviceAmounts({
   );
 }
 
+function ManualList({
+  manual,
+}: {
+  readonly manual: readonly ManualReservation[];
+}) {
+  const { t } = useTranslation();
+  const listRef = useRef<HTMLDivElement>(null);
+  const focusedRow = useRef<number | null>(null);
+  const shownRows = useRef<readonly number[]>([]);
+
+  // A row takes the focus with it when it goes away, whoever removed it.
+  // React fires no blur for that, so `focusedRow` still names the row.
+  useLayoutEffect(() => {
+    const before = shownRows.current;
+    const after = manual.map((r) => r.id);
+    shownRows.current = after;
+    const gone = focusedRow.current;
+    if (gone === null || after.includes(gone)) return;
+    focusedRow.current = null;
+    const next = nearestRow(before, after, gone);
+    if (next === undefined) listRef.current?.focus();
+    else
+      listRef.current?.querySelectorAll("button")[after.indexOf(next)]?.focus();
+  }, [manual]);
+
+  return (
+    <div
+      ref={listRef}
+      role="group"
+      aria-label={t("reservations.manual")}
+      tabIndex={-1}
+    >
+      {manual.length === 0 ? (
+        <EmptyState icon="lock" message={t("reservations.noManual")} />
+      ) : (
+        <ul className="divide-y divide-line-subtle">
+          {manual.map((r) => (
+            <ManualRow
+              key={r.id}
+              reservation={r}
+              onFocus={() => (focusedRow.current = r.id)}
+              onBlur={() => (focusedRow.current = null)}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function ManualRow({
   reservation,
-  onRemove,
+  onFocus,
+  onBlur,
 }: {
   readonly reservation: ManualReservation;
-  readonly onRemove: () => void;
+  readonly onFocus: () => void;
+  readonly onBlur: () => void;
 }) {
   const { t } = useTranslation();
   const remove = useRemoveReservation();
@@ -250,11 +281,19 @@ function ManualRow({
           tone="stop"
           size="sm"
           icon="trash"
-          disabled={remove.isPending}
+          // Disabling it would drop the focus, which has to stay here if the
+          // removal fails.
+          aria-disabled={remove.isPending}
           onClick={() => {
-            remove.mutate(reservation.id);
-            onRemove();
+            if (!remove.isPending) remove.mutate(reservation.id);
           }}
+          // The next row's button gets the focus after this one, and must not
+          // be pressed by an Enter that is still held down.
+          onKeyDown={(e) => {
+            if (e.repeat) e.preventDefault();
+          }}
+          onFocus={onFocus}
+          onBlur={onBlur}
           aria-label={t("reservations.removeNamed", { name })}
         >
           {t("reservations.remove")}

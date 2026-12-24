@@ -94,6 +94,20 @@ export function formRequest(
   };
 }
 
+/// The row to go to when the row `gone` leaves a list: the one that followed
+/// it, or else the one before it. Undefined if neither side has any left.
+export function nearestRow(
+  before: readonly number[],
+  after: readonly number[],
+  gone: number,
+): number | undefined {
+  const at = before.indexOf(gone);
+  const isLeft = (id: number) => after.includes(id);
+  return (
+    before.slice(at + 1).find(isLeft) ?? before.slice(0, at).findLast(isLeft)
+  );
+}
+
 /// Device amounts in id order, for one line of text.
 export function deviceEntries(
   devices: Readonly<Record<string, number>>,
