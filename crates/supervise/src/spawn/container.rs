@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use ananke_config::validate::{
     ContainerIpc, ContainerNetwork, ContainerRuntime, ServiceConfig, TemplateConfig,
 };
-use ananke_devices::Allocation;
+use ananke_devices::{Allocation, cuda_env};
 use ananke_spawn::{ContainerMount, ContainerPortPublication, ContainerSpec};
 use ananke_templates::{PlaceholderContext, SubstituteError};
 
@@ -224,7 +224,7 @@ pub fn listen_endpoint(svc: &ServiceConfig) -> (&'static str, u16) {
 ///
 /// A container never inherits the daemon's environment (`env_inherit`
 /// governs host processes only), so this map plus the `env_passthrough`
-/// allowlist is the whole of what the workload can see. Dropping the
+/// allowlist is all that ananke gives the workload. Dropping the
 /// service-level half would silently strip settings like vLLM's
 /// `PYTORCH_CUDA_ALLOC_CONF`, which fails as a performance regression
 /// rather than an error.
@@ -232,6 +232,10 @@ pub fn listen_endpoint(svc: &ServiceConfig) -> (&'static str, u16) {
 /// `CUDA_VISIBLE_DEVICES` is deliberately not set: CDI already injects
 /// exactly the GPUs the allocator picked, and they are renumbered from zero
 /// inside the container, so a host-indexed value would be wrong.
+///
+/// `CUDA_DEVICE_ORDER` is set, because CUDA would otherwise number unlike GPUs
+/// fastest first and read a tensor split in that order. An operator who sets the
+/// variable, or forwards it through `env_passthrough`, keeps their own choice.
 fn container_env(
     svc: &ServiceConfig,
     alloc: &Allocation,
@@ -239,6 +243,13 @@ fn container_env(
 ) -> Result<BTreeMap<String, String>, ContainerRenderError> {
     let mut merged = svc.env.clone();
     merged.extend(container.env.iter().map(|(k, v)| (k.clone(), v.clone())));
+    let forwards_order = container
+        .env_passthrough
+        .iter()
+        .any(|name| name == cuda_env::DEVICE_ORDER);
+    if !forwards_order {
+        cuda_env::number_by_pci_bus(&mut merged);
+    }
 
     let (listen_host, port) = listen_endpoint(svc);
     let ctx = PlaceholderContext {
@@ -854,6 +865,43 @@ mod tests {
             spec.env.get("BIND").map(String::as_str),
             Some("0.0.0.0:8000")
         );
+    }
+
+    /// The tensor split is read in CUDA's order inside the container too, so
+    /// the order has to be ananke's unless the operator chose another.
+    #[test]
+    fn a_container_numbers_gpus_by_pci_bus_unless_the_operator_chose() {
+        const ORDER: &str = "CUDA_DEVICE_ORDER";
+        let rendered = |svc: &ServiceConfig, alloc: &Allocation| {
+            let spec = render_container_spec(svc, alloc, None, 1, "owner").unwrap();
+            assert!(!spec.env.contains_key("CUDA_VISIBLE_DEVICES"));
+            spec.env.get(ORDER).cloned()
+        };
+        let chosen = BTreeMap::from([(ORDER.to_string(), "FASTEST_FIRST".to_string())]);
+
+        for (svc, alloc) in [bridge_command_service(), host_llama_service()] {
+            assert_eq!(rendered(&svc, &alloc).as_deref(), Some("PCI_BUS_ID"));
+
+            let mut from_service = svc.clone();
+            from_service.env = chosen.clone();
+            assert_eq!(
+                rendered(&from_service, &alloc).as_deref(),
+                Some("FASTEST_FIRST")
+            );
+
+            let mut from_container = svc.clone();
+            from_container.container.as_mut().unwrap().env = chosen.clone();
+            assert_eq!(
+                rendered(&from_container, &alloc).as_deref(),
+                Some("FASTEST_FIRST")
+            );
+
+            // The daemon's value is forwarded by name, so no explicit value
+            // may stand beside it.
+            let mut forwarded = svc.clone();
+            forwarded.container.as_mut().unwrap().env_passthrough = vec![ORDER.into()];
+            assert_eq!(rendered(&forwarded, &alloc), None);
+        }
     }
 
     #[test]

@@ -65,7 +65,7 @@ pub struct RawServiceCommon {
     /// Whether the child process inherits the daemon's environment (`$PATH`,
     /// `$HOME`, locale, …). Per-service `env` entries override individual inherited
     /// keys. Set `false` to start with a clean environment containing only the
-    /// variables in `env` plus `CUDA_VISIBLE_DEVICES`.
+    /// variables in `env` plus `CUDA_VISIBLE_DEVICES` and `CUDA_DEVICE_ORDER`.
     #[config_schema(default = true)]
     pub env_inherit: Option<bool>,
     /// Readiness probe (see [Health Checks](#health-checks)).
@@ -129,7 +129,7 @@ pub struct RawFilters {
 pub struct RawServiceDevices {
     /// Placement policy (see below).
     pub placement: Option<PlacementPolicy>,
-    /// Restrict the service to these GPU ids.
+    /// Restrict the service to these GPU ids, numbered as `nvidia-smi` lists them.
     #[config_schema(doc_default = "all `[devices]` GPUs")]
     pub gpu_allow: Option<Vec<u32>>,
     /// Hand-pin VRAM (MiB) per device slot. Keys: `"cpu"` or `"gpu:N"`. Overrides

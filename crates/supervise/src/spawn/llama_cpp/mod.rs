@@ -27,7 +27,7 @@ pub(super) fn render_llama_cpp_argv(
     cmd_args: Option<&CommandArgs>,
 ) -> Result<SpawnConfig, ananke_templates::SubstituteError> {
     let mut env: BTreeMap<String, String> = svc.env.clone();
-    env.insert("CUDA_VISIBLE_DEVICES".into(), cuda_env::render(alloc));
+    cuda_env::expose(&mut env, alloc);
 
     let standard_args = render_llama_server_flags(svc, lc, cmd_args);
 

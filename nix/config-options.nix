@@ -151,7 +151,7 @@ let
     extra_args = optional (types.listOf string) "Extra argv appended to the service's launch command.";
     extra_args_append = optional (types.listOf string) "Extra argv appended to the inherited list (use with `extends`; concatenated with parent's list).";
     env = optional (types.attrsOf string) "Environment variables set on the spawned process. Accepts `\${port}`, `\${gpu_ids}`, `\${reserve_mb}`, `\${model}`, `\${name}` placeholders.";
-    env_inherit = optional types.bool "Whether the child process inherits the daemon's environment (`$PATH`, `$HOME`, locale, …). Per-service `env` entries override individual inherited keys. Set `false` to start with a clean environment containing only the variables in `env` plus `CUDA_VISIBLE_DEVICES`.";
+    env_inherit = optional types.bool "Whether the child process inherits the daemon's environment (`$PATH`, `$HOME`, locale, …). Per-service `env` entries override individual inherited keys. Set `false` to start with a clean environment containing only the variables in `env` plus `CUDA_VISIBLE_DEVICES` and `CUDA_DEVICE_ORDER`.";
     health = optional RawHealth "Readiness probe (see Health Checks).";
     drain_timeout = optional string "Tail grace after in-flight requests end, before SIGTERM; skipped when drain starts idle.";
     stop_grace = optional string "Time from SIGTERM to SIGKILL for running-service stops, evictions, idle expiry and daemon shutdown. Startup and watchdog fast-kill grace periods are unchanged. `daemon.shutdown_timeout` remains the overall daemon shutdown bound.";
@@ -202,7 +202,7 @@ let
   };
   RawServiceDevices = table {
     placement = optional (types.enum [ "gpu-only" "cpu-only" "hybrid" ]) "Placement policy (see below).";
-    gpu_allow = optional (types.listOf types.ints.u32) "Restrict the service to these GPU ids.";
+    gpu_allow = optional (types.listOf types.ints.u32) "Restrict the service to these GPU ids, numbered as `nvidia-smi` lists them.";
     placement_override = optional (types.attrsOf types.ints.unsigned) "Hand-pin VRAM (MiB) per device slot. Keys: `\"cpu\"` or `\"gpu:N\"`. Overrides the estimator's per-slot distribution. Must be non-empty if present; zero values and `cpu` keys under `gpu-only` are rejected.";
     gpu_headroom_mb = optional types.ints.unsigned "Extra per-GPU VRAM (MiB) to keep free when placing *this* service, added on top of the global `[devices]` reserve. Lets a single model be packed more conservatively without bypassing the estimator.";
     split = optional (types.enum [ "layer" "row" "tensor" ]) "Multi-GPU split mode for llama.cpp services: `\"layer\"`, `\"row\"`, `\"tensor\"`. Maps to llama.cpp's `--split-mode`. See Multi-GPU split modes for constraints.";

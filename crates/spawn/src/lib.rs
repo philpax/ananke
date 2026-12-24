@@ -21,7 +21,7 @@ impl SpawnConfig {
     /// When `env_inherit` is `true`, the child inherits the daemon's
     /// environment with per-service `env` entries overriding individual
     /// keys. When `false`, the child starts from a clean slate containing
-    /// only the `env` entries (plus `CUDA_VISIBLE_DEVICES`, which is
+    /// only the `env` entries (plus the CUDA device variables, which are
     /// already folded into `self.env` by the render functions).
     pub fn resolve_env(&self, inherited: &BTreeMap<String, String>) -> BTreeMap<String, String> {
         let mut env = if self.env_inherit {

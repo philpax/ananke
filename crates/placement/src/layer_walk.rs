@@ -1,6 +1,7 @@
-//! The default (non-expert-aware, non-sharded) placement path: a first-fit
-//! walk that assigns whole layers to the most-free-first GPU list, then
-//! reserves KV, the compute buffer, and the one-layer fudge on top.
+//! The default (non-expert-aware, non-sharded) placement path: a walk that
+//! sizes each GPU's share of whole layers most-free-first and books them in the
+//! order llama.cpp loads them, then reserves KV, the compute buffer, and the
+//! one-layer fudge on top.
 
 use ananke_config::placement::DeviceSlot;
 
@@ -10,15 +11,22 @@ use crate::{
 };
 
 impl<'a> Packer<'a> {
-    /// Step 2: first-fit layer walker. Pre-reserves per-GPU headroom for
-    /// steps 3-5 so we don't fill to the brim and then overflow. Returns
-    /// `PackError` if a layer's bytes don't fit on any allowed GPU and CPU
-    /// spill is disabled.
+    /// Step 2: the layer walk. Pre-reserves per-GPU headroom for steps 3-5 so
+    /// we don't fill to the brim and then overflow. Returns `PackError` if the
+    /// layers don't fit on the allowed GPUs and CPU spill is disabled.
+    ///
+    /// First-fit over the most-free-first list decides how many layers each GPU
+    /// takes, which keeps small models on the single least-busy GPU. Which
+    /// layers those are is not ours to choose: llama.cpp loads the trailing
+    /// `-ngl` layers and hands them out in contiguous ranges by ascending GPU
+    /// id. Layers differ in size, so the ranges are checked against each GPU,
+    /// and refilled in id order when the first-fit counts don't hold. The output
+    /// layer takes one of the `-ngl` slots too, which moves the loaded ranges
+    /// one layer along; that is left to the one-layer fudge.
     ///
     /// KV cost is folded into the per-layer fit check (`layer_bytes +
     /// kv_per_layer`) so KV headroom accumulates alongside the layers it
-    /// belongs to. This lets large long-context models span GPUs correctly
-    /// while keeping small models on the single least-busy GPU.
+    /// belongs to, and large long-context models span GPUs correctly.
     pub(crate) fn walk_layers(&mut self) -> Result<(), PackError> {
         self.initialise_gpu_remaining();
 
@@ -29,44 +37,95 @@ impl<'a> Packer<'a> {
             .saturating_mul(self.estimate.context as u64);
         let kv_per_layer = kv_total.checked_div(n_layers).unwrap_or(0);
 
-        for (idx, bytes) in self.per_layer.clone().into_iter().enumerate() {
-            if bytes == 0 {
-                continue;
+        let layers: Vec<(u32, u64)> = (0..)
+            .zip(self.per_layer.iter().copied())
+            .filter(|&(_, bytes)| bytes > 0)
+            .collect();
+        // Corrected, since `gpu_remaining` is a corrected budget: the headroom
+        // pre-reservation and every other charge are scaled, so a raw layer
+        // cost would fit more layers than the reservation can pay for.
+        let mut costs: Vec<u64> = layers
+            .iter()
+            .map(|&(_, bytes)| self.vram_cost(bytes.saturating_add(kv_per_layer)))
+            .collect();
+        // The draft context joins the trailing layer, wherever that lands, so
+        // one GPU needs room for both.
+        if let Some(last) = costs.last_mut() {
+            *last = last.saturating_add(self.mtp_cost());
+        }
+
+        let mut gpus = self.allowed_gpus.clone();
+        gpus.sort_unstable();
+        let budgets: Vec<u64> = gpus
+            .iter()
+            .map(|gpu| self.gpu_remaining.get(gpu).copied().unwrap_or(0))
+            .collect();
+        let first_fit = self.first_fit_counts(&costs, &gpus);
+        let same_gpus = first_fit
+            .iter()
+            .map(|&count| if count > 0 { usize::MAX } else { 0 })
+            .collect();
+        let any_gpu = vec![usize::MAX; gpus.len()];
+        let limits = [first_fit, same_gpus, any_gpu.clone()];
+
+        let max_spill = if self.allow_cpu { layers.len() } else { 0 };
+        let fit = (0..=max_spill).find_map(|spilled| {
+            let costs = &costs[spilled..];
+            limits
+                .iter()
+                .map(|limits| fill_in_order(costs, &budgets, limits))
+                .find(|counts| counts.iter().sum::<usize>() == costs.len())
+                .map(|counts| (spilled, counts))
+        });
+        let fits = fit.is_some();
+        let (spilled, counts) =
+            fit.unwrap_or_else(|| (0, fill_in_order(&costs, &budgets, &any_gpu)));
+
+        for &(_, bytes) in &layers[..spilled] {
+            self.charge(DeviceSlot::Cpu, bytes, Charge::Weights);
+            self.layers_on_cpu += 1;
+        }
+        let mut next = spilled;
+        for (gpu, count) in gpus.into_iter().zip(counts) {
+            for (&(layer, bytes), cost) in layers[next..].iter().zip(&costs[next..]).take(count) {
+                *self.gpu_remaining.entry(gpu).or_default() -= cost;
+                self.charge(DeviceSlot::Gpu(gpu), bytes, Charge::Weights);
+                *self.layers_per_gpu.entry(gpu).or_default() += 1;
+                self.layer_home.insert(layer, gpu);
             }
-            // Corrected, since `gpu_remaining` is a corrected budget: the
-            // headroom pre-reservation and every other charge are scaled, so a
-            // raw layer cost would fit more layers than the reservation can pay
-            // for.
-            let layer_cost = self.vram_cost(bytes.saturating_add(kv_per_layer));
-            // First-fit on the sorted (most-free-first) GPU list: fills the
-            // least-busy GPU before spilling to the next. Small models stay on
-            // one GPU; models that genuinely span multiple GPUs still pack
-            // correctly because the KV cost is folded into the fit check.
+            next += count;
+        }
+        if !fits {
+            let (layer_index, bytes) = layers[next];
+            return Err(PackError::LayerDoesNotFit {
+                layer_index,
+                bytes,
+                shortfalls: self.gpu_shortfalls(costs[next]),
+            });
+        }
+        if !self.per_layer.is_empty() {
+            let trailing = self.layer_home.last_key_value();
+            self.charge_mtp(trailing.map_or(DeviceSlot::Cpu, |(_, gpu)| DeviceSlot::Gpu(*gpu)));
+        }
+        Ok(())
+    }
+
+    /// How many layers each of `gpus` takes when every layer goes to the
+    /// most-free GPU with room for it.
+    fn first_fit_counts(&self, costs: &[u64], gpus: &[u32]) -> Vec<usize> {
+        let mut remaining = self.gpu_remaining.clone();
+        let mut counts = vec![0; gpus.len()];
+        for &cost in costs {
             let placed = self
                 .allowed_gpus
                 .iter()
-                .copied()
-                .find(|gpu| self.gpu_remaining.get(gpu).copied().unwrap_or(0) >= layer_cost);
-            match placed {
-                Some(gpu) => {
-                    *self.gpu_remaining.entry(gpu).or_default() -= layer_cost;
-                    self.charge(DeviceSlot::Gpu(gpu), bytes, Charge::Weights);
-                    *self.layers_per_gpu.entry(gpu).or_default() += 1;
-                }
-                None if self.allow_cpu => {
-                    self.charge(DeviceSlot::Cpu, bytes, Charge::Weights);
-                    self.layers_on_cpu += 1;
-                }
-                None => {
-                    return Err(PackError::LayerDoesNotFit {
-                        layer_index: idx as u32,
-                        bytes,
-                        shortfalls: self.gpu_shortfalls(layer_cost),
-                    });
-                }
+                .find(|gpu| remaining.get(gpu).is_some_and(|&room| room >= cost));
+            if let Some(gpu) = placed {
+                *remaining.entry(*gpu).or_default() -= cost;
+                counts[gpus.partition_point(|id| id < gpu)] += 1;
             }
         }
-        Ok(())
+        counts
     }
 
     /// Fallback for architectures (Mamba, unknown) that didn't supply a
@@ -221,6 +280,27 @@ impl<'a> Packer<'a> {
             }
         }
     }
+}
+
+/// Fill each budget in turn with the next layers, at most `limits` of them, and
+/// return how many each took. Layers left over have nowhere to go.
+fn fill_in_order(costs: &[u64], budgets: &[u64], limits: &[usize]) -> Vec<usize> {
+    let mut costs = costs.iter().peekable();
+    budgets
+        .iter()
+        .zip(limits)
+        .map(|(&budget, &limit)| {
+            let mut room = budget;
+            let mut count = 0;
+            while count < limit
+                && let Some(cost) = costs.next_if(|&&cost| cost <= room)
+            {
+                room -= cost;
+                count += 1;
+            }
+            count
+        })
+        .collect()
 }
 
 #[cfg(test)]

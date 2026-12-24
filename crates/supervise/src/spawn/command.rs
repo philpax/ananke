@@ -55,7 +55,7 @@ fn render_command_like(
     for (k, v) in env_substituted {
         env.insert(k, v);
     }
-    env.insert("CUDA_VISIBLE_DEVICES".into(), cuda_env::render(alloc));
+    cuda_env::expose(&mut env, alloc);
 
     Ok(SpawnConfig {
         binary,

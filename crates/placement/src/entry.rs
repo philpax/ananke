@@ -174,7 +174,9 @@ fn pack_inner(
         return Ok(packer.finish());
     }
     packer.seed_non_layer();
-    packer.seed_mtp_overhead();
+    if packer.expert_aware || packer.per_layer.is_empty() {
+        packer.seed_mtp_overhead();
+    }
     if packer.expert_aware {
         // Two-phase MoE placement: pin every layer's attention + KV on a GPU,
         // then offload the trailing surplus expert *layers* to CPU as whole

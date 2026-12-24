@@ -1,39 +1,52 @@
-//! Reserving the MTP / NextN draft-context overhead ahead of the layer walk.
+//! Reserving the MTP / NextN draft-context overhead.
 
 use ananke_config::placement::DeviceSlot;
 
 use crate::packer::{Charge, Packer};
 
 impl<'a> Packer<'a> {
-    /// Reserve the MTP / NextN draft-context overhead (its KV cache plus
-    /// compute buffer) as a single lump on the *last* allowed GPU. At
-    /// runtime llama.cpp attaches this second context to the GPU that hosts
-    /// the MTP head — the model's trailing layer — which the first-fit
-    /// walker places on the GPU it fills last (the least-free in the sort,
-    /// i.e. the spill target that keeps the most leftover room). Pinning the
-    /// lump there both matches where it physically lands and avoids piling
-    /// it onto the most-free GPU that the walker is simultaneously filling
-    /// to the brim (which would overflow that card by the MTP size). Seeded
-    /// *before* the layer walk so the walker reserves room for it. Zero when
-    /// MTP is off or the model carries no MTP head.
-    pub(crate) fn seed_mtp_overhead(&mut self) {
-        if self.estimate.mtp.bytes == 0 {
+    /// The draft context's overhead (its KV cache plus compute buffer), split
+    /// into model tensors and runtime allocation. Zero when MTP is off or the
+    /// model carries no MTP head.
+    ///
+    /// A separate draft model's weights are read through its own mmap, so they
+    /// belong in the weight tally the host observation subtracts; an embedded
+    /// head's overhead is all runtime allocation.
+    fn mtp_bytes(&self) -> (u64, u64) {
+        let mtp = &self.estimate.mtp;
+        let weights = mtp.weight_bytes.min(mtp.bytes);
+        (weights, mtp.bytes - weights)
+    }
+
+    /// What the draft context takes from a GPU's corrected budget.
+    pub(crate) fn mtp_cost(&self) -> u64 {
+        let (weights, runtime) = self.mtp_bytes();
+        self.vram_cost(weights)
+            .saturating_add(self.vram_cost(runtime))
+    }
+
+    /// Reserve the draft context as a single lump on `target`: llama.cpp attaches
+    /// this second context to the device that hosts the MTP head, the model's
+    /// trailing layer.
+    pub(crate) fn charge_mtp(&mut self, target: DeviceSlot) {
+        let (weights, runtime) = self.mtp_bytes();
+        if weights + runtime == 0 {
             return;
         }
-        let target = match self.allowed_gpus.last() {
+        self.charge(target.clone(), weights, Charge::Weights);
+        self.charge(target, runtime, Charge::Runtime);
+    }
+
+    /// Reserve the draft context ahead of a path that does not walk layers, on
+    /// the highest-id allowed GPU: layers are handed out in ascending GPU id
+    /// order, so a model that spans the cards ends there. The layer walk places
+    /// it with the trailing layer instead.
+    pub(crate) fn seed_mtp_overhead(&mut self) {
+        let target = match self.allowed_gpus.iter().max() {
             Some(last_gpu) => DeviceSlot::Gpu(*last_gpu),
             None => DeviceSlot::Cpu,
         };
-        // A separate draft model's weights are read through its own mmap, so
-        // they belong in the weight tally the host observation subtracts; an
-        // embedded head's overhead is all runtime allocation.
-        let weights = self.estimate.mtp.weight_bytes.min(self.estimate.mtp.bytes);
-        self.charge(target.clone(), weights, Charge::Weights);
-        self.charge(
-            target,
-            self.estimate.mtp.bytes.saturating_sub(weights),
-            Charge::Runtime,
-        );
+        self.charge_mtp(target);
     }
 }
 

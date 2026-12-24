@@ -44,6 +44,15 @@ impl<'a> Packer<'a> {
             let tensor_split = if self.allowed_gpus.len() > 1 && total_on_gpus > 0 {
                 let mut gpus_by_id = self.allowed_gpus.clone();
                 gpus_by_id.sort_unstable();
+                // The child reads the split by position among the GPUs it can
+                // see, which are only those holding bytes. An unused one ahead
+                // of a used one would shift every later share, so unused GPUs
+                // go last, where llama.cpp ignores them. A GPU that is alone
+                // takes every layer whatever the split says.
+                let unused = |gpu: &u32| !self.per_device.contains_key(&DeviceSlot::Gpu(*gpu));
+                if gpus_by_id.iter().filter(|gpu| !unused(gpu)).count() > 1 {
+                    gpus_by_id.sort_by_key(unused);
+                }
                 if let Some(split) = &self.expert_tensor_split {
                     Some(split.clone())
                 } else {

@@ -46,6 +46,17 @@ fn renders_core_flags() {
     assert!(cmd.args.iter().any(|a| a == "--port"));
     assert!(cmd.args.iter().any(|a| a == "41000"));
     assert_eq!(cmd.env.get("CUDA_VISIBLE_DEVICES").unwrap(), "0");
+    assert_eq!(cmd.env.get("CUDA_DEVICE_ORDER").unwrap(), "PCI_BUS_ID");
+}
+
+#[test]
+fn an_operators_cuda_device_order_is_kept() {
+    let mut svc = base_service();
+    svc.env
+        .insert("CUDA_DEVICE_ORDER".into(), "FASTEST_FIRST".into());
+    let alloc = Allocation::from_override(&svc.placement_override);
+    let cmd = render_argv(&svc, &alloc, None).unwrap();
+    assert_eq!(cmd.env.get("CUDA_DEVICE_ORDER").unwrap(), "FASTEST_FIRST");
 }
 
 #[test]

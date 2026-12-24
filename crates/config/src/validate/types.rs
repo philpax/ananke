@@ -90,7 +90,7 @@ pub struct ServiceConfig {
     pub placement_override: BTreeMap<DeviceSlot, u64>,
     /// Packing policy that decides which device the service lands on.
     pub placement_policy: PlacementPolicy,
-    /// GPU indices this service may be placed on.
+    /// GPU indices this service may be placed on, numbered as `nvidia-smi` does.
     pub gpu_allow: Vec<u32>,
     /// Inter-GPU split strategy for multi-GPU llama.cpp services. See
     /// [`SplitMode`]. Default [`SplitMode::Layer`] preserves the historical
@@ -142,7 +142,7 @@ pub struct ServiceConfig {
     pub env: BTreeMap<String, String>,
     /// Whether the child process inherits the daemon's environment
     /// (default `true`). When `false`, the child sees only the
-    /// variables in `env` plus `CUDA_VISIBLE_DEVICES`.
+    /// variables in `env` plus `CUDA_VISIBLE_DEVICES` and `CUDA_DEVICE_ORDER`.
     pub env_inherit: bool,
     /// Per-service hints that adjust how the snapshotter attributes
     /// observed VRAM/RSS to this service. See [`TrackingSettings`].
