@@ -100,26 +100,7 @@ impl<'a> Packer<'a> {
             }
             return Ok(());
         }
-        let output = self.estimate.layout.non_layer.output_head_bytes
-            + self.estimate.layout.non_layer.tied_head_bytes;
-        if let (Some(&first), Some(&last)) = (gpus.first(), gpus.last())
-            && first != last
-            && output > 0
-        {
-            let slot = DeviceSlot::Gpu(first);
-            let corrected = self.vram_cost(output);
-            if let Some(bytes) = self.per_device.get_mut(&slot) {
-                *bytes = bytes.saturating_sub(corrected);
-            }
-            if let Some(bytes) = self.raw_per_device.get_mut(&slot) {
-                *bytes = bytes.saturating_sub(output);
-            }
-            if let Some(bytes) = self.raw_weight_per_device.get_mut(&slot) {
-                *bytes = bytes.saturating_sub(output);
-            }
-            self.charge(DeviceSlot::Gpu(last), output, Charge::Weights);
-            self.initialise_gpu_remaining();
-        }
+        let output = self.output_head_bytes();
         let n = self.per_layer.len();
         let experts: Vec<u64> = (0..n)
             .map(|l| {
@@ -162,8 +143,7 @@ impl<'a> Packer<'a> {
                 budgets: &raw_budgets,
                 kv,
                 compute: self.estimate.buffers.compute_mb as u64 * 1024 * 1024,
-                output: self.estimate.layout.non_layer.output_head_bytes
-                    + self.estimate.layout.non_layer.tied_head_bytes,
+                output,
                 ik: self.placement.ik_llama,
                 n_cpu,
                 assignment: self

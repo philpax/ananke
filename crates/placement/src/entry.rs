@@ -244,11 +244,12 @@ mod tests {
         }
     }
 
+    /// The vision projector stays on the first GPU, wherever the layers go.
     #[test]
-    fn fixed_head_cost_cannot_overflow_a_gpu_while_layers_fit_elsewhere() {
+    fn fixed_primary_cost_cannot_overflow_a_gpu_while_layers_fit_elsewhere() {
         let mut estimate = trivial_estimate(4, 256);
-        estimate.layout.non_layer.output_head_bytes = 2 * GIB;
-        let placement = PlacementInputs::named("fixed-head");
+        estimate.layout.non_layer.other_bytes = 2 * GIB;
+        let placement = PlacementInputs::named("fixed-primary");
         let snap = snapshot(&[1, 24]);
         let error = pack(&estimate, &placement, &snap, &AllocationTable::new()).unwrap_err();
         let shortfalls = error.shortfalls();
@@ -260,9 +261,9 @@ mod tests {
     }
 
     #[test]
-    fn runtime_costs_on_a_head_without_layers_are_capacity_checked() {
+    fn runtime_costs_on_a_primary_without_layers_are_capacity_checked() {
         let mut estimate = trivial_estimate(4, 256);
-        estimate.layout.non_layer.output_head_bytes = 800 * MIB;
+        estimate.layout.non_layer.other_bytes = 800 * MIB;
         let placement = PlacementInputs::named("runtime");
         let snap = snapshot(&[1, 24]);
         let error = pack(&estimate, &placement, &snap, &AllocationTable::new()).unwrap_err();
@@ -275,7 +276,7 @@ mod tests {
     #[test]
     fn final_gpu_gate_includes_headroom_reservations_and_corrections() {
         let mut estimate = trivial_estimate(4, 256);
-        estimate.layout.non_layer.output_head_bytes = 700 * MIB;
+        estimate.layout.non_layer.other_bytes = 700 * MIB;
         let mut placement = PlacementInputs::named("headroom");
         placement.gpu_headroom_mb = 512;
         let snap = snapshot(&[24, 24]);

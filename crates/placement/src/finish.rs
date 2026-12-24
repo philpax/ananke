@@ -30,12 +30,13 @@ impl<'a> Packer<'a> {
             )
         } else {
             let total_on_gpus: u32 = self.layers_per_gpu.values().sum();
+            let output_slot = u32::from(self.output_on_gpu);
             let ngl = if self.allowed_gpus.is_empty() {
                 Some(NGL_CPU_ONLY)
             } else if self.fallback_on_gpu {
                 Some(NGL_OFFLOAD_ALL)
             } else {
-                Some(total_on_gpus)
+                Some(total_on_gpus + output_slot)
             };
 
             // Ratios in CUDA_VISIBLE_DEVICES-remapped order: must be in
@@ -56,12 +57,14 @@ impl<'a> Packer<'a> {
                 if let Some(split) = &self.expert_tensor_split {
                     Some(split.clone())
                 } else {
-                    Some(
-                        gpus_by_id
-                            .iter()
-                            .map(|g| self.layers_per_gpu.get(g).copied().unwrap_or(0))
-                            .collect(),
-                    )
+                    let mut split: Vec<u32> = gpus_by_id
+                        .iter()
+                        .map(|g| self.layers_per_gpu.get(g).copied().unwrap_or(0))
+                        .collect();
+                    if let Some(last) = split.iter_mut().rfind(|count| **count > 0) {
+                        *last += output_slot;
+                    }
+                    Some(split)
                 }
             } else {
                 None

@@ -2,8 +2,13 @@
 //! them on. The packer ranks cards by headroom, while llama.cpp hands contiguous
 //! layer ranges to the visible devices in ascending id order.
 
-use ananke_config::placement::{OffloadMode, PlacementInputs, PlacementPolicy, SplitMode};
+use std::collections::BTreeMap;
+
+use ananke_config::placement::{
+    DeviceSlot, OffloadMode, PlacementInputs, PlacementPolicy, SplitMode,
+};
 use ananke_estimate::{Estimate, Mtp};
+use proptest::{collection::vec, prelude::*};
 
 use crate::{
     AllocationTable, Corrections, Packed,
@@ -68,15 +73,22 @@ fn packer<'a>(
     )
 }
 
-/// Where mainline loads each layer, by the arithmetic in `load_tensors`
-/// (`llama-model.cpp`). The split is positional over the visible cards, and the
-/// output layer takes the last of the `-ngl` slots.
+/// Where mainline loads each block, with the output layer last, by the arithmetic
+/// in `load_tensors` (`llama-model.cpp`). `None` is the host. The slots are
+/// filled from the end of the model, and the split is positional over the visible
+/// cards.
 fn replay_mainline(args: &CommandArgs, visible: &[u32], n_layers: usize) -> Vec<Option<u32>> {
     let slots = (args.ngl.unwrap() as usize).min(n_layers + 1);
     let first = n_layers + 1 - slots;
-    let split = &args.tensor_split.as_ref().unwrap()[..visible.len()];
+    let split = match &args.tensor_split {
+        Some(split) => split[..visible.len()].to_vec(),
+        None => vec![1; visible.len()],
+    };
     let sum = split.iter().sum::<u32>() as f32;
-    assert!(sum > 0.0, "llama.cpp splits by free memory instead");
+    assert!(
+        slots == 0 || sum > 0.0,
+        "llama.cpp splits by free memory instead"
+    );
     let mut cumulative = 0.0;
     let points: Vec<f32> = split
         .iter()
@@ -85,12 +97,46 @@ fn replay_mainline(args: &CommandArgs, visible: &[u32], n_layers: usize) -> Vec<
             cumulative / sum
         })
         .collect();
-    (0..n_layers)
+    (0..=n_layers)
         .map(|layer| {
             let fraction = layer.checked_sub(first)? as f32 / slots as f32;
             Some(visible[points.iter().position(|&point| point > fraction).unwrap()])
         })
         .collect()
+}
+
+/// What each visible card holds once a default-path command has loaded, less the
+/// one-layer fudge that the packer adds on purpose.
+fn replayed_bytes(estimate: &Estimate, packed: &Packed) -> BTreeMap<u32, u64> {
+    let layers = estimate.layout.per_layer_bytes.as_ref().unwrap();
+    let kv = estimate.kv_per_token * u64::from(estimate.context) / layers.len() as u64;
+    let visible = packed.allocation.gpu_ids();
+    let homes = replay_mainline(&packed.args, &visible, layers.len());
+    let (output, homes) = homes.split_last().unwrap();
+    let non_layer = &estimate.layout.non_layer;
+    let compute = u64::from(estimate.buffers.compute_mb) * MIB;
+
+    let mut held = BTreeMap::new();
+    for (index, &gpu) in visible.iter().enumerate() {
+        let mut bytes = if index == 0 {
+            compute + non_layer.other_bytes + estimate.buffers.mmproj_graph_bytes
+        } else {
+            compute - estimate.buffers.output_bytes.min(compute / 2)
+        };
+        for (home, weight) in homes.iter().zip(layers) {
+            if *home == Some(gpu) {
+                bytes += weight + kv;
+            }
+        }
+        if *output == Some(gpu) {
+            bytes += non_layer.output_head_bytes + non_layer.tied_head_bytes;
+        }
+        if homes.iter().flatten().max() == Some(&gpu) {
+            bytes += estimate.mtp.bytes;
+        }
+        held.insert(gpu, bytes);
+    }
+    held
 }
 
 fn reserved_on(packed: &Packed, gpu: u32) -> u64 {
@@ -116,35 +162,88 @@ fn default_walk_hands_contiguous_ranges_to_ascending_ids() {
     assert!(homes.is_sorted(), "{homes:?}");
 
     let packed = pack(&estimate, &placement, &snap, &reserved).unwrap();
-    let split = packed.args.tensor_split.as_ref().unwrap();
-    for (gpu, &share) in packed.allocation.gpu_ids().into_iter().zip(split) {
-        let count = homes.iter().filter(|home| **home == Some(gpu)).count();
-        assert_eq!(share as usize, count, "gpu {gpu} of {split:?}");
+    let mut replayed = replay_mainline(&packed.args, &packed.allocation.gpu_ids(), homes.len());
+    let output = replayed.pop().unwrap();
+    assert_eq!(replayed, homes);
+    assert_eq!(output, homes.last().copied().flatten());
+}
+
+#[derive(Debug, Clone)]
+struct Case {
+    estimate: Estimate,
+    placement: PlacementInputs,
+    snap: DeviceSnapshot,
+    reserved: AllocationTable,
+}
+
+prop_compose! {
+    fn any_case()(
+        layer_mib in vec(60u64..1200, 1..64),
+        // Per card: total GiB, and how much of it a peer has pledged.
+        cards in vec((6u64..48, 0u64..24), 1..5),
+        head_mib in 0u64..4000,
+        tied in any::<bool>(),
+        projector_mib in prop_oneof![Just(0u64), 400u64..1500],
+        kv_per_token in 0u64..200 * 1024,
+        compute_mb in 200u32..2500,
+        surplus_mib in 0u64..1500,
+        draft_mib in prop_oneof![Just(0u64), 200u64..3000],
+        spill in any::<bool>(),
+    ) -> Case {
+        let mut estimate = uneven_estimate(&layer_mib);
+        estimate.kv_per_token = kv_per_token;
+        estimate.buffers.compute_mb = compute_mb;
+        estimate.buffers.output_bytes = surplus_mib * MIB;
+        estimate.mtp.bytes = draft_mib * MIB;
+        let non_layer = &mut estimate.layout.non_layer;
+        non_layer.token_embd_bytes = head_mib * MIB;
+        if tied {
+            non_layer.tied_head_bytes = head_mib * MIB;
+        } else {
+            non_layer.output_head_bytes = head_mib * MIB;
+        }
+        // Every real model has an output norm, which counts as "other".
+        non_layer.other_bytes = projector_mib * MIB + 4096;
+
+        let mut snap = snapshot(&vec![0; cards.len()]);
+        let mut peer = BTreeMap::new();
+        for (gpu, (total, pledged)) in snap.gpus.iter_mut().zip(cards) {
+            let pledged = pledged.min(total);
+            gpu.total_bytes = total * GIB;
+            gpu.free_bytes = (total - pledged) * GIB;
+            peer.insert(DeviceSlot::Gpu(gpu.id), pledged * 1024);
+        }
+        let placement = if spill { hybrid("any") } else { gpu_only("any") };
+        Case { estimate, placement, snap, reserved: [("peer".into(), peer)].into() }
     }
 }
 
-/// The reservation has to cover what the emitted command loads, card by card.
-#[test]
-fn default_reservation_covers_the_replayed_command() {
-    let (snap, reserved) = uneven_cards();
-    let mut estimate = dense_then_heavy();
-    estimate.kv_per_token = 64 * 1024;
-    let packed = pack(&estimate, &gpu_only("replay"), &snap, &reserved).unwrap();
-    let visible = packed.allocation.gpu_ids();
-    let layers = estimate.layout.per_layer_bytes.as_ref().unwrap();
-    let kv = estimate.kv_per_token * u64::from(estimate.context) / layers.len() as u64;
-    let homes = replay_mainline(&packed.args, &visible, layers.len());
-    for gpu in visible {
-        let loaded: u64 = homes
-            .iter()
-            .zip(layers)
-            .filter(|(home, _)| **home == Some(gpu))
-            .map(|(_, bytes)| bytes + kv)
-            .sum();
-        let held = loaded + u64::from(estimate.buffers.compute_mb) * MIB;
-        let booked = reserved_on(&packed, gpu);
-        assert!(held <= booked, "gpu {gpu} holds {held}, booked {booked}");
-        assert!(booked <= snap.gpus[gpu as usize].free_bytes);
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(2048))]
+
+    /// The reservation is what the emitted command loads, card by card, plus one
+    /// layer of slop. Anything a card holds beyond it could run out of memory.
+    #[test]
+    fn default_reservation_matches_the_replayed_command(case in any_case()) {
+        let Case { estimate, placement, snap, reserved } = case;
+        if let Ok(packed) = pack(&estimate, &placement, &snap, &reserved) {
+            let layers = estimate.layout.per_layer_bytes.as_ref().unwrap();
+            let n = layers.len() as u64;
+            let kv_total = estimate.kv_per_token * u64::from(estimate.context);
+            let fudge = layers.iter().sum::<u64>() / n + kv_total / n;
+            for (gpu, held) in replayed_bytes(&estimate, &packed) {
+                let booked = reserved_on(&packed, gpu);
+                // The cache is booked as one share of the total per card.
+                prop_assert!(booked.abs_diff(held + fudge) <= n, "gpu {gpu}: holds {held}, booked {booked}");
+                prop_assert!(booked <= snap.gpus[gpu as usize].free_bytes);
+            }
+            let booked_on_host = packed.rolling.cpu_weight_bytes;
+            let homes = replay_mainline(&packed.args, &packed.allocation.gpu_ids(), layers.len());
+            let spilled: u64 = homes.iter().zip(layers).filter(|(home, _)| home.is_none()).map(|(_, bytes)| bytes).sum();
+            let non_layer = &estimate.layout.non_layer;
+            let head = if homes.last() == Some(&None) { non_layer.output_head_bytes } else { 0 };
+            prop_assert_eq!(booked_on_host, non_layer.token_embd_bytes + spilled + head);
+        }
     }
 }
 
@@ -156,7 +255,7 @@ fn equal_layers_still_fill_the_freest_card_first() {
     let estimate = trivial_estimate(20, 1024);
     let packed = pack(&estimate, &gpu_only("equal"), &snap, &reserved).unwrap();
     assert_eq!(packed.allocation.gpu_ids(), [0, 2]);
-    assert_eq!(packed.args.tensor_split, Some(vec![2, 18, 0]));
+    assert_eq!(packed.args.tensor_split, Some(vec![2, 19, 0]));
 }
 
 /// First-fit puts the heavy leading layer on the freest card and the rest around
@@ -194,7 +293,7 @@ fn a_layout_that_only_fits_in_id_order_is_found() {
     let mut estimate = uneven_estimate(&layers);
     estimate.buffers.compute_mb = 0;
     let packed = pack(&estimate, &gpu_only("id"), &snap, &AllocationTable::new()).unwrap();
-    assert_eq!(packed.args.tensor_split, Some(vec![2, 2, 1]));
+    assert_eq!(packed.args.tensor_split, Some(vec![2, 2, 2]));
 }
 
 /// When the first-fit counts don't hold as ranges, the cards that first-fit
@@ -205,7 +304,7 @@ fn a_refill_stays_on_the_cards_first_fit_chose() {
     let (snap, reserved) = uneven_cards();
     let packed = pack(&dense_then_heavy(), &gpu_only("refill"), &snap, &reserved).unwrap();
     assert_eq!(packed.allocation.gpu_ids(), [0, 2]);
-    assert_eq!(packed.args.tensor_split, Some(vec![12, 12, 0]));
+    assert_eq!(packed.args.tensor_split, Some(vec![12, 13, 0]));
 }
 
 /// `gpu_allow` may name a card twice. That must not double its budget, or give
@@ -223,7 +322,7 @@ fn a_card_allowed_twice_counts_once() {
     let spans = trivial_estimate(30, 1024);
     let cards = snapshot(&[24, 24]);
     let packed = pack(&spans, &placement, &cards, &none).unwrap();
-    assert_eq!(packed.args.tensor_split, Some(vec![22, 8]));
+    assert_eq!(packed.args.tensor_split, Some(vec![22, 9]));
 
     placement.split_mode = SplitMode::Tensor;
     let sharded = pack(&spans, &placement, &cards, &none).unwrap();
@@ -245,9 +344,48 @@ fn a_partial_offload_spills_the_leading_layers() {
     assert!(homes.is_sorted(), "{homes:?}");
 
     let packed = pack(&estimate, &hybrid("spill"), &snap, &reserved).unwrap();
-    assert_eq!(packed.args.ngl, Some((homes.len() - spilled) as u32));
+    assert_eq!(packed.args.ngl, Some((homes.len() - spilled) as u32 + 1));
     let host = packed.rolling.cpu_weight_bytes;
     assert_eq!(host, (8 * 400 + (spilled as u64 - 8) * 1200) * MIB);
+}
+
+/// `-ngl` counts blocks by position, so one whose tensors are all pinned to the
+/// host still takes its slot, and its cache follows its card.
+#[test]
+fn a_layer_without_weight_keeps_its_slot() {
+    let mut layers = vec![1024; 20];
+    layers[15..].fill(0);
+    let mut estimate = uneven_estimate(&layers);
+    estimate.kv_per_token = 64 * 1024;
+    let none = AllocationTable::new();
+    let packed = pack(&estimate, &gpu_only("pinned"), &snapshot(&[24]), &none).unwrap();
+    assert_eq!(packed.args.ngl, Some(21));
+    let fudge = (15 * GIB + 256 * MIB) / 20;
+    let held = replayed_bytes(&estimate, &packed)[&0];
+    assert!(reserved_on(&packed, 0).abs_diff(held + fudge) <= 20);
+}
+
+/// ik_llama.cpp offloads the output layer once every other is offloaded, and
+/// reads the split as shares of bytes. It gets the slot only where that is exact.
+#[test]
+fn ik_offloads_the_output_only_when_one_card_takes_the_model() {
+    let mut estimate = trivial_estimate(20, 1024);
+    estimate.layout.non_layer.output_head_bytes = GIB;
+    let none = AllocationTable::new();
+    let mut placement = hybrid("ik");
+    placement.ik_llama = true;
+    let pack_on = |cards: &[u64]| pack(&estimate, &placement, &snapshot(cards), &none).unwrap();
+
+    let whole = pack_on(&[24]);
+    assert_eq!(whole.args.ngl, Some(21));
+    assert_eq!(whole.rolling.gpu_weight_bytes, 21 * GIB);
+    let spans = pack_on(&[14, 14]);
+    assert_eq!(spans.args.ngl, Some(20));
+    assert_eq!(spans.args.tensor_split.unwrap().iter().sum::<u32>(), 20);
+    let partial = pack_on(&[12]);
+    let layers_on_gpu = (partial.rolling.gpu_weight_bytes / GIB) as u32 - 1;
+    assert!(layers_on_gpu < 20);
+    assert_eq!(partial.args.ngl, Some(layers_on_gpu));
 }
 
 /// The child sees only the cards that hold bytes, and reads the split by
@@ -265,12 +403,12 @@ fn an_unused_middle_card_does_not_shift_the_split() {
     assert!(on_last >= 16, "{homes:?}");
 }
 
-/// The head's bytes keep card 0 visible even when every layer is on card 2.
+/// The output norm keeps card 0 visible even when every layer is on card 2.
 #[test]
 fn a_model_on_the_last_card_is_not_split_by_free_memory() {
     let (snap, reserved) = uneven_cards();
     let mut estimate = trivial_estimate(8, 1024);
-    estimate.layout.non_layer.output_head_bytes = 512 * MIB;
+    estimate.layout.non_layer.other_bytes = 4096;
     let packed = pack(&estimate, &gpu_only("last"), &snap, &reserved).unwrap();
     let visible = packed.allocation.gpu_ids();
     assert_eq!(visible, [0, 2]);
@@ -306,7 +444,7 @@ fn the_draft_context_follows_the_trailing_layer() {
     let packed = pack(&spans, &gpu_only("spans"), &snap, &none).unwrap();
     assert!(reserved_on(&packed, 0) <= 8 * GIB);
     let on = |packed: &Packed, gpu: usize| {
-        u64::from(packed.args.tensor_split.as_ref().unwrap()[gpu]) * GIB
+        u64::from(packed.args.tensor_split.as_ref().unwrap()[gpu] - 1) * GIB
     };
     let fixed = reserved_on(&plain, 1) - on(&plain, 1);
     assert_eq!(reserved_on(&packed, 1), on(&packed, 1) + fixed + 3 * GIB);
@@ -327,7 +465,7 @@ fn layers_make_room_for_the_draft_context() {
     };
     let none = AllocationTable::new();
     let packed = pack(&estimate, &gpu_only("room"), &snap, &none).unwrap();
-    assert_eq!(packed.args.tensor_split, Some(vec![10, 8]));
+    assert_eq!(packed.args.tensor_split, Some(vec![10, 9]));
     for gpu in 0..2 {
         assert!(reserved_on(&packed, gpu) <= snap.gpus[gpu as usize].free_bytes);
     }

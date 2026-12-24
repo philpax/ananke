@@ -20,9 +20,10 @@ impl<'a> Packer<'a> {
     /// layers those are is not ours to choose: llama.cpp loads the trailing
     /// `-ngl` layers and hands them out in contiguous ranges by ascending GPU
     /// id. Layers differ in size, so the ranges are checked against each GPU,
-    /// and refilled in id order when the first-fit counts don't hold. The output
-    /// layer takes one of the `-ngl` slots too, which moves the loaded ranges
-    /// one layer along; that is left to the one-layer fudge.
+    /// and refilled in id order when the first-fit counts don't hold.
+    ///
+    /// The output layer takes an `-ngl` slot after the last layer, so its head is
+    /// booked on the GPU that holds that layer.
     ///
     /// KV cost is folded into the per-layer fit check (`layer_bytes +
     /// kv_per_layer`) so KV headroom accumulates alongside the layers it
@@ -37,10 +38,9 @@ impl<'a> Packer<'a> {
             .saturating_mul(self.estimate.context as u64);
         let kv_per_layer = kv_total.checked_div(n_layers).unwrap_or(0);
 
-        let layers: Vec<(u32, u64)> = (0..)
-            .zip(self.per_layer.iter().copied())
-            .filter(|&(_, bytes)| bytes > 0)
-            .collect();
+        // Layers without weight count too: `-ngl` and the split are positional,
+        // and such a layer's KV cache still follows its GPU.
+        let layers: Vec<(u32, u64)> = (0..).zip(self.per_layer.iter().copied()).collect();
         // Corrected, since `gpu_remaining` is a corrected budget: the headroom
         // pre-reservation and every other charge are scaled, so a raw layer
         // cost would fit more layers than the reservation can pay for.
@@ -48,46 +48,66 @@ impl<'a> Packer<'a> {
             .iter()
             .map(|&(_, bytes)| self.vram_cost(bytes.saturating_add(kv_per_layer)))
             .collect();
-        // The draft context joins the trailing layer, wherever that lands, so
-        // one GPU needs room for both.
+        // The draft context joins the trailing layer, wherever that lands, and
+        // so does an offloaded output head, so one GPU needs room for them all.
         if let Some(last) = costs.last_mut() {
             *last = last.saturating_add(self.mtp_cost());
         }
-
+        let mut costs_with_output = costs.clone();
+        if let Some(last) = costs_with_output.last_mut() {
+            *last = last.saturating_add(self.vram_cost(self.output_head_bytes()));
+        }
         let mut gpus = self.allowed_gpus.clone();
         gpus.sort_unstable();
-        let budgets: Vec<u64> = gpus
-            .iter()
-            .map(|gpu| self.gpu_remaining.get(gpu).copied().unwrap_or(0))
-            .collect();
-        let first_fit = self.first_fit_counts(&costs, &gpus);
-        let same_gpus = first_fit
-            .iter()
-            .map(|&count| if count > 0 { usize::MAX } else { 0 })
-            .collect();
-        let any_gpu = vec![usize::MAX; gpus.len()];
-        let limits = [first_fit, same_gpus, any_gpu.clone()];
 
+        let mut fit = None;
+        if self.placement.ik_llama {
+            // ik offloads the output layer last, once every layer is, and reads
+            // the split as shares of the bytes to load. The extra slot is exact
+            // when one GPU takes everything. Over several it would move the cuts,
+            // so the command leaves the layer on the host, and its head stays
+            // booked on the primary GPU as slack for the cuts ik makes itself.
+            fit = self
+                .fill_gpus(&costs_with_output, 0, &gpus)
+                .filter(|counts| counts.iter().filter(|count| **count > 0).count() == 1)
+                .map(|counts| (0, counts));
+            if fit.is_none() {
+                let primary = self.primary_gpu();
+                self.charge_output_head(primary.map_or(DeviceSlot::Cpu, DeviceSlot::Gpu));
+                self.initialise_gpu_remaining();
+            }
+        }
+        // Mainline offloads the output layer first, so it always has a slot.
+        // Builds from before December 2025 (ggml-org/llama.cpp#18148) count like
+        // ik: they place a whole model the same way, and spend the slot of a
+        // partial offload on one more layer in place of the head.
+        let output_has_slot = fit.is_some() || !self.placement.ik_llama;
+        if output_has_slot {
+            costs = costs_with_output;
+        }
         let max_spill = if self.allow_cpu { layers.len() } else { 0 };
-        let fit = (0..=max_spill).find_map(|spilled| {
-            let costs = &costs[spilled..];
-            limits
-                .iter()
-                .map(|limits| fill_in_order(costs, &budgets, limits))
-                .find(|counts| counts.iter().sum::<usize>() == costs.len())
-                .map(|counts| (spilled, counts))
+        let fit = fit.or_else(|| {
+            (0..=max_spill)
+                .find_map(|spilled| Some((spilled, self.fill_gpus(&costs, spilled, &gpus)?)))
         });
         let fits = fit.is_some();
-        let (spilled, counts) =
-            fit.unwrap_or_else(|| (0, fill_in_order(&costs, &budgets, &any_gpu)));
+        let (spilled, counts) = fit.unwrap_or_else(|| {
+            let any_gpu = vec![usize::MAX; gpus.len()];
+            (0, fill_in_order(&costs, &self.budgets(&gpus), &any_gpu))
+        });
+        let offloaded = &layers[spilled..];
 
         for &(_, bytes) in &layers[..spilled] {
             self.charge(DeviceSlot::Cpu, bytes, Charge::Weights);
             self.layers_on_cpu += 1;
         }
-        let mut next = spilled;
+        let mut next = 0;
         for (gpu, count) in gpus.into_iter().zip(counts) {
-            for (&(layer, bytes), cost) in layers[next..].iter().zip(&costs[next..]).take(count) {
+            for (&(layer, bytes), cost) in offloaded[next..]
+                .iter()
+                .zip(&costs[spilled + next..])
+                .take(count)
+            {
                 *self.gpu_remaining.entry(gpu).or_default() -= cost;
                 self.charge(DeviceSlot::Gpu(gpu), bytes, Charge::Weights);
                 *self.layers_per_gpu.entry(gpu).or_default() += 1;
@@ -96,18 +116,46 @@ impl<'a> Packer<'a> {
             next += count;
         }
         if !fits {
-            let (layer_index, bytes) = layers[next];
+            let (layer_index, bytes) = offloaded[next];
             return Err(PackError::LayerDoesNotFit {
                 layer_index,
                 bytes,
-                shortfalls: self.gpu_shortfalls(costs[next]),
+                shortfalls: self.gpu_shortfalls(costs[spilled + next]),
             });
         }
         if !self.per_layer.is_empty() {
-            let trailing = self.layer_home.last_key_value();
-            self.charge_mtp(trailing.map_or(DeviceSlot::Cpu, |(_, gpu)| DeviceSlot::Gpu(*gpu)));
+            let trailing = self.layer_home.last_key_value().map(|(_, gpu)| *gpu);
+            let slot = trailing.map_or(DeviceSlot::Cpu, DeviceSlot::Gpu);
+            self.charge_mtp(slot.clone());
+            if output_has_slot {
+                self.charge_output_head(slot);
+                self.output_on_gpu = trailing.is_some();
+            }
         }
         Ok(())
+    }
+
+    fn budgets(&self, gpus: &[u32]) -> Vec<u64> {
+        gpus.iter()
+            .map(|gpu| self.gpu_remaining.get(gpu).copied().unwrap_or(0))
+            .collect()
+    }
+
+    /// How many of the layers after the first `spilled` each of `gpus` takes, or
+    /// `None` when they don't all fit. Tries the first-fit counts, then a refill
+    /// of the same GPUs, then of any.
+    fn fill_gpus(&self, costs: &[u64], spilled: usize, gpus: &[u32]) -> Option<Vec<usize>> {
+        let first_fit = self.first_fit_counts(costs, gpus);
+        let same_gpus = first_fit
+            .iter()
+            .map(|&count| if count > 0 { usize::MAX } else { 0 })
+            .collect();
+        let any_gpu = vec![usize::MAX; gpus.len()];
+        let (budgets, costs) = (self.budgets(gpus), &costs[spilled..]);
+        [first_fit, same_gpus, any_gpu]
+            .iter()
+            .map(|limits| fill_in_order(costs, &budgets, limits))
+            .find(|counts| counts.iter().sum::<usize>() == costs.len())
     }
 
     /// How many layers each of `gpus` takes when every layer goes to the
@@ -191,34 +239,29 @@ impl<'a> Packer<'a> {
     /// [`ananke_estimate::host_buffer`].
     pub(crate) fn add_compute_buffer(&mut self) {
         let compute_bytes = self.estimate.buffers.compute_mb as u64 * 1024 * 1024;
-        // The output logits buffer is materialised only on the head GPU.
-        // `compute_buffer_mb` is calibrated against that head GPU, so it already
-        // includes the logits term; every *other* GPU's real compute buffer is
-        // smaller by that amount. Trim it off the secondaries so their
-        // reservation reflects reality and the freed VRAM fills with expert
-        // weight instead. CPU and the head GPU keep the full term. Must use the
-        // same head + trim as [`Packer::initialise_gpu_remaining`] and the
-        // tensor-split. See [`ananke_estimate::Estimate::output_buffer_bytes`].
-        let head_gpu = self.head_gpu();
-        let logits = self.head_logits_bytes();
+        // `compute_mb` is what the primary GPU holds, surplus included; every
+        // *other* GPU's real compute buffer is smaller by that amount. Trim it
+        // off the secondaries so their reservation reflects reality and the
+        // freed VRAM fills with expert weight instead. Must use the same GPU +
+        // trim as [`Packer::initialise_gpu_remaining`].
+        let surplus = self.primary_surplus_bytes();
         let active_gpus: Vec<DeviceSlot> = self
             .per_device
             .keys()
             .filter(|s| matches!(s, DeviceSlot::Gpu(_)))
             .cloned()
             .collect();
-        for slot in active_gpus {
-            let mut add = compute_bytes;
-            if let DeviceSlot::Gpu(id) = slot {
-                if head_gpu != Some(id) {
-                    add = add.saturating_sub(logits);
-                } else {
-                    // The vision projector's CLIP graph buffer rides one
-                    // device, and llama.cpp names it: the same head GPU that
-                    // holds the projector's weights.
-                    add = add.saturating_add(self.estimate.buffers.mmproj_graph_bytes);
-                }
-            }
+        // The child sees only these, so the first of them is the primary even if
+        // a lower id is allowed.
+        for (index, slot) in active_gpus.into_iter().enumerate() {
+            let add = if index == 0 {
+                // The vision projector's CLIP graph buffer rides one device, and
+                // llama.cpp names it: the same primary GPU that holds the
+                // projector's weights.
+                compute_bytes.saturating_add(self.estimate.buffers.mmproj_graph_bytes)
+            } else {
+                compute_bytes.saturating_sub(surplus)
+            };
             self.charge(slot, add, Charge::Runtime);
         }
         self.add_host_overhead();
@@ -320,15 +363,15 @@ mod tests {
         test_support::{snapshot, svc, trivial_estimate},
     };
 
-    /// A model that fits one card emits `-ngl` equal to its layer count and no
-    /// `--tensor-split`.
+    /// A model that fits one card emits an `-ngl` slot for each layer and one for
+    /// the output layer, and no `--tensor-split`.
     #[test]
     fn single_gpu_fits() {
         let e = trivial_estimate(10, 100); // 10 layers × 100 MiB = 1 GiB
         let snap = snapshot(&[8]); // 8 GB free
         let alloc = AllocationTable::new();
         let packed = pack(&e, &svc(PlacementPolicy::GpuOnly, None), &snap, &alloc).unwrap();
-        assert_eq!(packed.args.ngl, Some(10));
+        assert_eq!(packed.args.ngl, Some(11));
         assert!(packed.args.tensor_split.is_none());
     }
 
@@ -409,7 +452,8 @@ mod tests {
     /// Small models (fewer bytes than a single GPU's headroom-adjusted
     /// capacity) should land entirely on one GPU rather than being splayed
     /// across devices. With two equal-free GPUs and two layers that both fit
-    /// on GPU 0, first-fit should produce [2, 0], not [1, 1].
+    /// on GPU 0, first-fit should produce [3, 0], output layer included, rather
+    /// than splitting them.
     #[test]
     fn first_fit_packs_small_model_onto_one_gpu() {
         let e = trivial_estimate(2, 1024); // 2 layers, 1 GiB each
@@ -417,12 +461,12 @@ mod tests {
         let alloc = AllocationTable::new();
         let packed = pack(&e, &svc(PlacementPolicy::GpuOnly, None), &snap, &alloc).unwrap();
         // Both layers fit on GPU 0 — no reason to split across GPUs.
-        assert_eq!(packed.args.ngl, Some(2));
+        assert_eq!(packed.args.ngl, Some(3));
         // tensor_split is emitted but GPU 1 carries zero layers.
         let split = packed.args.tensor_split.as_ref().unwrap();
-        assert_eq!(split.iter().sum::<u32>(), 2);
+        assert_eq!(split.iter().sum::<u32>(), 3);
         assert_eq!(
-            split[0], 2,
+            split[0], 3,
             "all layers should be on GPU 0 (first in sorted order for equal capacity)"
         );
         assert_eq!(split[1], 0);
@@ -444,7 +488,7 @@ mod tests {
         reserved.insert(SmolStr::new("other"), other);
         let packed = pack(&e, &svc(PlacementPolicy::GpuOnly, None), &snap, &reserved).unwrap();
         let split = packed.args.tensor_split.as_ref().unwrap();
-        assert_eq!(split.iter().sum::<u32>(), 4);
+        assert_eq!(split.iter().sum::<u32>(), 5);
         // GPU 1 (more pledge headroom) is sorted first; all layers land there.
         assert!(
             split[1] >= split[0],
@@ -495,7 +539,7 @@ mod tests {
         // Optimistic pack: trust `total - reserved = 24 GB`, layers fit.
         let packed = pack_optimistic(&e, &svc(PlacementPolicy::GpuOnly, None), &snap, &alloc)
             .expect("pack_optimistic must succeed when the pledge book allows it");
-        assert_eq!(packed.args.ngl, Some(4));
+        assert_eq!(packed.args.ngl, Some(5));
     }
 
     /// Regression for the 256K-context Gemma 4 31B repro: with KV cost folded
@@ -529,8 +573,8 @@ mod tests {
         let packed = pack(&e, &svc(PlacementPolicy::GpuOnly, None), &snap, &alloc)
             .expect("Gemma 4 31B at 256K context must pack on 2×24 GB");
         let split = packed.args.tensor_split.as_ref().expect("two-GPU split");
-        // Total layers must add up.
-        assert_eq!(split.iter().sum::<u32>(), 60);
+        // Total layers must add up, with the output layer after them.
+        assert_eq!(split.iter().sum::<u32>(), 61);
         // KV cost folds layers onto the first GPU until full; the remainder
         // spills to the second. Both must carry layers.
         assert!(

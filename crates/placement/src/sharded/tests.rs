@@ -237,7 +237,7 @@ fn tensor_split_with_one_gpu_falls_back_to_layer() {
     let packed = pack(&e, &s, &snap, &alloc).unwrap();
     assert_eq!(packed.args.split_mode, None);
     assert_eq!(packed.args.main_gpu, None);
-    assert_eq!(packed.args.ngl, Some(4), "single-GPU layer count, not 999");
+    assert_eq!(packed.args.ngl, Some(5), "single-GPU slot count, not 999");
 }
 
 /// Heterogeneous GPUs: a 2.6:1 weight ratio gives the smaller GPU a smaller
