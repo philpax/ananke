@@ -46,3 +46,4 @@
 045|failed to parse config at <config>: service a: alias ` x` has whitespace around its name
 046|failed to parse config at <config>: service a: alias `x\n` has whitespace around its name
 047|failed to parse config at <config>: service a: an alias needs the service to be on the OpenAI-compatible API; add a [service.openai_proxy] block or remove the alias
+048|failed to parse config at <config>: service a: group `Qwen4 35B//Long context` contains an empty group name; write names separated by single slashes, such as "Qwen4 35B/Long context", or omit `group`

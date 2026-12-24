@@ -140,6 +140,7 @@ These fields appear at the top level of every `[[service]]` block, regardless of
 | `priority` | u8 | `50` (or `[defaults]` value) | Eviction priority; higher wins eviction contests. |
 | `idle_timeout` | duration string | `10m` (or `[defaults]` value) | Idle timeout for on-demand services. |
 | `description` | string | none | Human-readable description exposed through `/v1/models` and `/api/services`. |
+| `group` | string | none | Group the web UI shows the service under, outermost first, such as `"Qwen4 35B/Long context"` (see [Groups](#groups)). |
 | `modality` | string | `"chat"` | `"chat"` or `"embedding"` (see [Embedding Services](#embedding-services)). On `llama-cpp` services, `"embedding"` also passes `--embeddings` to llama-server. Any other string is a hard config error. |
 | `listed` | bool | `true` | Whether `GET /v1/models` lists the service. An unlisted service still answers requests that name it (see [Model listing](#model-listing)). |
 | `max_input_tokens` | u32 | none | Largest prompt the service accepts, in tokens. `command` services only (see [Context limits](#context-limits)). |
@@ -407,6 +408,30 @@ Aliases are model names on the OpenAI-compatible API, so a `command` service nee
 | `name` | string | *required* | Model name that clients send. Unique among every service name and alias. |
 | `set_params` | map string → toml value | none | JSON key/value pairs to set on the body of a request that uses this name, after the service's `filters`. Setting `model` is an error. |
 | `listed` | bool | `true` | Whether `GET /v1/models` lists the alias. Independent of the service's own `listed`. |
+
+### Groups
+
+`group` names the group a service is shown under in the web UI's service list and chat model picker. Write nested groups as one path, outermost first, separated by slashes:
+
+```toml
+[[service]]
+name = "qwen4-35b"
+# …
+group = "Qwen4 35B"
+
+[[service]]
+name = "qwen4-35b-1m"
+# …
+group = "Qwen4 35B/Long context"
+```
+
+- A service is in at most one group. Services without a `group` are shown last, under "Ungrouped".
+- A group exists because a service names it, so there is nothing else to declare. Names are case-sensitive.
+- Whitespace around each name is ignored: `"Qwen4 35B / Long context"` is the same group as above. An empty name, as in `"Qwen4 35B//Long context"`, `"/Qwen4 35B"`, or `""`, is a config error.
+- A child that `extends` a service inherits its group unless it sets its own.
+- Groups at the same level are sorted by name, because the management API lists services by name rather than in config order.
+
+Groups are for display only: they do not affect placement, eviction, or lifecycle, and no action applies to a whole group. `GET /api/services` and `GET /api/services/{name}` report the path as `group`; `/v1/models` does not.
 
 ### Tracking
 

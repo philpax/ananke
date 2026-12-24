@@ -55,6 +55,7 @@ fn command_argv_substitutes_port() {
         allocation_mode: AllocationMode::Static { reserve_mb: 6144 },
         openai_compat: false,
         description: None,
+        group: None,
         modality: ananke_api::shared::Modality::Chat,
         listed: true,
         aliases: Vec::new(),

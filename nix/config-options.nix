@@ -149,6 +149,7 @@ let
     priority = optional types.ints.u8 "Eviction priority; higher wins eviction contests.";
     idle_timeout = optional string "Idle timeout for on-demand services.";
     description = optional string "Human-readable description exposed through `/v1/models` and `/api/services`.";
+    group = optional string "Group the web UI shows the service under, outermost first, such as `\"Qwen4 35B/Long context\"` (see Groups).";
     modality = optional (types.enum [ "chat" "embedding" ]) "`\"chat\"` or `\"embedding\"` (see Embedding Services). On `llama-cpp` services, `\"embedding\"` also passes `--embeddings` to llama-server. Any other string is a hard config error.";
     listed = optional types.bool "Whether `GET /v1/models` lists the service. An unlisted service still answers requests that name it (see Model listing).";
     max_input_tokens = optional types.ints.u32 "Largest prompt the service accepts, in tokens. `command` services only (see Context limits).";

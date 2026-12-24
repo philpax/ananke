@@ -42,6 +42,9 @@ pub struct RawServiceCommon {
     pub idle_timeout: Option<String>,
     /// Human-readable description exposed through `/v1/models` and `/api/services`.
     pub description: Option<String>,
+    /// Group the web UI shows the service under, outermost first, such as
+    /// `"Qwen4 35B/Long context"` (see [Groups](#groups)).
+    pub group: Option<String>,
     /// `"chat"` or `"embedding"` (see [Embedding Services](#embedding-services)).
     /// On `llama-cpp` services, `"embedding"` also passes `--embeddings` to
     /// llama-server. Any other string is a hard config error.
