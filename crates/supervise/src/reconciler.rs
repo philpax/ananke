@@ -19,10 +19,10 @@
 //!   This mirrors the daemon's boot loop exactly, so added services
 //!   behave as if they had been present at boot.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use ananke_api::events::Event;
-use ananke_config::manager::ConfigManager;
+use ananke_config::{ServiceConfig, manager::ConfigManager};
 use ananke_events::EventBus;
 use smol_str::SmolStr;
 use tokio::sync::{broadcast::error::RecvError, watch};
@@ -74,25 +74,14 @@ async fn handle_reload(
     provisioning: Option<&ProvisioningDeps>,
     changed: &[SmolStr],
 ) {
-    // Snapshot the live services as `(name, full ServiceConfig)` before
-    // awaiting, so the arc-swap guard releases promptly. We need the full
-    // ServiceConfig to provision adds; cloning is cheap at the ~tens-of-
-    // services scale daemons run.
-    let live_configs: BTreeMap<SmolStr, ananke_config::ServiceConfig> = config
-        .effective()
-        .services
-        .iter()
-        .map(|s| (s.name.clone(), s.clone()))
-        .collect();
-
     // `changed` holds only additions and removals. Every removal goes first,
     // whatever the names: an addition may need the port or the memory that a
     // removal gives back, as both halves of a rename do, and a proxy whose
     // bind fails is not retried.
-    for name in changed
-        .iter()
-        .filter(|name| !live_configs.contains_key(*name))
-    {
+    for name in changed {
+        if find_service(config, name).is_some() {
+            continue;
+        }
         let Some(handle) = registry.remove(name) else {
             continue;
         };
@@ -103,8 +92,11 @@ async fn handle_reload(
         handle.shutdown().await;
     }
 
+    // The drains can take minutes, and the config can change again meanwhile.
+    // Read it afresh for each addition: an edit to a service that is not up
+    // yet appears in no change list, so nothing later would correct it.
     for name in changed {
-        let Some(svc) = live_configs.get(name) else {
+        let Some(svc) = find_service(config, name) else {
             continue;
         };
         // Already supervised: the event is stale, and edits reach a live
@@ -117,10 +109,20 @@ async fn handle_reload(
             continue;
         };
         info!(%name, "provisioning service added by config reload");
-        if let Err(e) = crate::provision::provision_service(svc.clone(), prov).await {
+        if let Err(e) = crate::provision::provision_service(svc, prov).await {
             error!(%name, error = %e, "provisioning failed for reload-added service");
         }
     }
+}
+
+/// `name`'s config as of now, if it still has one.
+fn find_service(config: &ConfigManager, name: &str) -> Option<ServiceConfig> {
+    config
+        .effective()
+        .services
+        .iter()
+        .find(|svc| svc.name == name)
+        .cloned()
 }
 
 #[cfg(test)]
