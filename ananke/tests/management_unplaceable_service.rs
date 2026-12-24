@@ -54,7 +54,7 @@ async fn external_gpu_pressure_is_not_reported_as_achievable_eviction() {
                 name: "GPU 1".into(),
                 total_bytes: 24 * gib,
                 driver_reserved_bytes: 0,
-                free_bytes: 24 * gib,
+                free_bytes: 2 * gib,
             },
         ],
         cpu: Some(CpuSnapshot {

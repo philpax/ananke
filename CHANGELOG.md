@@ -101,6 +101,8 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - A model whose layers differ in size is reserved on the GPUs that llama.cpp loads them on, which it assigns in ascending id order. Before, ananke reserved them in order of free memory, so one GPU could be promised more than it could hold while another was over-reserved. A partial offload now counts the leading layers as the ones left in host RAM.
 - The draft context of a multi-token-prediction model is reserved on the GPU that holds the model's last layer, rather than on the GPU with the least free memory.
 - A GPU that `gpu_allow` lists twice counts once.
+- A model that fits on the GPUs now runs there in full. llama.cpp builds since December 2025 give the output layer the first `-ngl` slot, and ananke did not count it, so the first layer of the model ran on the CPU. Models with `expert_offload` or a sharded split were not affected. An `ik-llama` service whose model fits on one GPU now also runs its output layer there; over several GPUs it stays on the CPU, as before.
+- The output head is reserved on the GPU that holds the model's last layer, which is where llama.cpp loads it, instead of on the first GPU. A model over two or more GPUs could run out of memory on the last one.
 
 ### Notes
 

@@ -364,17 +364,14 @@ pub struct IkAssignment {
 pub struct Buffers {
     /// Compute buffer per device in MB (default 400).
     pub compute_mb: u32,
-    /// Output logits buffer bytes — the `n_vocab × ubatch`-sized activation
-    /// llama.cpp allocates only on the device that holds the output head
-    /// (the first GPU). Every other GPU's real compute buffer is smaller by
-    /// this amount, since it never materialises logits. The packer reserves
-    /// the full [`Self::compute_mb`] on the head GPU but subtracts this term on
-    /// the secondaries, so they fill with more expert weight instead of a
-    /// phantom logits buffer. Deliberately a conservative under-estimate of the
-    /// real logits allocation (see
-    /// [`crate::compute_buffer::output_logits_bytes`]): subtracting less than
-    /// the true value keeps the secondaries safe, subtracting more would
-    /// under-reserve and OOM them.
+    /// Compute bytes that only the first visible GPU holds, fitted to what it was
+    /// measured holding beyond the other card of a layer split. That is mostly
+    /// expert staging. It does not follow the output head, which llama.cpp loads
+    /// on the GPU with the last layer. The packer reserves the full
+    /// [`Self::compute_mb`] on the first GPU but subtracts this term on the
+    /// secondaries, so they fill with more expert weight instead of a phantom
+    /// buffer. Subtracting less than the true value keeps the secondaries safe;
+    /// subtracting more would under-reserve and OOM them.
     pub output_bytes: u64,
     /// The vision projector's CLIP graph buffer, beyond its weights. llama.cpp
     /// puts it on one device and says so — `[mtmd] adding N MiB to
@@ -463,7 +460,7 @@ impl ExpertKind {
 /// Non-layer tensor footprint (matches llama.cpp's behaviour).
 #[derive(Debug, Clone, Default)]
 pub struct NonLayer {
-    /// Output head — attributed to GPU 0 if any GPU used, else CPU.
+    /// Output head, which llama.cpp loads on the GPU that holds the last layer.
     pub output_head_bytes: u64,
     /// Token embeddings — always on CPU. Includes Gemma 4 E-variants'
     /// `per_layer_token_embd.weight` stack, which llama.cpp keeps there too.

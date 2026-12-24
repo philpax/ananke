@@ -95,6 +95,9 @@ pub(crate) struct Packer<'a> {
     /// the coarse whole-layer offload emission in [`Self::finish`].
     pub(crate) n_cpu_moe: Option<u32>,
     pub(crate) expert_tensor_split: Option<Vec<u32>>,
+    /// Whether the layer walk's command puts the output layer on a GPU, which
+    /// costs a slot of `-ngl` and of the tensor split.
+    pub(crate) output_on_gpu: bool,
 }
 
 impl<'a> Packer<'a> {
@@ -170,15 +173,16 @@ impl<'a> Packer<'a> {
             expert_offload_cpu_layers: BTreeSet::new(),
             n_cpu_moe: None,
             expert_tensor_split: None,
+            output_on_gpu: false,
         }
     }
 
     /// Step 1: seed per-device bytes with non-layer tensors + override_tensor
-    /// attributions. Token embeddings are CPU-mapped; the output head — or, on
-    /// a tied-embedding model, the embedding table serving as one — plus the
-    /// residual "other" tensors ride with the first allowed GPU (or CPU if
-    /// there is no GPU). override_tensor has its own pre-computed map from the
-    /// estimator.
+    /// attributions. Token embeddings are CPU-mapped; the residual "other"
+    /// tensors ride with the first allowed GPU (or CPU if there is no GPU). The
+    /// output head goes to the GPU with the last layer: the layer walk books it
+    /// there, and the expert path always ends on the last allowed GPU.
+    /// override_tensor has its own pre-computed map from the estimator.
     pub(crate) fn seed_non_layer(&mut self) {
         let non_layer = self.estimate.layout.non_layer.clone();
 
@@ -186,26 +190,14 @@ impl<'a> Packer<'a> {
             self.charge(DeviceSlot::Cpu, non_layer.token_embd_bytes, Charge::Weights);
         }
 
-        let head_target = match self.head_gpu() {
-            Some(head) => DeviceSlot::Gpu(head),
-            None => DeviceSlot::Cpu,
-        };
-        // A tied model's table is GPU-resident *as well as* CPU-mapped: it is
-        // the output head, and the logits are computed on the device. Across
-        // every no-offload mainline cell, the GPU model buffer comes to the
-        // whole GGUF for a tied model, and to the GGUF *less* the table for one
-        // that ships its own head. Charging it to the CPU alone under-reserves
-        // every tied model by the table's whole size.
-        //
-        // Only `token_embd.weight`; a Gemma 4 E-variant's
-        // `per_layer_token_embd.weight` stack stays on the CPU, which is why
-        // `tied_head_bytes` is not the whole `token_embd_bytes` bucket.
-        let gpu_head_bytes = non_layer.output_head_bytes + non_layer.tied_head_bytes;
-        if gpu_head_bytes > 0 {
-            self.charge(head_target.clone(), gpu_head_bytes, Charge::Weights);
+        let gpu_slot = |gpu: Option<u32>| gpu.map_or(DeviceSlot::Cpu, DeviceSlot::Gpu);
+        if self.expert_aware || self.per_layer.is_empty() {
+            let last = gpu_slot(self.allowed_gpus.iter().max().copied());
+            self.charge_output_head(last);
         }
         if non_layer.other_bytes > 0 {
-            self.charge(head_target, non_layer.other_bytes, Charge::Weights);
+            let primary = gpu_slot(self.primary_gpu());
+            self.charge(primary, non_layer.other_bytes, Charge::Weights);
         }
 
         for (slot, bytes) in self.estimate.layout.override_tensor_bytes.clone() {
@@ -213,27 +205,58 @@ impl<'a> Packer<'a> {
         }
     }
 
-    /// The GPU that carries the output head + logits buffer at runtime: the
-    /// lowest-id allowed GPU. `cuda_env` remaps the allowed cards to
-    /// `CUDA_VISIBLE_DEVICES` in ascending id order, so the lowest id is CUDA
-    /// visible index 0 — llama.cpp's default `main_gpu`, where the output/logits
-    /// live, and the head the `--tensor-split` emission assumes. `allowed_gpus`
-    /// is sorted by *descending headroom* for the layer walk, so `.first()` is
-    /// the most-free card, which is the head only when VRAM is symmetric; using
-    /// it as the head mis-attributes the fixed output cost in the pledge book
-    /// once a resident model makes the cards asymmetric.
-    pub(crate) fn head_gpu(&self) -> Option<u32> {
+    /// The output head's weights: `output.weight`, or the embedding table that
+    /// serves as one.
+    ///
+    /// A tied model's table is GPU-resident *as well as* CPU-mapped: it is the
+    /// output head, and the logits are computed on the device. Across every
+    /// no-offload mainline cell, the GPU model buffer comes to the whole GGUF for
+    /// a tied model, and to the GGUF *less* the table for one that ships its own
+    /// head. Charging it to the CPU alone under-reserves every tied model by the
+    /// table's whole size.
+    ///
+    /// Only `token_embd.weight`; a Gemma 4 E-variant's
+    /// `per_layer_token_embd.weight` stack stays on the CPU, which is why
+    /// `tied_head_bytes` is not the whole `token_embd_bytes` bucket.
+    pub(crate) fn output_head_bytes(&self) -> u64 {
+        let non_layer = &self.estimate.layout.non_layer;
+        non_layer.output_head_bytes + non_layer.tied_head_bytes
+    }
+
+    /// Charge the output head to `target`. On the CPU a tied head costs nothing
+    /// more: it is the embedding table, which is charged there already.
+    pub(crate) fn charge_output_head(&mut self, target: DeviceSlot) {
+        let bytes = match target {
+            DeviceSlot::Cpu => self.estimate.layout.non_layer.output_head_bytes,
+            DeviceSlot::Gpu(_) => self.output_head_bytes(),
+        };
+        if bytes > 0 {
+            self.charge(target, bytes, Charge::Weights);
+        }
+    }
+
+    /// The GPU the child sees first: the lowest-id allowed GPU. `cuda_env` remaps
+    /// the allowed cards to `CUDA_VISIBLE_DEVICES` in ascending id order, so the
+    /// lowest id is CUDA visible index 0, llama.cpp's default `main_gpu`. It holds
+    /// the vision projector and the compute surplus of [`Self::primary_surplus_bytes`],
+    /// but not the output head, which follows the last layer. `allowed_gpus` is
+    /// sorted by *descending headroom* for the layer walk, so `.first()` is the
+    /// most-free card instead.
+    pub(crate) fn primary_gpu(&self) -> Option<u32> {
         self.allowed_gpus.iter().min().copied()
     }
 
-    /// Output logits buffer bytes attributed to the head GPU only, capped at
-    /// half the compute buffer. The cap guards a large-vocab MoE on an
+    /// Compute bytes that only the primary GPU holds, capped at half the compute
+    /// buffer. The estimate names them after the logits, but the term is fitted
+    /// to what the first card of a layer split was measured holding beyond the
+    /// last one: up to 1.8 GiB on deepseek4, against an output head whose weights
+    /// the same cells show on the last card. The cap guards a large-vocab MoE on an
     /// *uncalibrated* arch (whose `compute_buffer_mb` is the 400 MiB default),
     /// where `n_vocab × ubatch × 2` could exceed the whole compute buffer and
     /// otherwise zero out — or, in the tensor-split, over-bias — a secondary
     /// card's compute reservation. Shipping calibrated archs have
     /// `compute_buffer_mb` far above this term, so the cap never binds there.
-    pub(crate) fn head_logits_bytes(&self) -> u64 {
+    pub(crate) fn primary_surplus_bytes(&self) -> u64 {
         let compute = self.estimate.buffers.compute_mb as u64 * 1024 * 1024;
         self.estimate.buffers.output_bytes.min(compute / 2)
     }
@@ -260,20 +283,20 @@ impl<'a> Packer<'a> {
         let per_layer_kv = kv_total.checked_div(n_layers).unwrap_or(0);
         let compute_headroom = self.estimate.buffers.compute_mb as u64 * 1024 * 1024;
         let fudge = (per_layer_avg + per_layer_kv) * ONE_LAYER_FUDGE_MULTIPLIER;
-        // The output logits buffer lives only on the head GPU, so every
-        // secondary GPU needs that much less compute headroom — freeing the
-        // room for expert weight. Must stay in lockstep with
+        // The surplus lives only on the primary GPU, so every secondary GPU
+        // needs that much less compute headroom — freeing the room for expert
+        // weight. Must stay in lockstep with
         // [`crate::layer_walk::add_compute_buffer`]
-        // (same head, same trim).
-        let head_gpu = self.head_gpu();
-        let logits = self.head_logits_bytes();
+        // (same GPU, same trim).
+        let primary_gpu = self.primary_gpu();
+        let surplus = self.primary_surplus_bytes();
 
         for gpu in &self.allowed_gpus {
             let slot = DeviceSlot::Gpu(*gpu);
-            let device_compute = if head_gpu == Some(*gpu) {
+            let device_compute = if primary_gpu == Some(*gpu) {
                 compute_headroom.saturating_add(self.estimate.buffers.mmproj_graph_bytes)
             } else {
-                compute_headroom.saturating_sub(logits)
+                compute_headroom.saturating_sub(surplus)
             };
             let available = self.gpu_available(*gpu);
             let raw = available.saturating_sub(*self.per_device.get(&slot).unwrap_or(&0));
@@ -403,9 +426,9 @@ mod tests {
         test_support::{GIB, MIB, cpu_bytes, moe_estimate, moe_svc, snapshot, trivial_estimate},
     };
 
-    /// The output logits buffer is materialised only on the head GPU (the
-    /// first allowed), so the packer reserves the full compute buffer there
-    /// but trims `output_buffer_bytes` off every secondary GPU. That freed
+    /// The compute surplus is held only on the primary GPU (the first allowed),
+    /// so the packer reserves the full compute buffer there but trims
+    /// `output_buffer_bytes` off every secondary GPU. That freed
     /// VRAM fills with expert weight, so a nonzero `output_buffer_bytes` keeps
     /// strictly more experts on the GPUs (less spills to CPU) than the same
     /// estimate with the term zeroed — the whole point of the split.
@@ -421,7 +444,7 @@ mod tests {
         without.buffers.output_bytes = 0;
 
         let mut with = without.clone();
-        // A logits buffer worth ~two 700 MiB expert tensors on the secondary.
+        // A surplus worth ~two 700 MiB expert tensors on the secondary.
         with.buffers.output_bytes = 1400 * MIB;
 
         let cpu_without = cpu_bytes(&pack(&without, &svc, &snap, &AllocationTable::new()).unwrap());
@@ -429,19 +452,17 @@ mod tests {
 
         assert!(
             cpu_with < cpu_without,
-            "trimming the head-only logits buffer off the secondary GPU must \
+            "trimming the primary-only surplus off the secondary GPU must \
              keep more experts resident (cpu_with={cpu_with} cpu_without={cpu_without})"
         );
     }
 
-    /// The output head/logits are hosted on the lowest-id GPU at runtime (CUDA
-    /// visible index 0 = llama.cpp `main_gpu`), which must match the head the
-    /// `--tensor-split` assumes — NOT `allowed_gpus`' most-free ordering. Under
-    /// asymmetric pledge headroom (a resident model already on gpu:0) the packer
-    /// sorts gpu:1 first, but the output head must still land on gpu:0 so the
-    /// per-card pledge book agrees with where the runtime puts it.
+    /// llama.cpp loads the output layer after the last one, so its head belongs on
+    /// the GPU that holds that layer. The calibration cells agree: on two cards,
+    /// gemma-3-27B loads 7557 MiB on the first and 8216 on the second, which has
+    /// fewer layers. A resident model on gpu:0 sends this one to gpu:1.
     #[test]
-    fn output_head_goes_to_lowest_id_gpu_under_asymmetric_headroom() {
+    fn output_head_follows_the_last_layer_under_asymmetric_headroom() {
         let mut e = trivial_estimate(1, 1024); // 1 layer, ~1 GiB
         e.layout.non_layer.output_head_bytes = 5 * GIB;
         let svc = PlacementInputs {
@@ -468,13 +489,7 @@ mod tests {
             .get(&DeviceId::Gpu(1))
             .copied()
             .unwrap_or(0);
-        assert!(
-            g0 >= 5 * GIB,
-            "output head (5 GiB) must be booked on the lowest-id gpu:0, got g0={g0}"
-        );
-        assert!(
-            g1 < 5 * GIB,
-            "the most-free gpu:1 must not carry the output head, got g1={g1}"
-        );
+        assert!(g1 >= 6 * GIB, "gpu:1 has the layer and the head, got {g1}");
+        assert_eq!(g0, 0, "gpu:0 has neither");
     }
 }

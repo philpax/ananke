@@ -7,7 +7,7 @@
 //! - **One GPU.** No `tensor_split` is emitted; the lone GPU's id (which need
 //!   not be `0`) must round-trip correctly into `CUDA_VISIBLE_DEVICES`.
 //! - **Three or more GPUs.** `tensor_split` widens to one entry per allowed
-//!   GPU, the layer counts add up to `-ngl`, and `gpu_allow` continues to
+//!   GPU, the slot counts add up to `-ngl`, and `gpu_allow` continues to
 //!   restrict the candidate set.
 //! - **Zero GPUs.** A snapshot with no GPUs must still produce a valid
 //!   CPU-only placement under `CpuOnly`/`Hybrid`, and must reject `GpuOnly`
@@ -102,8 +102,8 @@ fn single_gpu_packs_without_tensor_split() {
 
     assert_eq!(
         packed.args.ngl,
-        Some(10),
-        "every layer should land on the single GPU"
+        Some(11),
+        "every layer and the output layer should land on the single GPU"
     );
     assert!(
         packed.args.tensor_split.is_none(),
@@ -268,7 +268,7 @@ fn four_gpus_emit_tensor_split_with_one_entry_per_allowed_gpu() {
         4,
         "tensor_split must have one entry per allowed GPU even if some carry 0 layers"
     );
-    assert_eq!(split.iter().sum::<u32>(), 60);
+    assert_eq!(split.iter().sum::<u32>(), 61, "60 layers and the output");
 
     // CUDA env must list every GPU that actually got an allocation,
     // ascending.
@@ -360,10 +360,10 @@ fn three_gpus_heterogeneous_pack_small_model_on_largest_headroom() {
         .as_ref()
         .expect("tensor_split must be emitted when ≥2 GPUs are allowed");
     assert_eq!(split.len(), 3, "one entry per allowed GPU");
-    assert_eq!(split.iter().sum::<u32>(), 8);
+    assert_eq!(split.iter().sum::<u32>(), 9);
     assert_eq!(
-        split[2], 8,
-        "all 8 layers should land on GPU 2; got {split:?}"
+        split[2], 9,
+        "all 8 layers and the output should land on GPU 2; got {split:?}"
     );
 }
 
