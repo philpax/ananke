@@ -60,7 +60,14 @@ export function ListGroup({
           size="3.5"
           className={cn("mt-0.5 text-muted", !open && "-rotate-90")}
         />
-        <span className="min-w-0 flex-1 font-semibold wrap-anywhere text-body">
+        <span
+          className={cn(
+            "min-w-0 flex-1 font-semibold text-body",
+            // A sticky header stays one line high, so it fits the list's
+            // scroll padding and cannot cover the focused row.
+            nested ? "wrap-anywhere" : "truncate",
+          )}
+        >
           {ungrouped ? path : group.name}
         </span>
         <span className="shrink-0 text-xs text-muted tabular-nums">
