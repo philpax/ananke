@@ -3,12 +3,12 @@
 
 use ananke_config::{
     Lifecycle,
-    validate::{DEFAULT_SERVICE_PRIORITY, DeviceSlot},
+    validate::{DEFAULT_SERVICE_PRIORITY, DeviceSlot, RESERVED_SERVICE_NAME_PREFIX},
 };
-use ananke_placement::{KillHandle, ServiceRegistry};
+use ananke_placement::{KillHandle, ServiceRegistry, devices::DeviceSnapshot};
 use smol_str::SmolStr;
 
-use crate::AllocationTable;
+use crate::{AllocationTable, balloon::pledge::pledged_slot};
 
 /// Outcome of the contention resolver's peer pick.
 #[derive(Debug, PartialEq, Eq)]
@@ -30,12 +30,14 @@ pub(crate) enum ContentionAction {
 const OVERCOMMIT_MARGIN_BYTES: u64 = 512 * 1024 * 1024;
 
 /// The pledges that will still stand once every drain in progress has
-/// finished: those of services not on their way out.
+/// finished: those of manual reservations, and of services not on their way
+/// out.
 ///
-/// A service that is leaving stays in the table until its process is gone.
-/// Counting it would find contention in memory that is about to be free, and
-/// kill a second service over it. A service without a registry entry was
-/// removed from the config and is being shut down.
+/// A service that is leaving stays in the table until its process is gone,
+/// with what its evictor did not take over of its pledge. Counting that would
+/// find contention in memory that is about to be free, and kill a second
+/// service over it. A service without a registry entry was removed from the config
+/// and is being shut down.
 pub(crate) fn standing_pledges<T: KillHandle>(
     table: &AllocationTable,
     registry: &ServiceRegistry<T>,
@@ -43,12 +45,75 @@ pub(crate) fn standing_pledges<T: KillHandle>(
     table
         .iter()
         .filter(|(name, _)| {
-            registry
-                .get(name)
-                .is_some_and(|handle| !handle.is_draining())
+            is_manual_reservation(name)
+                || registry
+                    .get(name)
+                    .is_some_and(|handle| !handle.is_draining())
         })
         .map(|(name, row)| (name.clone(), row.clone()))
         .collect()
+}
+
+/// Whether a manual reservation holds memory on `slot`.
+pub(crate) fn is_reserved(table: &AllocationTable, slot: &DeviceSlot) -> bool {
+    reservations_on(table, slot).next().is_some()
+}
+
+/// Whether the `used_mb` that `service_name` uses on its device reach into a
+/// manual reservation there. The service that grew is the one to leave: the
+/// reservation has no supervisor and outranks every service, and the peers
+/// beside it took no more than they were given. A service that is leaving
+/// already is not told to again.
+///
+/// A peer that is stopping has its memory until it is gone, so it counts. A
+/// reservation's own victims do not: it has to wait for them anyway, and once
+/// they are gone their memory is not in the way.
+pub(crate) fn overruns_reservation<T: KillHandle>(
+    service_name: &SmolStr,
+    used_mb: u64,
+    table: &AllocationTable,
+    registry: &ServiceRegistry<T>,
+    snapshot: &DeviceSnapshot,
+) -> bool {
+    if registry
+        .get(service_name)
+        .is_none_or(|handle| handle.is_draining())
+    {
+        return false;
+    }
+    let Some(slot) = table.get(service_name).and_then(pledged_slot) else {
+        return false;
+    };
+    let Some(total_bytes) = snapshot.total_bytes(&slot) else {
+        return false;
+    };
+    let makes_room_for = |name: &SmolStr, reservation: &SmolStr| {
+        registry
+            .get(name)
+            .is_some_and(|handle| handle.leaves_for(reservation))
+    };
+    reservations_on(table, &slot).any(|reservation| {
+        let others_mb: u64 = table
+            .iter()
+            .filter(|(name, _)| *name != service_name && !makes_room_for(name, reservation))
+            .filter_map(|(_, row)| row.get(&slot))
+            .sum();
+        (others_mb + used_mb) * 1024 * 1024 > total_bytes
+    })
+}
+
+fn reservations_on<'a>(
+    table: &'a AllocationTable,
+    slot: &'a DeviceSlot,
+) -> impl Iterator<Item = &'a SmolStr> {
+    table
+        .iter()
+        .filter(|(name, row)| is_manual_reservation(name) && row.contains_key(slot))
+        .map(|(name, _)| name)
+}
+
+fn is_manual_reservation(name: &SmolStr) -> bool {
+    name.starts_with(RESERVED_SERVICE_NAME_PREFIX)
 }
 
 /// GPUs the named service holds an allocation on where the sum of all
@@ -345,6 +410,10 @@ mod tests {
         async fn fast_kill(&self, _reason: ananke_placement::DrainReason) {}
 
         fn is_draining(&self) -> bool {
+            false
+        }
+
+        fn leaves_for(&self, _claim: &SmolStr) -> bool {
             false
         }
 

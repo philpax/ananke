@@ -49,14 +49,28 @@ impl EvictionCandidate {
         }
         // Idle, tied or higher priority — protect persistent peers from
         // on-demand requesters at the tie. Two persistent peers may still
-        // displace each other (otherwise the persistent watcher deadlocks
-        // with itself when restarting after a config edit).
+        // displace each other, so an operator can restart one after a
+        // config edit even if the other took its memory meanwhile. The
+        // background watcher is held to more; see
+        // [`Self::is_evictable_by_watcher`].
         if matches!(self.lifecycle, Lifecycle::Persistent)
             && matches!(incoming_lifecycle, Lifecycle::OnDemand)
         {
             return false;
         }
         true
+    }
+
+    /// Whether the background watcher may displace this candidate to bring
+    /// back a persistent service at `incoming_priority`. This narrows
+    /// [`Self::is_evictable_by`] and never widens it.
+    ///
+    /// A persistent candidate goes only at a strictly lower priority. The
+    /// watcher brings back whatever it finds dormant, so if it could
+    /// displace an equal, two persistent services that do not fit together
+    /// would replace each other at every tick.
+    pub fn is_evictable_by_watcher(&self, incoming_priority: u8) -> bool {
+        matches!(self.lifecycle, Lifecycle::OnDemand) || self.priority < incoming_priority
     }
 }
 
@@ -687,8 +701,11 @@ mod tests {
         // Strictly higher priority still wins.
         assert!(qwen.is_evictable_by(51, Lifecycle::OnDemand));
         // Persistent vs persistent at tied priority: still evictable, so
-        // the persistent watcher can swap one persistent for another.
+        // an operator can swap one persistent for another. The watcher
+        // cannot, or the two would swap forever.
         assert!(qwen.is_evictable_by(50, Lifecycle::Persistent));
+        assert!(!qwen.is_evictable_by_watcher(50));
+        assert!(qwen.is_evictable_by_watcher(51));
     }
 
     /// `select_for_slot` must respect the persistent-protection rule:

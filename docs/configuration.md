@@ -162,7 +162,7 @@ These fields appear at the top level of every `[[service]]` block, regardless of
 Each service runs in one of two modes:
 
 - **On-Demand (Default)**: Loaded only when a request arrives. Unloaded after a configurable `idle_timeout` (default: 10m) to free up VRAM.
-- **Persistent**: Stays loaded in memory indefinitely, ensuring zero-latency startup for critical models.
+- **Persistent**: Stays loaded in memory indefinitely, ensuring zero-latency startup for critical models. A persistent service that stops is started again when there is room; to make room it evicts another persistent service only if that one has a lower `priority`. Give the service you want up the higher priority when two do not fit together.
 
 ```toml
 [[service]]
@@ -274,6 +274,8 @@ min_reserve_gb = 2.0         # dynamic: minimum reservation in GiB
 max_reserve_gb = 12.0        # dynamic: maximum reservation in GiB
 min_borrower_runtime = "60s" # dynamic: balloon resolver grace period
 ```
+
+A dynamic service's pledge follows the memory it is seen to use, sampled every two seconds. If it grows past the room left beside a manual reservation, on a GPU or in host RAM, ananke stops that service rather than any other. This is reactive: nothing prevents the process from allocating, so it can hold part of the reserved memory until the next sample catches it and the stop completes. What counts is the memory the service uses. Its pledge ignores a change of less than 5 % or 256 MiB, whichever is larger, so the service can use a little more than it has pledged, and a reservation for all the memory that is left beside the pledges can stop it. Only dynamic services are watched: a `static` service that uses more than its `reserve_gb` is not noticed.
 
 **Eviction**: When VRAM is exhausted, ananke uses a priority-based eviction system. Higher priority services can displace dormant on-demand services.
 

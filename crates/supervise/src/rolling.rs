@@ -22,8 +22,7 @@ use crate::RunLoop;
 
 impl RunLoop {
     /// Stash what the drain-time rolling update will need from the placement
-    /// just committed. Called by `commit_reservation`, once the start has its
-    /// memory.
+    /// just committed. Called by `make_room`, once the start has its memory.
     ///
     /// Reads the inputs off `packed_for_spawn`, which the estimator path has
     /// just filled in. A `placement_override` service leaves it `None` and a

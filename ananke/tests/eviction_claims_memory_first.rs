@@ -730,3 +730,240 @@ async fn waiting_for_an_evictor_and_its_victim_costs_no_grace() {
     next.await.unwrap().unwrap();
     card.finish(&["next"]).await;
 }
+
+/// Reserve `gib` GiB of GPU 0 without waiting for the evictions.
+async fn reserve(card: &Card, gib: u64) -> i64 {
+    let request = serde_json::json!({ "devices": { "gpu:0": gib * GIB }, "wait": false });
+    let request = serde_json::from_value(request).unwrap();
+    let placed = ananke::reservations::create(&card.h.state, request).await;
+    placed.unwrap().reservation.id
+}
+
+/// A reservation that is removed gives its victims their pledges back while
+/// they are still stopping. It may have covered more than it took, for a
+/// dynamic victim to grow into, and has to withdraw all of that: the victim's
+/// pledge follows its use, less what is still said to be covered.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_dynamic_victim_is_pledged_in_full_again_once_a_reservation_is_removed() {
+    let card = Card::new(vec![]).await;
+    card.add_dynamic("comfy", 2, 20, 40).await;
+    card.start("comfy").await;
+    card.observe("comfy", 10).await;
+    let busy = card.keep_busy("comfy");
+    let id = reserve(&card, 16).await;
+    card.observe("comfy", 12).await;
+    assert_eq!(card.pledged_gib("comfy"), 0, "12 GiB, within the 16");
+
+    ananke::reservations::remove(&card.h.state, id)
+        .await
+        .unwrap();
+    assert_eq!(card.pledged_gib("comfy"), 10, "what was taken is back");
+    card.observe("comfy", 14).await;
+    assert_eq!(card.pledged_gib("comfy"), 14, "and nothing covers the rest");
+
+    drop(busy);
+    wait_until("comfy to be gone", || !card.holds("comfy")).await;
+    card.finish(&[]).await;
+}
+
+/// Removing one of two reservations that evict the same service leaves the
+/// other's cover alone.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_victim_stays_covered_by_the_reservation_that_remains() {
+    let card = Card::new(vec![]).await;
+    card.add_dynamic("comfy", 2, 20, 40).await;
+    card.start("comfy").await;
+    card.observe("comfy", 18).await;
+    let busy = card.keep_busy("comfy");
+    let first = reserve(&card, 8).await;
+    let second = reserve(&card, 8).await;
+    assert_eq!(card.pledged_gib("comfy"), 2);
+
+    ananke::reservations::remove(&card.h.state, first)
+        .await
+        .unwrap();
+    card.observe("comfy", 18).await;
+    assert_eq!(card.pledged_gib("comfy"), 10, "8 of 18 GiB are covered");
+
+    ananke::reservations::remove(&card.h.state, second)
+        .await
+        .unwrap();
+    card.observe("comfy", 18).await;
+    assert_eq!(card.pledged_gib("comfy"), 18);
+
+    drop(busy);
+    wait_until("comfy to be gone", || !card.holds("comfy")).await;
+    card.finish(&[]).await;
+}
+
+/// A start that is making room has no run yet, but its pledge stands for what
+/// its victim still uses. It keeps that pledge when a reservation evicts it, so
+/// removing the reservation leaves the victim's memory spoken for.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_evicted_while_making_room_keeps_its_victims_memory_pledged() {
+    let card = Card::new(vec![
+        service("victim", 14, 40),
+        service("starter", 14, 60),
+        service("newcomer", 20, 50),
+    ])
+    .await;
+    card.start("victim").await;
+    let busy = card.keep_busy("victim");
+    let starter = card.request("starter").await;
+    assert_eq!(
+        card.pledged_gib("victim"),
+        0,
+        "`starter` took all of it over"
+    );
+
+    let id = reserve(&card, 20).await;
+    assert_eq!(card.pledged_gib("starter"), 14);
+    ananke::reservations::remove(&card.h.state, id)
+        .await
+        .unwrap();
+    assert_eq!(card.pledged_gib("starter"), 14);
+
+    // The devices were last sampled before `victim` filled its memory, so
+    // only the pledges can show that `newcomer` does not fit.
+    *card.h.state.snapshot.write() = snapshot_with_used(0);
+    let newcomer = card.request("newcomer").await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_ne!(card.state_of("newcomer"), ServiceState::Running);
+
+    drop(busy);
+    starter.await.unwrap().unwrap_err();
+    wait_until("the evictions to end", || {
+        !card.holds("victim") && !card.holds("starter")
+    })
+    .await;
+    if newcomer.await.unwrap().is_err() {
+        card.start("newcomer").await;
+    }
+    card.finish(&["newcomer"]).await;
+}
+
+/// A service that a reservation evicts is on its way out for that reservation,
+/// so another may grow into what will be left beside the two of them.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn growth_beside_a_reservation_does_not_wait_for_its_victim() {
+    let card = Card::new(vec![service("victim", 18, 40)]).await;
+    card.add_dynamic("comfy", 2, 20, 50).await;
+    card.start("victim").await;
+    card.start("comfy").await;
+    card.observe("comfy", 2).await;
+    let busy = card.keep_busy("victim");
+    let id = reserve(&card, 10).await;
+    wait_until("the victim to drain", || {
+        card.state_of("victim") == ServiceState::Draining
+    })
+    .await;
+    assert_eq!(card.pledged_gib("victim"), 8, "10 of 18 GiB are taken over");
+
+    card.observe("comfy", 14).await;
+    assert_eq!(card.state_of("comfy"), ServiceState::Running);
+    drop(busy);
+    wait_until("the victim to be gone", || !card.holds("victim")).await;
+    card.observe("comfy", 14).await;
+    assert_eq!(card.state_of("comfy"), ServiceState::Running);
+
+    card.observe("comfy", 15).await;
+    wait_until("comfy to be stopped", || !card.holds("comfy")).await;
+    ananke::reservations::remove(&card.h.state, id)
+        .await
+        .unwrap();
+    card.finish(&[]).await;
+}
+
+/// A queued start waits for an eviction only if it can help. A reservation
+/// placed meanwhile can take the memory that made the wait worthwhile.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_reservation_that_takes_what_a_queued_start_waits_for_ends_the_wait() {
+    let card = Card::new(vec![
+        service("victim", 10, 40),
+        service("evictor", 16, 60),
+        service("next", 12, 60),
+    ])
+    .await;
+    card.start("victim").await;
+    let busy = card.keep_busy("victim");
+    let evictor = card.request("evictor").await;
+    let next = card.request("next").await;
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert!(
+        !next.is_finished(),
+        "`evictor` can be evicted once it is up"
+    );
+
+    let id = reserve(&card, 20).await;
+    let refused = tokio::time::timeout(Duration::from_secs(1), next)
+        .await
+        .expect("nothing is left to wait for")
+        .unwrap()
+        .unwrap_err();
+    assert!(refused.contains("weights do not fit"), "{refused}");
+
+    drop(busy);
+    evictor.await.unwrap().unwrap_err();
+    ananke::reservations::remove(&card.h.state, id)
+        .await
+        .unwrap();
+    card.finish(&[]).await;
+}
+
+/// The other way round: `busy` still is, but once the reservation is gone it
+/// no longer stands in the way.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_queued_start_is_served_once_a_reservation_is_removed() {
+    let card = Card::new(vec![service("busy", 8, 60), service("next", 10, 60)]).await;
+    card.start("busy").await;
+    let busy = card.keep_busy("busy");
+    let id = reserve(&card, 12).await;
+    let next = card.request("next").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!next.is_finished());
+
+    ananke::reservations::remove(&card.h.state, id)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(1), next)
+        .await
+        .expect("there is room beside `busy`")
+        .unwrap()
+        .unwrap();
+    drop(busy);
+    card.finish(&["busy", "next"]).await;
+}
+
+/// `late` fits beside the reservation once the service evicted for it is gone.
+/// Nobody it could wait for is making room, so it is told within the grace what
+/// it waits for, unless it outranks that service and may evict it as well.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_does_not_outwait_the_grace_for_a_reservations_victim() {
+    for (priority, outranks) in [(40, false), (60, true)] {
+        let card = Card::new(vec![
+            service("victim", 20, 40),
+            service("late", 8, priority),
+        ])
+        .await;
+        card.start("victim").await;
+        let busy = card.keep_busy("victim");
+        let id = reserve(&card, 14).await;
+        let late = card.request("late").await;
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert_eq!(late.is_finished(), !outranks, "priority {priority}");
+        drop(busy);
+        if outranks {
+            late.await.unwrap().unwrap();
+        } else {
+            let refused = late.await.unwrap().unwrap_err();
+            assert!(refused.contains("Blocked"), "{refused}");
+            assert!(refused.contains("victim"), "{refused}");
+            wait_until("the victim to be gone", || !card.holds("victim")).await;
+            card.start("late").await;
+        }
+        ananke::reservations::remove(&card.h.state, id)
+            .await
+            .unwrap();
+        card.finish(&["late"]).await;
+    }
+}
