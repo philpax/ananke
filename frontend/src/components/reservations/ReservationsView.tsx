@@ -35,6 +35,7 @@ import { NewReservation } from "./NewReservation.tsx";
 import {
   deviceBudgets,
   deviceEntries,
+  ignoreHeldEnter,
   nearestRow,
   type DeviceBudget,
 } from "./reservations.ts";
@@ -69,6 +70,7 @@ export function ReservationsView() {
               tone="primary"
               icon="plus"
               autoFocus={formWasOpen}
+              onKeyDown={ignoreHeldEnter}
               onClick={() => {
                 setPlaced(null);
                 setFormOpen(true);
@@ -306,14 +308,13 @@ function ManualRow({
           // Disabling it would drop the focus, which has to stay here if the
           // removal fails.
           aria-disabled={remove.isPending}
-          onClick={() => {
-            if (!remove.isPending) remove.mutate(reservation.id);
+          onClick={(e) => {
+            // The next row slides under the pointer, where the second click
+            // of a double-click would remove it as well.
+            if (e.detail > 1 || remove.isPending) return;
+            remove.mutate(reservation.id);
           }}
-          // The next row's button gets the focus after this one, and must not
-          // be pressed by an Enter that is still held down.
-          onKeyDown={(e) => {
-            if (e.repeat) e.preventDefault();
-          }}
+          onKeyDown={ignoreHeldEnter}
           onFocus={onFocus}
           onBlur={onBlur}
           aria-label={t("reservations.removeNamed", { name })}

@@ -237,7 +237,36 @@ describe("ReservationsView", () => {
       const held = { key: "Enter", repeat: true };
       expect(fireEvent.keyDown(remove(1), { key: "Enter" })).toBe(true);
       expect(fireEvent.keyDown(remove(1), held)).toBe(false);
+      expect(fireEvent.keyDown(remove(1), { ...held, key: "Tab" })).toBe(true);
     });
+
+    it("ignores the rest of a double-click, which hits the next one", async () => {
+      const view = await renderView(without());
+      answer("DELETE", 204, null);
+      const clickOn = (id: number, detail: number) =>
+        act(async () => {
+          fireEvent.click(remove(id), { detail });
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      await clickOn(1, 1);
+      await setReservations(view, without(1));
+      await clickOn(2, 2);
+      expect(sent("DELETE")).toBe(1);
+
+      await clickOn(2, 1);
+      expect(sent("DELETE")).toBe(2);
+      await setReservations(view, without(1, 2));
+      // A key or a screen reader.
+      await clickOn(3, 0);
+      expect(sent("DELETE")).toBe(3);
+    });
+  });
+
+  it("does not open the form again while Enter is held down", async () => {
+    await renderView();
+    const open = screen.getByRole("button", { name: "New reservation" });
+    expect(fireEvent.keyDown(open, { key: "Enter" })).toBe(true);
+    expect(fireEvent.keyDown(open, { key: "Enter", repeat: true })).toBe(false);
   });
 
   it("moves the focus to the list when a reservation is removed", async () => {
@@ -323,6 +352,16 @@ describe("ReservationsView", () => {
       expect(reserve()).toHaveAttribute("aria-disabled", "true");
       await click("Reserving…");
       expect(sent("POST")).toBe(1);
+    });
+
+    it("is not asked again while Enter is held down", async () => {
+      await open("20");
+      const held = { key: "Enter", repeat: true };
+      for (const el of [amount(), reserve()]) {
+        expect(fireEvent.keyDown(el, { key: "Enter" })).toBe(true);
+        expect(fireEvent.keyDown(el, held)).toBe(false);
+      }
+      expect(fireEvent.keyDown(amount(), { ...held, key: "1" })).toBe(true);
     });
 
     it("can be asked again, and the last answer goes away", async () => {

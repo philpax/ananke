@@ -3,6 +3,8 @@
 // text fields into a request. Kept apart from the view so both are testable
 // without a render.
 
+import type { KeyboardEvent } from "react";
+
 import type {
   CreateReservationRequest,
   DeviceSummary,
@@ -113,4 +115,11 @@ export function deviceEntries(
   devices: Readonly<Record<string, number>>,
 ): [string, number][] {
   return Object.entries(devices).sort(([a], [b]) => a.localeCompare(b));
+}
+
+/// For `onKeyDown`: an Enter that is held down presses once. What it pressed
+/// can hand the focus on, and the repeats would press whatever comes next, or
+/// send a form again each time it is refused.
+export function ignoreHeldEnter(e: KeyboardEvent): void {
+  if (e.key === "Enter" && e.repeat) e.preventDefault();
 }

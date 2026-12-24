@@ -15,6 +15,7 @@ import { Panel } from "../ui/layout/Panel.tsx";
 import {
   EMPTY_FORM,
   formRequest,
+  ignoreHeldEnter,
   type DeviceBudget,
   type FormProblem,
   type ReservationForm,
@@ -78,7 +79,11 @@ export function NewReservation({
 
   return (
     <Panel heading={t("reservations.newTitle")}>
-      <form onSubmit={submit} className="flex flex-col gap-4">
+      <form
+        onSubmit={submit}
+        onKeyDown={ignoreHeldEnter}
+        className="flex flex-col gap-4"
+      >
         <label className="flex min-w-0 flex-col gap-1 text-sm text-body">
           {t("reservations.label")}
           <TextInput
