@@ -1,7 +1,7 @@
 //! Validate the `llama-cpp`-template body of a service: model paths, runtime
 //! flavour, KV cache settings, split mode, and the launcher template.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use ananke_errors::ExpectedError;
 use smol_str::SmolStr;
@@ -165,6 +165,21 @@ pub(crate) fn validate_llama_cpp(
         })?),
     };
 
+    if let Some(cap) = lc.ctx_checkpoints
+        && i32::try_from(cap).is_err()
+    {
+        return Err(fail(format!(
+            "service {name}: ctx_checkpoints={cap} is too large \
+             (llama.cpp reads it as a signed 32-bit integer, at most {})",
+            i32::MAX
+        )));
+    }
+    let ctx_checkpoints = lc.ctx_checkpoints.or_else(|| {
+        let default_applies =
+            runtime.fork() == Runtime::Mainline && !sets_ctx_checkpoints_elsewhere(lc);
+        default_applies.then_some(RawLlamaCppService::DEFAULT_CTX_CHECKPOINTS)
+    });
+
     Ok(LlamaCppConfig {
         runtime,
         model,
@@ -184,6 +199,7 @@ pub(crate) fn validate_llama_cpp(
         kv_unified: lc.kv_unified,
         cache_idle_slots: lc.cache_idle_slots,
         cache_ram_mb: lc.cache_ram_mb,
+        ctx_checkpoints,
         metrics: lc.metrics,
         slots: lc.slots,
         batch_size: lc.batch_size,
@@ -199,6 +215,26 @@ pub(crate) fn validate_llama_cpp(
         binary,
         launcher,
     })
+}
+
+/// Whether the operator already sets the checkpoint cap where a flag from ananke
+/// would override it: in the environment, or in the launcher's own argv. A
+/// launcher entry may hold a whole shell command, so it is searched rather than
+/// compared.
+fn sets_ctx_checkpoints_elsewhere(lc: &RawLlamaCppService) -> bool {
+    let variable = flags::ctx_checkpoints::ENV;
+    let in_env = |env: &Option<BTreeMap<String, String>>| {
+        env.as_ref().is_some_and(|env| env.contains_key(variable))
+    };
+    let in_container = lc.container.as_ref().is_some_and(|container| {
+        let mut passed = container.env_passthrough.iter().flatten();
+        in_env(&container.env) || passed.any(|name| name == variable)
+    });
+    let in_launcher = lc.launcher.iter().flatten().any(|entry| {
+        let mut names = flags::ctx_checkpoints::FLAGS.iter().chain([&variable]);
+        names.any(|name| entry.contains(name))
+    });
+    in_env(&lc.common.env) || in_container || in_launcher
 }
 
 #[cfg(test)]
@@ -278,6 +314,74 @@ lifecycle = "persistent"
         assert_eq!(lc.metrics, Some(true));
         assert_eq!(lc.slots, Some(true));
     }
+
+    #[test]
+    fn ctx_checkpoints_default_applies_to_mainline_only() {
+        let resolved = |lines: &str| {
+            let cfg = parse_and_merge(&format!(
+                r#"
+[[service]]
+name = "demo"
+template = "llama-cpp"
+model = "/m/x.gguf"
+port = 11435
+{lines}
+"#
+            ));
+            let ec = validate(&cfg).unwrap();
+            ec.services[0].llama_cpp().unwrap().ctx_checkpoints
+        };
+        let ik = r#"runtime = { kind = "ik-llama" }"#;
+        assert_eq!(resolved(""), Some(32));
+        assert_eq!(resolved("ctx_checkpoints = 0"), Some(0));
+        assert_eq!(resolved(ik), None);
+        assert_eq!(resolved(&format!("{ik}\nctx_checkpoints = 4")), Some(4));
+
+        // A flag would override each of these, so only an explicit key adds one.
+        for elsewhere in [
+            r#"env = { LLAMA_ARG_CTX_CHECKPOINTS = "8" }"#,
+            r#"container = { image = "x", container_port = 8080, env = { LLAMA_ARG_CTX_CHECKPOINTS = "8" } }"#,
+            r#"container = { image = "x", container_port = 8080, env_passthrough = ["LLAMA_ARG_CTX_CHECKPOINTS"] }"#,
+            r#"launcher = ["llama-server", "-m", "${model}", "--ctx-checkpoints", "8", "${args}"]"#,
+            r#"launcher = ["llama-server", "-m", "${model}", "-ctxcp", "8", "${args}"]"#,
+            r#"launcher = ["env", "LLAMA_ARG_CTX_CHECKPOINTS=8", "llama-server", "-m", "${model}", "${args}"]"#,
+            r#"launcher = ["sh", "-c", "exec llama-server --swa-checkpoints 8 \"$@\"", "sh", "-m", "${model}", "${args}"]"#,
+        ] {
+            assert_eq!(resolved(elsewhere), None, "{elsewhere}");
+            let explicit = format!("ctx_checkpoints = 4\n{elsewhere}");
+            assert_eq!(resolved(&explicit), Some(4), "{elsewhere}");
+        }
+        for unrelated in [
+            r#"env = { LLAMA_ARG_CACHE_RAM = "0" }"#,
+            r#"container = { image = "x", container_port = 8080, env_passthrough = ["HF_TOKEN"] }"#,
+            r#"launcher = ["wrapper", "-m", "${model}", "${args}"]"#,
+        ] {
+            assert_eq!(resolved(unrelated), Some(32), "{unrelated}");
+        }
+    }
+
+    #[test]
+    fn ctx_checkpoints_must_fit_the_runtimes_integer() {
+        let validated = |cap: u32| {
+            validate(&parse_and_merge(&format!(
+                r#"
+[[service]]
+name = "demo"
+template = "llama-cpp"
+model = "/m/x.gguf"
+port = 11435
+ctx_checkpoints = {cap}
+"#
+            )))
+        };
+        assert!(validated(i32::MAX as u32).is_ok());
+        let error = validated(i32::MAX as u32 + 1).unwrap_err().to_string();
+        assert!(
+            error.contains("ctx_checkpoints=2147483648 is too large"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn n_cpu_moe_is_rejected_as_unknown_field() {
         // `n_cpu_moe` is not a config key; deny_unknown_fields surfaces it

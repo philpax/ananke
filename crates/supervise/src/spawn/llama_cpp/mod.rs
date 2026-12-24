@@ -15,7 +15,7 @@ use ananke_config::{
     validate::{LlamaCppConfig, PlacementPolicy, ServiceConfig},
 };
 use ananke_devices::{Allocation, cuda_env};
-use ananke_estimate::service_inputs::cache_ram_from_extra_args;
+use ananke_estimate::service_inputs::{cache_ram_from_extra_args, ctx_checkpoints_from_extra_args};
 use ananke_templates::{PlaceholderContext, substitute_launcher_argv};
 
 use crate::spawn::SpawnConfig;
@@ -229,6 +229,16 @@ fn render_llama_server_flags(
                 .unwrap_or(ananke_estimate::host_buffer::DEFAULT_CACHE_RAM_MB)
                 .to_string(),
         );
+    }
+    // Emitted at the default too, so the cap does not follow the build's own.
+    // `--ctx-checkpoints` is the one spelling that both forks accept. Skipped for
+    // an operator's own flag, as above; validation leaves it unset where the
+    // environment or the launcher sets the cap, and for ik unless configured.
+    if let Some(cap) = lc.ctx_checkpoints
+        && ctx_checkpoints_from_extra_args(&svc.extra_args).is_none()
+    {
+        args.push("--ctx-checkpoints".into());
+        args.push(cap.to_string());
     }
     // An embedding service needs llama-server's embeddings endpoint enabled;
     // the pooling strategy comes from the GGUF's `{arch}.pooling_type`, so

@@ -182,6 +182,7 @@ impl ModelConfig {
             flash_attn: self.flash_attn,
             kv_unified: self.kv_unified,
             cache_ram_mb: self.cache_ram_mb,
+            ctx_checkpoints: None,
         }
     }
 

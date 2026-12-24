@@ -111,6 +111,7 @@ pub fn estimator_inputs<'a>(record: &'a Record, model: &'a std::path::Path) -> E
         flash_attn: Some(f.flash_attn_on()),
         kv_unified: Some(f.kv_unified),
         cache_ram_mb: Some(f.cram),
+        ctx_checkpoints: None,
     }
 }
 

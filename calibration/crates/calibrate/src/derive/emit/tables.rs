@@ -81,10 +81,11 @@ pub(super) fn write_tables(document: &mut Document, tables: Tables<'_>) {
     if let Some(table) = tables.checkpoint {
         document.checkpoint_headroom_bytes = rates(
             "What a real prompt adds over the campaign's probe, by \
-             architecture, from llama.cpp's context checkpoints. Reserved as \
-             slop rather than charged to the correction: a service that never \
-             sees a long prompt would otherwise read as a large \
-             over-reservation and clamp unreachably.",
+             architecture, from llama.cpp's context checkpoints. Kept out of \
+             the correction: a service that never sees a long prompt would \
+             otherwise read as a large over-reservation and clamp \
+             unreachably. The estimate carries it, but the packer does not \
+             reserve it yet.",
             table.worst(),
             &table.by_key,
         );

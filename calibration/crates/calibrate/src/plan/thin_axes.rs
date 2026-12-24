@@ -307,9 +307,10 @@ pub fn checkpoint_steady(lib: &Library) -> Vec<Factors> {
 ///
 /// `checkpoint_headroom_bytes` and `per_slot_host_bytes` are both fitted from
 /// cells at ctx 32768 alone, which is the shape that has produced a wrong constant
-/// four times here. Neither is charged to the rolling correction — both are
-/// reserved as slop — so an error costs capacity rather than a failed load, but a
-/// context dependence would still be invisible.
+/// four times here. Neither is charged to the rolling correction. The per-slot cost
+/// is reserved as slop, so an error in it costs capacity rather than a failed load,
+/// and the headroom is not reserved yet. A context dependence would still be
+/// invisible in both.
 ///
 /// Checkpoint headroom needs a steady/short pair at the new context; the short
 /// halves already exist from the curve sweep, so only the steady halves are

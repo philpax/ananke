@@ -244,6 +244,7 @@ fn service_detail_roundtrips() {
             n_gpu_layers: Some(99),
             context: Some(131072),
             cache_ram_bytes: 8 * 1024 * 1024 * 1024,
+            ctx_checkpoints: Some(32),
             kv_unified: false,
             effective_context_per_slot: Some(65536),
             spec_type: None,

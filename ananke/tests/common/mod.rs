@@ -312,6 +312,7 @@ pub fn minimal_llama_service(name: &str, port: u16) -> ServiceConfig {
             kv_unified: None,
             cache_idle_slots: None,
             cache_ram_mb: None,
+            ctx_checkpoints: None,
             metrics: None,
             slots: None,
             batch_size: None,

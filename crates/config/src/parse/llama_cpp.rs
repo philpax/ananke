@@ -89,6 +89,19 @@ pub struct RawLlamaCppService {
     /// reservation with it.
     #[config_schema(default = ananke_tuning::DEFAULT_CACHE_RAM_MB)]
     pub cache_ram_mb: Option<u32>,
+    /// Maximum number of context checkpoints llama-server keeps per slot
+    /// (`--ctx-checkpoints`). A checkpoint lets a prompt be rewound rather than
+    /// reprocessed and costs host RAM, most of all on sliding-window models; `0`
+    /// disables them. Passed through explicitly, so a llama.cpp build with another
+    /// default does not change the cap. The default is not passed to a service that
+    /// sets `LLAMA_ARG_CTX_CHECKPOINTS` in `env`, `container.env`, or
+    /// `container.env_passthrough`, or that sets either in its `launcher`. It does
+    /// override that variable in the daemon's own environment, which a native
+    /// service inherits; set this key instead. The `ik-llama` runtime is only
+    /// passed a value that is set here, because its builds from before March 2026
+    /// reject the flag.
+    #[config_schema(default = 32, doc_default = "`32`; none on `ik-llama`")]
+    pub ctx_checkpoints: Option<u32>,
     /// Expose llama-server's Prometheus `/metrics` endpoint. The generation-stall
     /// watchdog needs it and passes `--metrics` automatically while active; an
     /// explicit `metrics = false` suppresses the flag and disables that watchdog.

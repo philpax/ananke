@@ -87,6 +87,9 @@ pub struct EstimatorInputs<'a> {
     /// means llama.cpp's 8192 MiB default — which is charged either way,
     /// since the runtime will fill up to whatever the cap is.
     pub cache_ram_mb: Option<u32>,
+    /// Cap on the context checkpoints each slot keeps (`--ctx-checkpoints`).
+    /// Absent means the runtime's default, 32 on current builds of both forks.
+    pub ctx_checkpoints: Option<u32>,
 }
 
 impl<'a> EstimatorInputs<'a> {
@@ -121,6 +124,7 @@ impl<'a> EstimatorInputs<'a> {
             kv_unified: None,
             fork: Fork::Mainline,
             cache_ram_mb: None,
+            ctx_checkpoints: None,
         }
     }
 
@@ -174,6 +178,7 @@ impl<'a> EstimatorInputs<'a> {
         self.flash_attn.hash(&mut hasher);
         self.kv_unified.hash(&mut hasher);
         self.cache_ram_mb.hash(&mut hasher);
+        self.ctx_checkpoints.hash(&mut hasher);
         self.visible_devices.hash(&mut hasher);
         self.host_resident_experts.hash(&mut hasher);
         self.split_mode.hash(&mut hasher);
@@ -408,8 +413,9 @@ pub struct Mtp {
 /// — a fully GPU-offloaded model pays these too.
 ///
 /// Only [`Self::overhead_bytes`] is a *prediction*; the rest are caps the
-/// runtime fills with use rather than at load, so the packer charges them as
-/// slop and the rolling correction never divides an observation by them.
+/// runtime fills with use rather than at load, so the rolling correction never
+/// divides an observation by them. The packer charges them as slop, except for
+/// [`Self::checkpoint_bytes`], which it does not charge yet.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HostBytes {
     /// Host bytes the runtime is predicted to hold that are neither weights
@@ -497,6 +503,16 @@ mod tests {
         let a = baseline();
         let b = EstimatorInputs {
             worst_graph_tokens: Some(2048),
+            ..a.clone()
+        };
+        assert_ne!(a.config_fingerprint(), b.config_fingerprint());
+    }
+
+    #[test]
+    fn fingerprint_distinguishes_ctx_checkpoints() {
+        let a = baseline();
+        let b = EstimatorInputs {
+            ctx_checkpoints: Some(0),
             ..a.clone()
         };
         assert_ne!(a.config_fingerprint(), b.config_fingerprint());

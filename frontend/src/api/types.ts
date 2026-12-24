@@ -1842,6 +1842,13 @@ export interface components {
        */
       context?: number | null;
       /**
+       * Format: int32
+       * @description The context checkpoints kept per slot (`--ctx-checkpoints`), resolved
+       *     the way the launch command resolves it. Zero when they are disabled,
+       *     absent when the launch command does not set it.
+       */
+      ctx_checkpoints?: number | null;
+      /**
        * @description Draft model file name (not full path), when a separate draft
        *     GGUF is configured.
        */
