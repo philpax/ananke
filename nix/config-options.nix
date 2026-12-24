@@ -74,8 +74,8 @@ let
     generation_stall = optional (types.either types.bool RawGenerationStallSettings) "Generation-stall watchdog. Polls the child's `/metrics` progress counters and restarts when they stay flat while requests are in flight — the wedge `ttft_stall` cannot see, because non-streaming requests give the proxy nothing to watch. Needs the child's `--metrics` endpoint.";
     spec_collapse = optional (types.either types.bool RawSpecCollapseSettings) "Speculative-decoding collapse watchdog. Fires when a run that previously accepted draft tokens stops accepting any across a full window of drafting requests, which indicates corrupted inference state (e.g. all-NaN logits) that still returns HTTP 200 and is invisible to the other watchdogs. On by default only when `spec_type` is set; an explicit per-service enable without `spec_type` is rejected.";
     min_uptime = optional string "Minimum uptime a fresh run must reach before an error-rate, generation-stall, or spec-collapse restart may fire — the anti-flap cooldown.";
-    max_restarts = optional types.ints.u32 "Watchdog restarts (error-rate, stall, generation-stall, and spec-collapse) tolerated within `flap_window` before the service is disabled with reason `auto_restart_loop` instead of restarted again. Periodic restarts are intentional and do not count toward this cap.";
-    flap_window = optional string "Sliding window over which `max_restarts` is counted.";
+    max_restarts = optional types.ints.u32 "Watchdog restarts (error-rate, stall, generation-stall, and spec-collapse) tolerated within `flap_window` before the service is disabled with reason `auto_restart_loop` instead of restarted again. Periodic restarts are intentional and do not count toward this cap. Also how many starts may fail within `flap_window` before the service is disabled, counted separately (see Failed starts).";
+    flap_window = optional string "Sliding window over which restarts and failed starts are counted.";
   };
   RawContainerConfig = table {
     runtime = optional string "Container runtime to drive. One of `\"docker\"`, `\"podman\"`.";
@@ -116,7 +116,7 @@ let
   };
   RawHealth = table {
     http = optional string "HTTP path to probe for readiness. Set to `\"\"` (empty string) to disable the health check entirely - the service transitions to Running immediately after spawn, with no readiness probe.";
-    timeout = optional string "Per-probe timeout before a health check fails.";
+    timeout = optional string "How long a start may take to pass its health check before it counts as failed (see Failed starts).";
     probe_interval = optional string "Cadence between health probes.";
   };
   RawOpenAiProxy = table {

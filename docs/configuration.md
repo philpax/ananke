@@ -257,7 +257,7 @@ When `[service.health]` is absent, the default `http` is `/v1/models`. Disabling
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `http` | string | `/v1/models` | HTTP path to probe for readiness. Set to `""` (empty string) to disable the health check entirely - the service transitions to Running immediately after spawn, with no readiness probe. |
-| `timeout` | duration string | `3m` | Per-probe timeout before a health check fails. |
+| `timeout` | duration string | `3m` | How long a start may take to pass its health check before it counts as failed (see [Failed starts](#failed-starts)). |
 | `probe_interval` | duration string | `5s` | Cadence between health probes. |
 
 ### Resource Allocation
@@ -479,8 +479,8 @@ The block is resolved as a **whole unit**: a service that sets any `auto_restart
 | `generation_stall` | bool or table | on for `llama-cpp` services, off for `command` services | Generation-stall watchdog. Polls the child's `/metrics` progress counters and restarts when they stay flat while requests are in flight — the wedge `ttft_stall` cannot see, because non-streaming requests give the proxy nothing to watch. Needs the child's `--metrics` endpoint. |
 | `spec_collapse` | bool or table | on when `spec_type` is set, otherwise off | Speculative-decoding collapse watchdog. Fires when a run that previously accepted draft tokens stops accepting any across a full window of drafting requests, which indicates corrupted inference state (e.g. all-NaN logits) that still returns HTTP 200 and is invisible to the other watchdogs. On by default only when `spec_type` is set; an explicit per-service enable without `spec_type` is rejected. |
 | `min_uptime` | duration string | `5m` | Minimum uptime a fresh run must reach before an error-rate, generation-stall, or spec-collapse restart may fire — the anti-flap cooldown. |
-| `max_restarts` | u32 | `3` | Watchdog restarts (error-rate, stall, generation-stall, and spec-collapse) tolerated within `flap_window` before the service is disabled with reason `auto_restart_loop` instead of restarted again. Periodic restarts are intentional and do not count toward this cap. |
-| `flap_window` | duration string | `30m` | Sliding window over which `max_restarts` is counted. |
+| `max_restarts` | u32 | `3` | Watchdog restarts (error-rate, stall, generation-stall, and spec-collapse) tolerated within `flap_window` before the service is disabled with reason `auto_restart_loop` instead of restarted again. Periodic restarts are intentional and do not count toward this cap. Also how many starts may fail within `flap_window` before the service is disabled, counted separately (see [Failed starts](#failed-starts)). |
+| `flap_window` | duration string | `30m` | Sliding window over which restarts and failed starts are counted. |
 
 `[service.auto_restart.error_rate]` fields:
 
@@ -537,6 +537,18 @@ The trip condition requires a collapse, not just absence: the run must have acce
 | `poll_interval` | duration string | `30s` | How often the watchdog queries the metrics store. |
 
 When a trigger fires, the service drains (SIGTERM with grace, then SIGKILL) and returns to `Idle`; the normal ensure path respawns it — on the next request for an on-demand service, or within a few seconds for a persistent one. An auto-restart emits an `auto_restarted` event on the daemon event stream (see [the API guide](api.md)) and is persisted to the daemon's store, so the recent history is visible after the fact in the service detail view (web UI and `anankectl show`) even when nothing was listening at firing time.
+
+### Failed starts
+
+A start fails when the model file cannot be read or estimated, when the process or container cannot be launched, when it exits before its health check passes, when the health check does not pass within `health.timeout`, or when the process is OOM-killed shortly after spawning. Stopping, evicting, or disabling a service while it starts is not a failure, and neither is a lack of free memory.
+
+A failed start does not disable the service at once, because the cause may pass: a cold disk, a busy CPU, or a GPU that needs a moment. The next request starts it again. A process that died waits a few seconds first, longer each time. A persistent service is started again in the background after 30 seconds, and then after 5 minutes, without waiting for a request.
+
+A service is disabled once `max_restarts` starts have failed within `flap_window`: three within 30 minutes by default. Both are fields of its [`auto_restart`](#auto-restart) block, which count failed starts apart from auto-restarts, and apply even if every trigger is off. A start that works does not reset the count. Enabling the service does.
+
+A process that exits within 10 seconds after its health check timed out is reported by how it exited, which says more than the timeout does.
+
+The reason for a failure is in the service detail, in the web UI's events, in `anankectl show`, and at the end of the run's own log, on the `daemon` stream: `anankectl logs <service>` shows it right after the last line the process wrote. A crash while the service is running is reported in the same places, but does not count as a failed start.
 
 ## Templates
 
@@ -1037,7 +1049,7 @@ An orphan is therefore a capacity problem until reconciliation clears it, not a 
 
 #### Logs
 
-Neither `docker logs` nor `podman logs` documents a stream framing that survives the CLI boundary, so container output is stored and served as a single `combined` stream rather than being mislabelled as stdout. Host processes are unaffected and keep their split `stdout`/`stderr`. Filtering for `both` includes combined lines; asking for `stdout` or `stderr` will not match a container's output.
+Neither `docker logs` nor `podman logs` documents a stream framing that survives the CLI boundary, so container output is stored and served as a single `combined` stream rather than being mislabelled as stdout. Host processes are unaffected and keep their split `stdout`/`stderr`. Without a stream filter, combined lines are included; asking for `stdout` or `stderr` will not match a container's output.
 
 #### A containerized llama.cpp service
 

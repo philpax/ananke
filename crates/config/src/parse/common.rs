@@ -194,7 +194,8 @@ pub struct RawHealth {
     /// spawn, with no readiness probe.
     #[config_schema(default = "/v1/models")]
     pub http: Option<String>,
-    /// Per-probe timeout before a health check fails.
+    /// How long a start may take to pass its health check before it counts as
+    /// failed (see [Failed starts](#failed-starts)).
     #[config_schema(duration, default = crate::docs::DEFAULT_HEALTH_TIMEOUT_MS)]
     pub timeout: Option<String>,
     /// Cadence between health probes.

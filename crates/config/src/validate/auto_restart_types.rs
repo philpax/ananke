@@ -42,7 +42,8 @@ pub struct AutoRestartSettings {
     /// auto-restart may fire.
     pub min_uptime_ms: u64,
     /// Auto-restarts tolerated within [`Self::flap_window_ms`] before the
-    /// service is disabled with `AutoRestartLoop`.
+    /// service is disabled with `AutoRestartLoop`. Also how many starts may
+    /// fail within the window before it is disabled, counted separately.
     pub max_restarts: u32,
     /// Sliding window over which [`Self::max_restarts`] is counted.
     pub flap_window_ms: u64,
