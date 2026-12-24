@@ -309,16 +309,25 @@ impl ConfigManager {
 /// The renames that a reload brings about: those that it declares, and those
 /// that follow from an earlier one that it no longer declares.
 ///
+/// A rename that the config declared already is a new one if the service under
+/// its old name has left the config or been renamed onto: `migrate_from` then
+/// refers to another service than before.
+///
 /// Taking back `old` -> `new` leaves the service that was `new` to whichever
 /// service now has the name `old` or is renamed from it: the edit was undone,
 /// or the new name corrected. That holds for a service that the edit adds, or
 /// redefines while removing `new`. Dropping `migrate_from` from a service that
 /// stays, or removing the service, takes nothing back.
 fn renames_of_reload(previous: &Declared<'_>, next: &Declared<'_>) -> Vec<Migration> {
-    let declared = next
-        .renames
-        .iter()
-        .filter(|m| !previous.renames.contains(m));
+    // From sources to dependents, to see which old names have changed hands.
+    let mut declared: Vec<&Migration> = Vec::new();
+    for m in next.renames.iter().rev() {
+        let left = previous.has(&m.old_name) && !next.has(&m.old_name);
+        let renamed_onto = declared.iter().any(|d| d.new_name == m.old_name);
+        if !previous.renames.contains(m) || left || renamed_onto {
+            declared.insert(0, m);
+        }
+    }
     // Undoing renames undoes their order too.
     let taken_back = previous
         .renames
@@ -330,10 +339,7 @@ fn renames_of_reload(previous: &Declared<'_>, next: &Declared<'_>) -> Vec<Migrat
             .services
             .iter()
             .map(|s| &s.name)
-            .filter(|name| match next.origin(name) {
-                Some(origin) => *origin == m.old_name,
-                None => **name == m.old_name,
-            })
+            .filter(|name| **name == m.old_name || next.origin(name) == Some(&m.old_name))
             .filter(|name| {
                 let redefined = previous.origin(name) != next.origin(name);
                 !previous.has(name) || (redefined && !next.has(&m.new_name))
@@ -343,7 +349,13 @@ fn renames_of_reload(previous: &Declared<'_>, next: &Declared<'_>) -> Vec<Migrat
                 new_name: name.clone(),
             })
     });
-    declared.cloned().chain(implied).collect()
+    let mut brought: Vec<_> = declared.into_iter().cloned().collect();
+    for rename in implied {
+        if !brought.contains(&rename) {
+            brought.push(rename);
+        }
+    }
+    brought
 }
 
 /// A config with the renames that it declares.
@@ -520,6 +532,11 @@ lifecycle = "on_demand"
             ("a", "b<a", "a>b"),
             // Declared before, so not new.
             ("b<a", "b<a c", ""),
+            ("c<a a<b", "c<a a<b d", ""),
+            // Declared before, but the old name has changed hands since: a
+            // second promotion, and a service that leaves the old name free.
+            ("c<a a<b b", "c<a a<b", "a>c b>a"),
+            ("b<a a", "b<a", "a>b"),
             // A promotion, and back. `b<a` could also be a correction of `c<a`,
             // so what was `c` counts as both.
             ("a b", "c<a a<b", "a>c b>a"),
@@ -529,6 +546,8 @@ lifecycle = "on_demand"
             ("b<a", "c<a", "a>c b>c"),
             ("b<a a", "c<a a", "a>c b>c"),
             ("c<a a<b", "a b", "a>b c>a"),
+            // The second of two renames, back to the first.
+            ("c<b", "b<a", "a>b c>b"),
             // Nothing is taken back by tidying up, or by a removal.
             ("b<a", "b", ""),
             ("c<a a<b", "c a", ""),
