@@ -1,11 +1,13 @@
-//! Pre-bucketed time-series queries over `request_metrics` for the
-//! `/api/metrics` endpoint. The write and retention side lives in the
+//! Pre-bucketed time-series queries over `request_metrics` and
+//! `rejected_requests` for the `/api/metrics` endpoint. The write and retention side lives in the
 //! sibling `metrics` module.
+
+use std::collections::BTreeMap;
 
 use ananke_errors::ExpectedError;
 use rusqlite::params;
 
-use crate::Database;
+use crate::{Database, rejections::RejectedBucket};
 
 impl Database {
     /// Query aggregated request metrics for the JSON `/api/metrics` endpoint.
@@ -13,6 +15,20 @@ impl Database {
     /// Each bucket is scoped to a single service so the frontend can distinguish
     /// per-service contributions when no service filter is given.
     pub async fn query_request_metrics(
+        &self,
+        service_id: Option<i64>,
+        since_ms: i64,
+        until_ms: i64,
+        bucket_ms: i64,
+    ) -> Result<Vec<MetricBucket>, ExpectedError> {
+        let answered = self.answered_buckets(service_id, since_ms, until_ms, bucket_ms)?;
+        let rejected = self.rejected_buckets(service_id, since_ms, until_ms, bucket_ms)?;
+        Ok(with_rejections(answered, rejected))
+    }
+
+    /// The part of [`Self::query_request_metrics`] that is about requests the
+    /// service answered.
+    fn answered_buckets(
         &self,
         service_id: Option<i64>,
         since_ms: i64,
@@ -64,8 +80,7 @@ impl Database {
                                   THEN COALESCE(rm.completion_tokens, 0)
                                   ELSE 0 END), 0) AS effective_tokens,
                 COALESCE(SUM(CASE WHEN rm.duration_ms IS NOT NULL
-                                  THEN rm.duration_ms ELSE 0 END), 0) AS effective_ms,
-                SUM(CASE WHEN rm.duration_ms IS NULL THEN 1 ELSE 0 END) AS rejected_count
+                                  THEN rm.duration_ms ELSE 0 END), 0) AS effective_ms
              FROM request_metrics rm
              LEFT JOIN services s ON s.service_id = rm.service_id
              WHERE rm.timestamp_ms >= ?2 AND rm.timestamp_ms <= ?3
@@ -108,13 +123,47 @@ impl Database {
                     output_tps: tps(output_tokens, output_ms),
                     input_tps: tps(input_tokens, input_ms),
                     effective_tps: tps(effective_tokens, effective_ms),
-                    rejected_count: row.get(14)?,
+                    rejected_count: 0,
                 })
             })
             .map_err(|e| self.db_err(e))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| self.db_err(e))
     }
+}
+
+/// Add the requests that were never answered to the buckets of those that were,
+/// keeping the order by bucket and then by service.
+fn with_rejections(
+    answered: Vec<MetricBucket>,
+    rejected: Vec<RejectedBucket>,
+) -> Vec<MetricBucket> {
+    let mut buckets: BTreeMap<_, _> = answered
+        .into_iter()
+        .map(|b| ((b.bucket_start, b.service.clone()), b))
+        .collect();
+    for r in rejected {
+        let bucket = buckets
+            .entry((r.bucket_start, r.service.clone()))
+            .or_insert_with(|| MetricBucket {
+                service: r.service,
+                bucket_start: r.bucket_start,
+                request_count: 0,
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                avg_duration_ms: None,
+                error_count: 0,
+                rejected_count: 0,
+                avg_ttft_ms: None,
+                output_tps: None,
+                input_tps: None,
+                effective_tps: None,
+            });
+        bucket.request_count += r.count;
+        bucket.error_count += r.errors;
+        bucket.rejected_count += r.count;
+    }
+    buckets.into_values().collect()
 }
 
 /// One time bucket of aggregated request metrics, scoped to a single service.

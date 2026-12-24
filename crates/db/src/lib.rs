@@ -17,6 +17,7 @@ mod failures;
 mod lock;
 mod metrics;
 mod metrics_query;
+mod rejections;
 mod reservations;
 mod restarts;
 mod running;

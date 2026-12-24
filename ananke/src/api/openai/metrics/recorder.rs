@@ -167,27 +167,15 @@ impl MetricsRecorder {
     /// measured of the service: it has no duration or tokens, and no run, so
     /// that a run is never restarted over requests that did not reach it.
     pub fn reject(self, db: Database, status_code: u16) {
-        write_metric(
-            db,
-            RequestMetric {
-                metric_id: 0,
-                service_id: self.service_id,
-                run_id: None,
-                timestamp_ms: ananke_time::now_unix_ms() - self.start.elapsed().as_millis() as i64,
-                endpoint: self.endpoint.to_string(),
-                model: self.model,
-                prompt_tokens: None,
-                completion_tokens: None,
-                prompt_eval_tokens: None,
-                duration_ms: None,
-                ttft_ms: None,
-                prompt_ms: None,
-                predicted_ms: None,
-                draft_tokens: None,
-                draft_tokens_accepted: None,
-                status_code: status_code as i64,
-            },
-        );
+        let at_ms = ananke_time::now_unix_ms() - self.start.elapsed().as_millis() as i64;
+        tokio::spawn(async move {
+            if let Err(e) = db
+                .count_rejected_request(self.service_id, self.endpoint, status_code, at_ms)
+                .await
+            {
+                warn!(error = %e, "failed to count a rejected request");
+            }
+        });
     }
 
     /// Called when the response stream ends. Extracts any remaining
@@ -232,17 +220,12 @@ impl MetricsRecorder {
             status_code: status_code as i64,
         };
 
-        write_metric(db, metric);
+        tokio::spawn(async move {
+            if let Err(e) = db.insert_request_metric(&metric).await {
+                warn!(error = %e, "failed to record request metric");
+            }
+        });
     }
-}
-
-/// Write a metric without holding up the response it belongs to.
-fn write_metric(db: Database, metric: RequestMetric) {
-    tokio::spawn(async move {
-        if let Err(e) = db.insert_request_metric(&metric).await {
-            warn!(error = %e, "failed to record request metric");
-        }
-    });
 }
 
 /// Erased recorder for the proxy data plane: pairs the token-usage

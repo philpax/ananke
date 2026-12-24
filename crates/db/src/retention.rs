@@ -14,7 +14,8 @@ const RETENTION_WINDOW: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// Per-service row cap; oldest rows beyond this are deleted.
 const MAX_ROWS_PER_SERVICE: usize = 50_000;
 
-/// Retention for request_metrics rows (7 days, same as logs).
+/// Retention for request_metrics and rejected_requests rows (7 days, same as
+/// logs).
 const METRICS_RETENTION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Retention for device_samples rows (24 hours).
@@ -28,7 +29,8 @@ const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const INCREMENTAL_VACUUM_PAGES: u64 = 1000;
 
 /// Per-service log retention: 7 days or 50,000 lines, whichever tighter.
-/// Also prunes request_metrics (7 days) and device_samples (24h).
+/// Also prunes request_metrics and rejected_requests (7 days) and
+/// device_samples (24h).
 /// Runs once when called; call from a daily scheduled task.
 pub async fn trim_logs_once(db: &Database, now_ms: i64) -> Result<u64, ExpectedError> {
     let cutoff_ms = now_ms - RETENTION_WINDOW.as_millis() as i64;
@@ -45,9 +47,10 @@ pub async fn trim_logs_once(db: &Database, now_ms: i64) -> Result<u64, ExpectedE
             .await?;
     }
 
-    // 3. Prune request_metrics older than the metrics retention window.
+    // 3. Prune request_metrics and rejected_requests older than the metrics retention window.
     let metrics_cutoff = now_ms - METRICS_RETENTION.as_millis() as i64;
     deleted += db.prune_request_metrics(metrics_cutoff).await?;
+    deleted += db.prune_rejected_requests(metrics_cutoff).await?;
 
     // 4. Prune device_samples older than 24h.
     let samples_cutoff = now_ms - DEVICE_SAMPLES_RETENTION.as_millis() as i64;
@@ -181,8 +184,12 @@ mod tests {
         .await
         .unwrap();
 
+        db.count_rejected_request(svc, "/v1/chat/completions", 503, eight_days_ago)
+            .await
+            .unwrap();
+
         let deleted = trim_logs_once(&db, now).await.unwrap();
-        assert!(deleted >= 1, "should have deleted at least 1 old metric");
+        assert_eq!(deleted, 2, "the old metric and the old rejection");
 
         let remaining = db
             .query_request_metrics(Some(svc), 0, now + 1, 60_000)
