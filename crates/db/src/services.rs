@@ -1,7 +1,7 @@
 //! Service lifecycle rows: create, rename/tombstone, and resolve
 //! `services` table entries.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use ananke_errors::ExpectedError;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -45,7 +45,18 @@ pub enum Renamed {
 impl Database {
     pub async fn upsert_service(&self, name: &str, now_ms: i64) -> Result<i64, ExpectedError> {
         let conn = self.conn.lock();
-        service_id_for(&conn, name, now_ms).map_err(|e| self.db_err(e))
+        conn.execute(
+            "INSERT INTO services(name, created_at, deleted_at) VALUES (?1, ?2, NULL)
+             ON CONFLICT(name) DO UPDATE SET deleted_at = NULL",
+            params![name, now_ms],
+        )
+        .map_err(|e| self.db_err(e))?;
+        conn.query_row(
+            "SELECT service_id FROM services WHERE name = ?1",
+            [name],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(|e| self.db_err(e))
     }
 
     /// Apply `renames` in order and in one transaction, so that a crash can
@@ -54,10 +65,12 @@ impl Database {
     /// Only a rename onto a name without a row moves the row, and with it the
     /// history. An operator's disable is copied across every rename: a service
     /// is disabled afterwards if either of its names was, and each name keeps
-    /// its disable until it is enabled. A rename that has been applied cannot
-    /// be told from one that has not when both names have rows, so it may
-    /// disable a service that the operator has since enabled, but never the
-    /// reverse.
+    /// its disable until it is enabled.
+    ///
+    /// Every boot asks for the same renames again. One whose old name has been
+    /// retired and whose new name has a row is taken as applied. If the old
+    /// name is still in use the two cannot be told apart, so a boot may disable
+    /// a service that the operator has since enabled, but never the reverse.
     pub async fn apply_renames(
         &self,
         renames: &[Rename<'_>],
@@ -102,91 +115,68 @@ fn apply_renames(
     now_ms: i64,
 ) -> rusqlite::Result<Vec<Renamed>> {
     let tx = conn.transaction()?;
-    // The disables whose name has lost its row to a rename in this batch.
-    let mut moved: BTreeMap<&str, i64> = BTreeMap::new();
+    // The names that this batch has disabled, which a later rename in it may
+    // start from.
+    let mut carried: BTreeSet<&str> = BTreeSet::new();
     let mut outcomes = Vec::with_capacity(renames.len());
     for r in renames {
-        let old_id = live_service(&tx, r.old_name)?;
-        let disabled_at = match old_id {
-            Some(id) => marked_at(&tx, id)?,
-            // Several services can be split from one.
-            None => moved.get(r.old_name).copied(),
-        };
-        if old_id.is_none() && disabled_at.is_none() {
+        let row = row_of(&tx, r.old_name)?;
+        let disabled_at = marked_at(&tx, r.old_name)?;
+        let has_own_row = row_of(&tx, r.new_name)?.is_some();
+        let is_applied = has_own_row
+            && !row.as_ref().is_some_and(|row| row.is_live)
+            && !carried.contains(r.old_name);
+        if is_applied || (row.is_none() && disabled_at.is_none()) {
             outcomes.push(Renamed::NotFound);
             continue;
         }
-        if let Some(id) = old_id
-            && history == History::Moves
-            && !has_row(&tx, r.new_name)?
-        {
-            tx.execute(
-                "UPDATE services SET name = ?1 WHERE service_id = ?2",
-                params![r.new_name, id],
-            )?;
-            moved.extend(disabled_at.map(|at| (r.old_name, at)));
-            outcomes.push(Renamed::Moved);
-            continue;
+
+        let mut disabled = false;
+        if let Some(at) = disabled_at {
+            disabled = mark(&tx, r.new_name, at)?;
+            carried.insert(r.new_name);
         }
-        let disabled = match disabled_at {
-            Some(at) => mark(&tx, service_id_for(&tx, r.new_name, now_ms)?, at)?,
-            None => false,
-        };
-        outcomes.push(Renamed::Separate { disabled });
+        match row {
+            Some(row) if history == History::Moves && !has_own_row => {
+                tx.execute(
+                    "UPDATE services SET name = ?1 WHERE service_id = ?2",
+                    params![r.new_name, row.service_id],
+                )?;
+                outcomes.push(Renamed::Moved);
+            }
+            _ => outcomes.push(Renamed::Separate { disabled }),
+        }
     }
 
-    // Last, because an earlier rename may still have needed these names. A name
-    // keeps its disable: a service can be added under it again, or never left.
-    for r in renames {
-        if let Some(at) = moved.get(r.old_name)
-            && !has_row(&tx, r.old_name)?
-        {
-            mark(&tx, service_id_for(&tx, r.old_name, now_ms)?, *at)?;
-        }
-        if !r.old_name_in_use
-            && let Some(id) = live_service(&tx, r.old_name)?
-        {
-            tx.execute(
-                "UPDATE services SET deleted_at = ?1 WHERE service_id = ?2",
-                params![now_ms, id],
-            )?;
-        }
+    // Last, because an earlier rename may still have needed these names.
+    for r in renames.iter().filter(|r| !r.old_name_in_use) {
+        tx.execute(
+            "UPDATE services SET deleted_at = ?1 WHERE name = ?2 AND deleted_at IS NULL",
+            params![now_ms, r.old_name],
+        )?;
     }
     tx.commit()?;
     Ok(outcomes)
 }
 
-/// The id of the row called `name`, unless it is a tombstone: a service that a
-/// rename has already left behind.
-fn live_service(tx: &Transaction<'_>, name: &str) -> rusqlite::Result<Option<i64>> {
+struct Row {
+    service_id: i64,
+    /// Not retired by a rename.
+    is_live: bool,
+}
+
+fn row_of(tx: &Transaction<'_>, name: &str) -> rusqlite::Result<Option<Row>> {
     tx.query_row(
-        "SELECT service_id FROM services WHERE name = ?1 AND deleted_at IS NULL",
+        "SELECT service_id, deleted_at IS NULL FROM services WHERE name = ?1",
         [name],
-        |row| row.get(0),
+        |row| {
+            Ok(Row {
+                service_id: row.get(0)?,
+                is_live: row.get(1)?,
+            })
+        },
     )
     .optional()
-}
-
-fn has_row(tx: &Transaction<'_>, name: &str) -> rusqlite::Result<bool> {
-    tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM services WHERE name = ?1)",
-        [name],
-        |row| row.get(0),
-    )
-}
-
-/// The id of the row called `name`, creating the row if there is none.
-fn service_id_for(conn: &Connection, name: &str, now_ms: i64) -> rusqlite::Result<i64> {
-    conn.execute(
-        "INSERT INTO services(name, created_at, deleted_at) VALUES (?1, ?2, NULL)
-         ON CONFLICT(name) DO UPDATE SET deleted_at = NULL",
-        params![name, now_ms],
-    )?;
-    conn.query_row(
-        "SELECT service_id FROM services WHERE name = ?1",
-        [name],
-        |row| row.get(0),
-    )
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 // Not every integration test binary uses every symbol from this module.
 #![allow(dead_code)]
 
+pub mod daemon;
 pub mod echo_server;
 pub mod gpu;
 pub mod live;

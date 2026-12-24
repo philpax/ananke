@@ -199,9 +199,8 @@ async fn carry_disables(
         .map(|(i, m)| Rename {
             old_name: &m.old_name,
             new_name: &m.new_name,
-            // An old name is retired once its service has stopped. Until then
-            // the service can still be disabled, and if the daemon stops
-            // first, the next boot has to find it to move its history.
+            // An old name is retired once its service has stopped: until then,
+            // the service can still be disabled.
             old_name_in_use: i >= known || find_service(live, &m.old_name).is_some(),
         })
         .collect();

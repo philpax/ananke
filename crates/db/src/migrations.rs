@@ -125,7 +125,7 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 14,
         name: "disabled_services",
         source_path: "migrations/0014_disabled_services.sql",
-        digest: "4bdac1974dcbdb0374f34b830f943193fa8403e07bc504a95ce030e34f21da67",
+        digest: "5671e520e5b8b2e3fac7dd50bcbd1bedef20d8668ac1555ed336888cee71e0cd",
         sql: include_str!("migrations/0014_disabled_services.sql"),
     },
     Migration {
@@ -637,7 +637,7 @@ mod tests {
             seed_v11_database(&conn);
             apply_pending_to(&mut conn, 2_000, at).unwrap();
             if at == 14 {
-                conn.execute("INSERT INTO disabled_services VALUES (1, 1500)", [])
+                conn.execute("INSERT INTO disabled_services VALUES ('demo', 1500)", [])
                     .unwrap();
             }
             let before = all_rows(&conn);

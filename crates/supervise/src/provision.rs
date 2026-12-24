@@ -111,7 +111,7 @@ pub async fn provision_service(
     // in that state rather than being sent a disable, so no request,
     // persistent ensure or watcher tick can start it first, and restoring
     // needs no database write that could fail.
-    let disabled = deps.db.service_disabled_at(service_id).await?.is_some();
+    let disabled = deps.db.service_disabled_at(&svc.name).await?.is_some();
     if disabled {
         info!(service = %svc.name, "restoring operator disable from the database");
     }
