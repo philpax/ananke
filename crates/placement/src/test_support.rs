@@ -9,7 +9,7 @@ use ananke_estimate::{Buffers, Estimate, ExpertKind, ExpertTensor, Layout};
 use ananke_gguf::Architecture;
 
 use crate::{
-    Packed,
+    AllocationTable, Packed,
     devices::{CpuSnapshot, DeviceId, DeviceSnapshot, GpuSnapshot},
 };
 
@@ -46,6 +46,27 @@ pub(crate) fn snapshot(free_gpu_gb: &[u64]) -> DeviceSnapshot {
         }),
         taken_at_ms: 0,
     }
+}
+
+/// Three cards that the packer ranks in the order 2, 0, 1: every total differs,
+/// and a resident peer has pledged unevenly across them.
+pub(crate) fn uneven_cards() -> (DeviceSnapshot, AllocationTable) {
+    let mut snap = snapshot(&[10, 6, 20]);
+    for (gpu, total_gb) in snap.gpus.iter_mut().zip([12, 16, 24]) {
+        gpu.total_bytes = total_gb * GIB;
+    }
+    let pledges = [(0, 2), (1, 10), (2, 4)];
+    let peer = pledges.map(|(gpu, gb)| (DeviceSlot::Gpu(gpu), gb * 1024));
+    (snap, [("peer".into(), peer.into())].into())
+}
+
+/// A dense estimate with one layer per entry of `layer_mib`.
+pub(crate) fn uneven_estimate(layer_mib: &[u64]) -> Estimate {
+    let mut estimate = trivial_estimate(0, 0);
+    let per_layer: Vec<u64> = layer_mib.iter().map(|mib| mib * MIB).collect();
+    estimate.weights_bytes = per_layer.iter().sum();
+    estimate.layout.per_layer_bytes = Some(per_layer);
+    estimate
 }
 
 pub(crate) fn trivial_estimate(n_layers: u32, per_layer_mb: u64) -> Estimate {
@@ -108,6 +129,35 @@ pub(crate) fn moe_estimate(n_layers: u32, nonexp_mb: u64, exp_mb: u64) -> Estima
         },
         ..Estimate::empty(Architecture::Qwen3Moe, 4096)
     }
+}
+
+/// A MoE whose first three layers are dense and whose experts widen with depth.
+pub(crate) fn uneven_moe() -> Estimate {
+    let mut estimate = moe_estimate(0, 0, 0);
+    let mut per_layer = Vec::new();
+    let mut experts = Vec::new();
+    for layer in 0..24u32 {
+        let expert_mib = if layer < 3 {
+            0
+        } else {
+            200 + 20 * u64::from(layer)
+        };
+        per_layer.push((200 + 3 * expert_mib) * MIB);
+        for kind in [ExpertKind::Gate, ExpertKind::Up, ExpertKind::Down] {
+            if expert_mib > 0 {
+                experts.push(ExpertTensor {
+                    layer,
+                    kind,
+                    bytes: expert_mib * MIB,
+                });
+            }
+        }
+    }
+    estimate.weights_bytes = per_layer.iter().sum();
+    estimate.layout.per_layer_bytes = Some(per_layer);
+    estimate.layout.expert_layers = (3..24).collect();
+    estimate.layout.expert_tensors = Some(experts);
+    estimate
 }
 
 pub(crate) fn cpu_bytes(p: &Packed) -> u64 {

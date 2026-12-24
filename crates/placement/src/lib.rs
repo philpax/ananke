@@ -75,6 +75,8 @@ mod entry;
 mod experts_ncmoe;
 mod experts_nonexpert;
 mod finish;
+#[cfg(test)]
+mod gpu_order;
 mod layer_walk;
 mod mtp;
 mod packer;

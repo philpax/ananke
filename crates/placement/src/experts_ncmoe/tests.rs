@@ -18,7 +18,9 @@ use crate::{
     AllocationTable,
     devices::{CpuSnapshot, DeviceId},
     entry::{NGL_OFFLOAD_ALL, pack},
-    test_support::{GIB, MIB, cpu_bytes, moe_estimate, moe_svc, snapshot},
+    test_support::{
+        GIB, MIB, cpu_bytes, moe_estimate, moe_svc, snapshot, uneven_cards, uneven_moe,
+    },
 };
 
 #[test]
@@ -299,6 +301,49 @@ fn experts_ik_range_bounds_cover_independent_runtime_replays() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// ik picks its own boundaries at load, so every card has to be booked for the
+/// range it ends up with, whatever order the packer ranks the cards in.
+#[test]
+fn experts_ik_reservation_covers_the_replay_on_uneven_cards() {
+    let (snap, reserved) = uneven_cards();
+    let mut e = uneven_moe();
+    let weights = e.layout.per_layer_bytes.clone().unwrap();
+    let assignment = IkAssignment {
+        layer_weights: weights.clone(),
+        cache_lower: vec![0; weights.len()],
+        cache_upper: vec![0; weights.len()],
+        output_weights: 0,
+        logits_bytes: 0,
+        scratch_upper: GIB,
+    };
+    e.layout.ik_assignment = Some(assignment.clone());
+    let mut svc = moe_svc(OffloadMode::Auto);
+    svc.ik_llama = true;
+    let packed = pack(&e, &svc, &snap, &reserved).unwrap();
+    assert_eq!(packed.allocation.gpu_ids(), [0, 1, 2]);
+    let split = packed.args.tensor_split.as_ref().unwrap();
+    for scratch in [0, 400 * MIB, GIB] {
+        let homes = replay_ik_homes(&assignment, &vec![0; weights.len()], scratch, split);
+        assert!(homes.is_sorted(), "{homes:?}");
+        let cpu = replay_ik_cpu(&homes, 3, packed.args.n_cpu_moe.unwrap_or(0));
+        for gpu in 0..3 {
+            let loaded: u64 = (0..weights.len())
+                .filter(|&layer| homes[layer] == gpu)
+                .map(|layer| {
+                    if cpu.contains(&(layer as u32)) {
+                        200 * MIB
+                    } else {
+                        weights[layer]
+                    }
+                })
+                .sum();
+            let booked = packed.allocation.bytes[&DeviceId::Gpu(gpu as u32)];
+            assert!(loaded + 400 * MIB <= booked, "gpu {gpu}, scratch {scratch}");
+            assert!(booked <= snap.gpus[gpu].free_bytes);
         }
     }
 }
