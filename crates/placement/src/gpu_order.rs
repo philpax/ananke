@@ -8,6 +8,7 @@ use ananke_config::placement::{
     DeviceSlot, OffloadMode, PlacementInputs, PlacementPolicy, SplitMode,
 };
 use ananke_estimate::{Estimate, Mtp};
+use proptest::{collection::vec, prelude::*};
 
 use crate::{
     AllocationTable, Corrections, Packed,
@@ -165,6 +166,85 @@ fn default_walk_hands_contiguous_ranges_to_ascending_ids() {
     let output = replayed.pop().unwrap();
     assert_eq!(replayed, homes);
     assert_eq!(output, homes.last().copied().flatten());
+}
+
+#[derive(Debug, Clone)]
+struct Case {
+    estimate: Estimate,
+    placement: PlacementInputs,
+    snap: DeviceSnapshot,
+    reserved: AllocationTable,
+}
+
+prop_compose! {
+    fn any_case()(
+        layer_mib in vec(60u64..1200, 1..64),
+        // Per card: total GiB, and how much of it a peer has pledged.
+        cards in vec((6u64..48, 0u64..24), 1..5),
+        head_mib in 0u64..4000,
+        tied in any::<bool>(),
+        projector_mib in prop_oneof![Just(0u64), 400u64..1500],
+        kv_per_token in 0u64..200 * 1024,
+        compute_mb in 200u32..2500,
+        surplus_mib in 0u64..1500,
+        draft_mib in prop_oneof![Just(0u64), 200u64..3000],
+        spill in any::<bool>(),
+    ) -> Case {
+        let mut estimate = uneven_estimate(&layer_mib);
+        estimate.kv_per_token = kv_per_token;
+        estimate.buffers.compute_mb = compute_mb;
+        estimate.buffers.output_bytes = surplus_mib * MIB;
+        estimate.mtp.bytes = draft_mib * MIB;
+        let non_layer = &mut estimate.layout.non_layer;
+        non_layer.token_embd_bytes = head_mib * MIB;
+        if tied {
+            non_layer.tied_head_bytes = head_mib * MIB;
+        } else {
+            non_layer.output_head_bytes = head_mib * MIB;
+        }
+        // Every real model has an output norm, which counts as "other".
+        non_layer.other_bytes = projector_mib * MIB + 4096;
+
+        let mut snap = snapshot(&vec![0; cards.len()]);
+        let mut peer = BTreeMap::new();
+        for (gpu, (total, pledged)) in snap.gpus.iter_mut().zip(cards) {
+            let pledged = pledged.min(total);
+            gpu.total_bytes = total * GIB;
+            gpu.free_bytes = (total - pledged) * GIB;
+            peer.insert(DeviceSlot::Gpu(gpu.id), pledged * 1024);
+        }
+        let placement = if spill { hybrid("any") } else { gpu_only("any") };
+        Case { estimate, placement, snap, reserved: [("peer".into(), peer)].into() }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(2048))]
+
+    /// The reservation is what the emitted command loads, card by card, plus one
+    /// layer of slop. Anything a card holds beyond it could run out of memory.
+    #[test]
+    fn default_reservation_matches_the_replayed_command(case in any_case()) {
+        let Case { estimate, placement, snap, reserved } = case;
+        if let Ok(packed) = pack(&estimate, &placement, &snap, &reserved) {
+            let layers = estimate.layout.per_layer_bytes.as_ref().unwrap();
+            let n = layers.len() as u64;
+            let kv_total = estimate.kv_per_token * u64::from(estimate.context);
+            let fudge = layers.iter().sum::<u64>() / n + kv_total / n;
+            for (gpu, held) in replayed_bytes(&estimate, &packed) {
+                let booked = reserved_on(&packed, gpu);
+                // The cache is booked as one share of the total per card.
+                prop_assert!(booked.abs_diff(held + fudge) <= n, "gpu {gpu}: holds {held}, booked {booked}");
+                prop_assert!(booked <= snap.gpus[gpu as usize].free_bytes);
+            }
+            let booked_on_host = packed.rolling.cpu_weight_bytes;
+            let homes = replay_mainline(&packed.args, &packed.allocation.gpu_ids(), layers.len());
+            let spilled: u64 = homes.iter().zip(layers).filter(|(home, _)| home.is_none()).map(|(_, bytes)| bytes).sum();
+            let non_layer = &estimate.layout.non_layer;
+            let head = if homes.last() == Some(&None) { non_layer.output_head_bytes } else { 0 };
+            prop_assert_eq!(booked_on_host, non_layer.token_embd_bytes + spilled + head);
+        }
+    }
 }
 
 /// With equal layers only the counts matter, and those stay driven by headroom:

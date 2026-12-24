@@ -326,6 +326,7 @@ dependencies = [
  "async-trait",
  "clap",
  "parking_lot",
+ "proptest",
  "serde",
  "serde_json",
  "smol_str",
