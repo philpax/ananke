@@ -35,6 +35,7 @@ use axum::{
 use common::{
     TestHarness, build_harness,
     daemon::{Daemon, settle},
+    random::Random,
     synth_gguf,
 };
 use serde_json::Value;
@@ -520,4 +521,102 @@ async fn services_with_the_same_fixed_port_run_in_turn() {
     beta.begin_drain(DrainReason::Eviction).await;
     f.assert_reaches_its_child("gamma").await;
     f.shut_down().await;
+}
+
+const NAMES: [&str; 4] = ["alpha", "beta", "gamma", "delta"];
+
+/// Random edits, starts, stops, and requests, at any moment of each other. No
+/// two children are ever on one port, and no request reaches another service's
+/// child. Afterwards, every service can still be reached.
+#[test]
+fn random_edits_never_mix_up_the_children() {
+    for seed in 1..=50 {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .unwrap()
+            .block_on(random_sequence(seed));
+    }
+}
+
+async fn random_sequence(seed: u64) {
+    let mut r = Random::new(seed);
+    let mut log = format!("seed {seed}\n");
+    // Without fixed ports in every other sequence.
+    let kinds = if seed % 2 == 0 { 2 } else { 5 };
+    let mut services = random_services(&mut r, kinds);
+    let f = Arc::new(Fixture::boot(&services).await);
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..40 {
+        let name = NAMES[r.below(NAMES.len())];
+        f.h.process_spawner.set_ignore_sigterm(r.percent(50));
+        log += &match r.below(10) {
+            0..3 => {
+                services = random_services(&mut r, kinds);
+                f.apply(&services).await;
+                format!("edit: {services:?}\n")
+            }
+            3..5 => {
+                let handle = f.daemon.state.registry.get(name);
+                tasks.spawn(async move {
+                    if let Some(handle) = handle {
+                        handle.begin_drain(DrainReason::UserKilled).await;
+                    }
+                });
+                format!("stop {name}\n")
+            }
+            way => {
+                let (f, log) = (f.clone(), log.clone());
+                tasks.spawn(async move {
+                    let answer = if way < 8 {
+                        f.openai("/v1/chat/completions", name).await
+                    } else {
+                        f.direct(name).await
+                    };
+                    let another = NAMES.contains(&&*answer) && answer != name;
+                    assert!(!another, "{log}{answer} answered for {name}");
+                });
+                format!("request {name}\n")
+            }
+        };
+        tokio::time::sleep(Duration::from_millis([0, 1, 300, 4000][r.below(4)])).await;
+        f.assert_one_child_per_port(&log);
+    }
+
+    log += "at rest\n";
+    while let Some(task) = tasks.join_next().await {
+        task.unwrap();
+    }
+    f.h.process_spawner.set_ignore_sigterm(false);
+    // The reconciler may have several rounds of removals to go.
+    tokio::time::sleep(Duration::from_secs(300)).await;
+    for (name, _) in &services {
+        // One at a time, as some have the same fixed port.
+        for (other, _) in &services {
+            let handle = f.daemon.state.registry.get(other).unwrap();
+            handle.begin_drain(DrainReason::UserKilled).await;
+        }
+        settle().await;
+        let answer = f.direct(name).await;
+        assert_eq!(answer, *name, "{log}");
+        assert_eq!(f.children().len(), 1, "{log}");
+    }
+    Arc::into_inner(f).unwrap().shut_down().await;
+}
+
+fn random_services(r: &mut Random, kinds: usize) -> Vec<Service> {
+    let mut services = Vec::new();
+    for name in NAMES {
+        if r.percent(70) {
+            let kind = match r.below(kinds) {
+                0 => Kind::LlamaCpp,
+                1 => Kind::Command,
+                // Few ports, which are also the first that ananke assigns.
+                _ => Kind::Fixed(r.below(4) as u16),
+            };
+            services.push((name, kind));
+        }
+    }
+    services
 }

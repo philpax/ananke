@@ -7,6 +7,7 @@ pub mod daemon;
 pub mod echo_server;
 pub mod gpu;
 pub mod live;
+pub mod random;
 pub mod single_gpu;
 
 use std::net::TcpListener;
