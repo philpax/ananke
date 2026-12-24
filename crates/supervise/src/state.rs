@@ -77,12 +77,9 @@ pub enum Event {
     DrainComplete,
     Stopped,
     LaunchFailed,
-    HealthTimedOut,
     UserEnable,
     UserDisable,
     RetryAfterBackoff,
-    /// The start that just failed was one too many.
-    StartFailureLoop(DisableReason),
     /// Auto-restart tripped its flap cap; the running service is disabled
     /// instead of restarted again.
     AutoRestartLoop,
@@ -119,8 +116,6 @@ pub fn try_transition(from: &ServiceState, event: Event) -> Option<ServiceState>
         (Draining, Event::Stopped) => Some(Stopped),
         (Stopped, Event::SpawnRequested) => Some(Starting),
         (Failed { .. }, Event::RetryAfterBackoff) => Some(Idle),
-        (Starting, Event::HealthTimedOut) => Some(Idle),
-        (Starting, Event::StartFailureLoop(reason)) => Some(Disabled { reason }),
         (Running, Event::AutoRestartLoop) => Some(Disabled {
             reason: DisableReason::AutoRestartLoop,
         }),
@@ -149,19 +144,6 @@ mod tests {
         assert_eq!(
             transition(&ServiceState::Starting, Event::HealthPassed),
             ServiceState::Running,
-        );
-    }
-
-    #[test]
-    fn starting_health_timeout_goes_idle_until_it_is_one_too_many() {
-        assert_eq!(
-            transition(&ServiceState::Starting, Event::HealthTimedOut),
-            ServiceState::Idle,
-        );
-        let reason = DisableReason::HealthTimeout;
-        assert_eq!(
-            transition(&ServiceState::Starting, Event::StartFailureLoop(reason)),
-            ServiceState::Disabled { reason },
         );
     }
 
