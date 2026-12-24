@@ -32,6 +32,10 @@ pub enum ApiClientError {
     },
     /// WebSocket connection failure (e.g. from `--follow`).
     WebSocket(String),
+    /// The reservation being waited for was removed by someone else.
+    ReservationRemoved {
+        id: i64,
+    },
 }
 
 impl std::fmt::Display for ApiClientError {
@@ -42,6 +46,9 @@ impl std::fmt::Display for ApiClientError {
             Self::Parse(e) => write!(f, "parse error: {e}"),
             Self::Usage(e) => write!(f, "usage error: {e}"),
             Self::WebSocket(e) => write!(f, "WebSocket error: {e}"),
+            Self::ReservationRemoved { id } => {
+                write!(f, "reservation {id} was removed before its memory was free")
+            }
             Self::InvalidEndpoint { endpoint, cause } => {
                 write!(f, "invalid --endpoint URL `{endpoint}`: {cause}")
             }
@@ -172,6 +179,30 @@ impl ApiClient {
             req = req.header(reqwest::header::IF_MATCH, format!("\"{h}\""));
         }
         let resp = req.send().await.map_err(ApiClientError::Connect)?;
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            Err(ApiClientError::Http { status, body })
+        }
+    }
+
+    pub async fn delete(&self, path: &str) -> Result<(), ApiClientError> {
+        let url = self
+            .endpoint
+            .join(path)
+            .map_err(|cause| ApiClientError::InvalidPath {
+                endpoint: self.endpoint.to_string(),
+                path: path.to_string(),
+                cause,
+            })?;
+        let resp = self
+            .http
+            .delete(url)
+            .send()
+            .await
+            .map_err(ApiClientError::Connect)?;
         if resp.status().is_success() {
             Ok(())
         } else {

@@ -80,7 +80,7 @@ pub enum ApiErrorCodeSlug {
     IfMatchRequired,
     /// Config PUT's `If-Match` didn't match the current on-disk hash.
     HashMismatch,
-    /// Config write failed at the IO layer.
+    /// A durable write failed: the config file or a local-store row.
     PersistFailed,
     /// A read against the daemon's local store failed.
     QueryFailed,
@@ -92,6 +92,10 @@ pub enum ApiErrorCodeSlug {
     DuplicateSubscriptionId,
     /// A `/api/live` connection reached its subscription limit.
     SubscriptionLimit,
+    /// Management caller referenced a manual reservation that doesn't exist.
+    ReservationNotFound,
+    /// A manual reservation could not be placed.
+    ReservationNoFit,
     /// Deserialization fallback for forward compatibility.
     #[serde(other)]
     Other,

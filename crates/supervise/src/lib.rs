@@ -10,6 +10,7 @@
 //! [`terminal`]) plus the supporting [`context`], [`reservation`],
 //! [`eviction`], [`ensure`], [`watchdogs`], and [`auto_restart`] modules.
 
+pub mod claim;
 pub mod drain;
 pub mod ensure;
 pub mod estimate_cache;
@@ -17,6 +18,7 @@ pub mod genstall;
 pub mod handle;
 pub mod health;
 pub mod logs;
+pub mod manual_reservation;
 pub mod orphans;
 pub mod persistent_watcher;
 pub mod preview;
@@ -42,7 +44,7 @@ mod watchdogs;
 
 use std::{sync::Arc, time::Duration};
 
-use ananke_allocator::placement::Packed;
+use ananke_allocator::{AllocationTable, placement::Packed};
 use ananke_config::validate::ServiceConfig;
 pub use ananke_placement::{DrainReason, KillHandle};
 pub use orphans::{OrphanDisposition, reconcile};
@@ -136,9 +138,9 @@ struct RunLoop {
     /// caller (via `EnsureResponse::Waiting`) and resolves to `Ok` once the
     /// fit succeeds or to `Err` on shutdown / disable / hard-reject.
     pending_ensure_bus: Option<broadcast::Sender<StartOutcome>>,
-    /// The source of the currently parked Ensure (matches the original
-    /// `EnsureSource` that entered the queue). Consulted by
-    /// `retry_queued_ensure` for the yield-to-nonpersistent check.
+    /// The source of the currently parked Ensure: the one that entered the
+    /// queue, or `UserRequest` once a user has joined it. Decides which
+    /// peers `retry_queued_ensure` may evict and which it yields to.
     pending_ensure_source: EnsureSource,
     /// Busy peers we're waiting on for the queued Ensure. The poll-tick
     /// branch of the Idle loop does a cheap atomic-load check against
@@ -147,6 +149,10 @@ struct RunLoop {
     /// Updated every time the retry returns `WaitForBusy` with a
     /// potentially different set of peers.
     queued_watch: Vec<smol_str::SmolStr>,
+    /// The pledges the queued Ensure was last planned against. A manual
+    /// reservation, among others, can take or free memory while every peer in
+    /// `queued_watch` stays busy, and then the plan has to be made again.
+    queued_pledges: AllocationTable,
     /// How long the current Ensure has waited in the queue.
     /// `QUEUE_BLOCKED_GRACE` is measured against this; the value is
     /// preserved across retry ticks (only cleared when the queue resolves,

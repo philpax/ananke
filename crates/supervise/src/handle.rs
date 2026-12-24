@@ -2,13 +2,7 @@
 //! exchanged over its mailbox, [`SupervisorHandle`] itself, and
 //! [`spawn_supervisor`], which starts the actor task and returns a handle to it.
 
-use std::{
-    collections::BTreeMap,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 use ananke_config::{DeviceSlot, validate::ServiceConfig};
 use ananke_db::{Database, logs::BatcherHandle};
@@ -18,6 +12,7 @@ use ananke_observation::ObservationTable;
 use ananke_proxy::InflightCounter;
 use ananke_tracking::rolling::RollingTable;
 use parking_lot::Mutex as SyncMutex;
+use smol_str::SmolStr;
 use tokio::{sync::mpsc, task::JoinHandle};
 
 use crate::{
@@ -83,21 +78,25 @@ pub enum SupervisorCommand {
 }
 
 /// Result of a `SupervisorCommand::Enable`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EnableResult {
     /// Was `Disabled`; now `Idle`.
     Enabled,
     /// Already in a non-disabled state (Idle, Running, etc.).
     NotDisabled,
+    /// Clearing the stored disable failed; the state is unchanged.
+    PersistFailed(String),
 }
 
 /// Result of a `SupervisorCommand::Disable`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DisableResult {
     /// Transitioned to `Disabled`.
     Disabled,
     /// Was already `Disabled`; no change.
     AlreadyDisabled,
+    /// Storing the disable failed; the state is unchanged.
+    PersistFailed(String),
 }
 
 #[derive(Debug)]
@@ -167,6 +166,20 @@ pub(crate) struct MirroredState {
     pub(crate) pid: Option<i32>,
 }
 
+impl MirroredState {
+    /// The state a new supervisor starts in: `Idle`, or `Disabled {
+    /// UserDisabled }` when restoring an operator disable.
+    pub(crate) fn initial(disabled: bool) -> Self {
+        let mut m = Self::default();
+        if disabled {
+            m.state = crate::state::ServiceState::Disabled {
+                reason: crate::state::DisableReason::UserDisabled,
+            };
+        }
+        m
+    }
+}
+
 pub struct SupervisorHandle {
     pub name: smol_str::SmolStr,
     tx: mpsc::Sender<SupervisorCommand>,
@@ -178,8 +191,9 @@ pub struct SupervisorHandle {
     /// `handle_idle_ensure` or the eviction planner.
     mirror: Arc<SyncMutex<MirroredState>>,
     /// Drains and kills that were asked for and have not finished; see
-    /// [`Self::is_draining`].
-    drains: Arc<AtomicUsize>,
+    /// [`Self::is_draining`]. Each has the claim that it makes room for, if
+    /// there is one; see [`Self::leaves_for`].
+    drains: Arc<SyncMutex<Vec<Option<SmolStr>>>>,
     /// See [`Self::note_handed_over`].
     handed_over: SyncMutex<HandedOver>,
 }
@@ -192,11 +206,17 @@ struct HandedOver {
 }
 
 /// Marks a service as leaving for as long as it is held.
-pub struct DrainNotice(Arc<AtomicUsize>);
+pub struct DrainNotice {
+    drains: Arc<SyncMutex<Vec<Option<SmolStr>>>>,
+    claim: Option<SmolStr>,
+}
 
 impl Drop for DrainNotice {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Relaxed);
+        let mut drains = self.drains.lock();
+        if let Some(i) = drains.iter().position(|claim| *claim == self.claim) {
+            drains.swap_remove(i);
+        }
     }
 }
 
@@ -239,6 +259,12 @@ impl SupervisorHandle {
             },
             rx,
         )
+    }
+
+    /// Give a stub a current run, as a service that is up has.
+    #[cfg(any(test, feature = "test-fakes"))]
+    pub fn set_run_for_test(&self, run_id: i64) {
+        self.mirror.lock().run_id = Some(run_id);
     }
 
     pub async fn shutdown(&self) {
@@ -304,14 +330,32 @@ impl SupervisorHandle {
     /// while the task is busy launching, and a start being aborted reports
     /// `Starting` until its child is gone.
     pub fn is_draining(&self) -> bool {
-        self.drains.load(Ordering::Relaxed) > 0 || self.peek_state() == ServiceState::Draining
+        !self.drains.lock().is_empty() || self.peek_state() == ServiceState::Draining
     }
 
     /// Mark the service as leaving ahead of the [`Self::begin_drain`] that
     /// makes it so, for a caller that has already given its memory away.
     pub fn announce_drain(&self) -> DrainNotice {
-        self.drains.fetch_add(1, Ordering::Relaxed);
-        DrainNotice(self.drains.clone())
+        self.announce(None)
+    }
+
+    /// [`Self::announce_drain`] for a service that makes room for `claim`, a
+    /// key of the allocation table.
+    pub fn announce_eviction(&self, claim: &SmolStr) -> DrainNotice {
+        self.announce(Some(claim.clone()))
+    }
+
+    fn announce(&self, claim: Option<SmolStr>) -> DrainNotice {
+        self.drains.lock().push(claim.clone());
+        DrainNotice {
+            drains: self.drains.clone(),
+            claim,
+        }
+    }
+
+    /// Whether the service is on its way out to make room for `claim`.
+    pub fn leaves_for(&self, claim: &SmolStr) -> bool {
+        self.drains.lock().iter().flatten().any(|c| c == claim)
     }
 
     /// Note that an evictor's pledge covers `covered` of what this service
@@ -320,11 +364,10 @@ impl SupervisorHandle {
     ///
     /// It counts for the current run only: a later run has a pledge of its own.
     /// Nothing is noted before the first run has an id, and the memory may then
-    /// be pledged twice until the service has stopped.
-    pub(crate) fn note_handed_over(&self, covered: &BTreeMap<DeviceSlot, u64>) {
-        let Some(run_id) = self.peek().run_id else {
-            return;
-        };
+    /// be pledged twice until the service has stopped. Returns the run it was
+    /// noted for.
+    pub(crate) fn note_handed_over(&self, covered: &BTreeMap<DeviceSlot, u64>) -> Option<i64> {
+        let run_id = self.peek().run_id?;
         let mut handed_over = self.handed_over.lock();
         if handed_over.run_id != Some(run_id) {
             *handed_over = HandedOver {
@@ -334,6 +377,22 @@ impl SupervisorHandle {
         }
         for (slot, mb) in covered {
             *handed_over.covered.entry(slot.clone()).or_default() += mb;
+        }
+        Some(run_id)
+    }
+
+    /// Take back what [`Self::note_handed_over`] noted for `run_id`, because
+    /// the evictor gave its claim up. Call it under the hold of the table lock
+    /// that returns the pledge.
+    pub(crate) fn withdraw_handed_over(&self, run_id: i64, covered: &BTreeMap<DeviceSlot, u64>) {
+        let mut handed_over = self.handed_over.lock();
+        if handed_over.run_id != Some(run_id) {
+            return;
+        }
+        for (slot, mb) in covered {
+            if let Some(noted) = handed_over.covered.get_mut(slot) {
+                *noted = noted.saturating_sub(*mb);
+            }
         }
     }
 
@@ -370,14 +429,17 @@ impl SupervisorHandle {
     pub async fn enable(&self) -> EnableResult {
         let (ack, rx) = tokio::sync::oneshot::channel();
         let _ = self.tx.send(SupervisorCommand::Enable { ack }).await;
-        rx.await.unwrap_or(EnableResult::NotDisabled)
+        // A stopped supervisor wrote nothing; don't report success.
+        rx.await
+            .unwrap_or_else(|_| EnableResult::PersistFailed(SUPERVISOR_STOPPED.into()))
     }
 
     pub async fn disable(&self) -> DisableResult {
         let _notice = self.announce_drain();
         let (ack, rx) = tokio::sync::oneshot::channel();
         let _ = self.tx.send(SupervisorCommand::Disable { ack }).await;
-        rx.await.unwrap_or(DisableResult::AlreadyDisabled)
+        rx.await
+            .unwrap_or_else(|_| DisableResult::PersistFailed(SUPERVISOR_STOPPED.into()))
     }
 }
 
@@ -389,6 +451,10 @@ impl KillHandle for SupervisorHandle {
 
     fn is_draining(&self) -> bool {
         self.is_draining()
+    }
+
+    fn leaves_for(&self, claim: &SmolStr) -> bool {
+        self.leaves_for(claim)
     }
 
     fn handed_over_mb(&self, slot: &DeviceSlot) -> u64 {
@@ -467,6 +533,10 @@ pub struct SupervisorInit {
     pub service_id: i64,
     pub last_activity: ananke_tracking::activity::ActivityStamp,
     pub inflight: Arc<InflightCounter>,
+    /// Start in `Disabled { UserDisabled }` rather than `Idle`: the operator
+    /// disabled the service in an earlier run and the database still holds
+    /// the mark.
+    pub disabled: bool,
 }
 
 /// Spawn a supervisor task. `boot_svc` seeds the `current_svc()` fallback
@@ -484,7 +554,7 @@ pub fn spawn_supervisor(
     // every `SupervisorHandle::peek*` reads from it. No separate in-task
     // copy of the state lives alongside it — there is exactly one
     // `{state, run_id, pid}` tuple per supervisor.
-    let mirror = Arc::new(SyncMutex::new(MirroredState::default()));
+    let mirror = Arc::new(SyncMutex::new(MirroredState::initial(init.disabled)));
     let join = tokio::spawn(run(init, boot_svc, deps, rx, mirror.clone()));
     SupervisorHandle {
         name,
@@ -495,6 +565,10 @@ pub fn spawn_supervisor(
         handed_over: SyncMutex::default(),
     }
 }
+
+/// `PersistFailed` reason when the supervisor task is gone before it acks an
+/// enable or disable.
+const SUPERVISOR_STOPPED: &str = "the service's supervisor has stopped";
 
 /// Mailbox depth for per-supervisor command channels.
 const SUPERVISOR_COMMAND_MAILBOX: usize = 32;

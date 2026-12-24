@@ -48,8 +48,9 @@ pub enum ApiErrorCode {
     IfMatchRequired,
     /// Config PUT's `If-Match` didn't match the current on-disk hash.
     HashMismatch { server_hash: String },
-    /// Config write failed at the IO layer.
-    PersistFailed { reason: String },
+    /// A durable write failed: the config file or a local-store row.
+    /// `what` names the thing being written, for the message.
+    PersistFailed { what: &'static str, reason: String },
     /// A read against the daemon's local store failed.
     QueryFailed { reason: String },
     /// A launch-command preview could not be built. Distinct from
@@ -67,6 +68,12 @@ pub enum ApiErrorCode {
     DuplicateSubscriptionId { id: String },
     /// A `/api/live` connection already holds `limit` subscriptions.
     SubscriptionLimit { limit: usize },
+    /// Management caller referenced a manual reservation that doesn't exist.
+    ReservationNotFound { id: i64 },
+    /// A manual reservation could not be placed: not enough capacity even
+    /// after evicting every service, because other manual reservations hold
+    /// the rest.
+    ReservationNoFit { reason: String },
 }
 
 impl ApiErrorCode {
@@ -96,13 +103,17 @@ impl ApiErrorCode {
             Self::InvalidLiveRequest { .. } => ApiErrorCodeSlug::InvalidLiveRequest,
             Self::DuplicateSubscriptionId { .. } => ApiErrorCodeSlug::DuplicateSubscriptionId,
             Self::SubscriptionLimit { .. } => ApiErrorCodeSlug::SubscriptionLimit,
+            Self::ReservationNotFound { .. } => ApiErrorCodeSlug::ReservationNotFound,
+            Self::ReservationNoFit { .. } => ApiErrorCodeSlug::ReservationNoFit,
         }
     }
 
     /// HTTP status code paired with this error class.
     pub fn status(&self) -> StatusCode {
         match self {
-            Self::ModelNotFound { .. } | Self::ServiceNotFound { .. } => StatusCode::NOT_FOUND,
+            Self::ModelNotFound { .. }
+            | Self::ServiceNotFound { .. }
+            | Self::ReservationNotFound { .. } => StatusCode::NOT_FOUND,
             Self::ServiceDisabled { .. }
             | Self::StartQueueFull { .. }
             | Self::StartFailed { .. }
@@ -116,7 +127,9 @@ impl ApiErrorCode {
             Self::InvalidRequest { .. } | Self::InvalidCursor | Self::InvalidLiveRequest { .. } => {
                 StatusCode::BAD_REQUEST
             }
-            Self::DuplicateSubscriptionId { .. } => StatusCode::CONFLICT,
+            Self::DuplicateSubscriptionId { .. } | Self::ReservationNoFit { .. } => {
+                StatusCode::CONFLICT
+            }
             Self::SubscriptionLimit { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::PreviewFailed { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::IfMatchRequired => StatusCode::PRECONDITION_REQUIRED,
@@ -141,7 +154,8 @@ impl ApiErrorCode {
             | Self::PreviewFailed { .. }
             | Self::InvalidLiveRequest { .. }
             | Self::DuplicateSubscriptionId { .. }
-            | Self::SubscriptionLimit { .. } => ApiErrorKind::InvalidRequestError,
+            | Self::SubscriptionLimit { .. }
+            | Self::ReservationNotFound { .. } => ApiErrorKind::InvalidRequestError,
             Self::ServiceDisabled { .. }
             | Self::StartQueueFull { .. }
             | Self::StartFailed { .. }
@@ -150,7 +164,8 @@ impl ApiErrorCode {
             | Self::UpstreamUnavailable { .. }
             | Self::ProxyInternal { .. }
             | Self::PersistFailed { .. }
-            | Self::QueryFailed { .. } => ApiErrorKind::ServerError,
+            | Self::QueryFailed { .. }
+            | Self::ReservationNoFit { .. } => ApiErrorKind::ServerError,
         }
     }
 
@@ -195,7 +210,7 @@ impl ApiErrorCode {
             Self::HashMismatch { server_hash } => {
                 format!("config was modified since last GET; current hash is {server_hash}")
             }
-            Self::PersistFailed { reason } => format!("writing config to disk failed: {reason}"),
+            Self::PersistFailed { what, reason } => format!("writing {what} failed: {reason}"),
             Self::QueryFailed { reason } => {
                 format!("reading from the local store failed: {reason}")
             }
@@ -209,6 +224,8 @@ impl ApiErrorCode {
             Self::SubscriptionLimit { limit } => {
                 format!("this connection already holds the maximum of {limit} subscriptions")
             }
+            Self::ReservationNotFound { id } => format!("reservation {id} not found"),
+            Self::ReservationNoFit { reason } => format!("reservation cannot fit: {reason}"),
         }
     }
 }
