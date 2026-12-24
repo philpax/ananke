@@ -28,6 +28,7 @@ The program did not answer its health check in time, so ananke stopped it and di
 
 - If the logs show that it was still loading, raise `timeout` in [`[service.health]`](../reference/services.md#health-check). The default is 3 minutes.
 - If it had loaded, `health.http` may be a path that the program does not serve, or the program may listen on another port than `${port}`.
+- If you have added or removed a service since the daemon started, [restart the daemon](../reference/configuration.md#reloading). The others may have been given new ports.
 
 Then enable it and start it again:
 
@@ -48,10 +49,15 @@ The service does not fit, even after evicting everything it may evict. The messa
 - Another service may be protected by its priority or its lifecycle. [Eviction, priorities, and lifecycles](../explanation/eviction.md) has the rules.
 - A program that ananke does not manage may be using the memory.
 - The model may be too big. Reduce `context`, or [move experts to host memory](moe-offload.md).
+- The [estimate may be too high](#the-memory-estimate-is-wrong).
 
 ## `service_blocked`
 
 The services in the way were busy, and stayed busy for 10 seconds. The message names them. Try again later, or give this service a higher `priority`.
+
+## `architecture ... is not recognised`
+
+ananke cannot estimate this model, so it does not start it. The error code is `service_disabled`, but the service is still `idle`, and enabling or retrying it changes nothing. [Reserve its memory yourself](../reference/llama-cpp.md#architectures-ananke-does-not-recognise) with `devices.placement_override`. Ignore the message's advice to set `mode` and `reserve_gb`: only a `command` service accepts them.
 
 ## `service_disabled`
 
@@ -61,10 +67,21 @@ A disabled service does not start until you enable it. `anankectl show my-model`
 
 A `${name}` in the service's command or environment is misspelt. [Placeholders](../reference/services.md#placeholders) lists the valid ones.
 
+## The memory estimate is wrong
+
+The estimate is too low if llama-server runs out of GPU memory although ananke found room for it, and too high if ananke refuses a model that you know fits. The service's page in the web dashboard shows the estimate.
+
+- Set `context`. Without it, ananke assumes 4096 tokens, but llama-server chooses its own size.
+- To leave more room on the GPUs, raise [`devices.gpu_headroom_mb`](../reference/services.md#devices).
+- To replace only the compute buffer, set [`estimation.compute_buffer_mb`](../reference/llama-cpp.md#estimation).
+- To replace the whole estimate, set `devices.placement_override`.
+
+[The memory model](../explanation/memory-model.md) explains what the estimate consists of.
+
 ## An error from Docker or Podman
 
 The message comes from the runtime. The usual causes are an image that has not been pulled or built, a CDI device that does not exist, and a missing mount.
 
 ## No GPUs are found
 
-If `anankectl devices` lists only the CPU, look for `NVML init failed` in the daemon's own log. The daemon could not load `libnvidia-ml.so.1`, which comes with the NVIDIA driver. On NixOS outside the [module](nixos.md), set `LD_LIBRARY_PATH=/run/opengl-driver/lib`.
+If `anankectl devices` lists only the CPU, look for `NVML init failed` in the daemon's own log. The daemon could not load `libnvidia-ml.so.1`, which comes with the NVIDIA driver. If the message says `Dynamic loading not supported`, you have the `musl` archive: download the `gnu` one. On NixOS outside the [module](nixos.md), set `LD_LIBRARY_PATH=/run/opengl-driver/lib`.

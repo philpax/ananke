@@ -19,7 +19,7 @@ A service uses host memory even if the whole model is on the GPU:
 
 - **Buffers for the GPU to read.** llama.cpp keeps the inputs of each batch in host memory that is pinned, which means that it cannot be swapped out. They grow with the batch size and the context.
 - **The process.** The CUDA runtime, the tokenizer, and other bookkeeping, at a few hundred MiB. It grows with the number of layers and of visible GPUs, and is larger for mixture-of-experts models.
-- **The prompt cache.** llama-server keeps the state of earlier conversations, so that it can continue them quickly. `cache_ram_mb` limits it, and is 8 GiB by default. Nothing is allocated at first, but ananke reserves the whole limit, because the cache fills up with use. There are smaller allowances for requests that run in parallel and for the checkpoints llama-server keeps.
+- **The prompt cache.** llama-server keeps the state of earlier conversations, so that it can continue them quickly. `cache_ram_mb` limits it, and is 8 GiB by default. Nothing is allocated at first, but ananke reserves the whole limit, because the cache fills up with use. There is a smaller allowance for requests that run in parallel, and none for the context checkpoints that llama-server also keeps.
 - **Weights and KV cache for layers that are not on the GPU.** With [expert offload](../how-to/moe-offload.md), this is most of the model.
 
 mainline llama.cpp and ik_llama.cpp size several of these differently, so each has its own rules and constants.
@@ -43,9 +43,4 @@ The corrections are lost when the daemon restarts. They do not apply to a servic
 
 Measuring host memory takes some care. llama.cpp maps the model file into memory, so tools such as `top` count the whole file, although the kernel can drop those pages at any time. ananke counts only what the process has really allocated. ik_llama.cpp sometimes reads the weights into memory of its own instead of mapping them, and nothing in the settings says so. ananke recognises this from the measurement.
 
-## When the prediction is wrong
-
-- Set `context`. Without it, ananke assumes 4096 tokens, but llama-server chooses its own size.
-- To leave more room on the GPUs, raise [`devices.gpu_headroom_mb`](../reference/services.md#devices).
-- To replace only the compute buffer, set [`estimation.compute_buffer_mb`](../reference/llama-cpp.md#estimation).
-- To replace the whole prediction, set `devices.placement_override`.
+If a prediction is still wrong for one of your models, [you can correct it](../how-to/failed-start.md#the-memory-estimate-is-wrong).

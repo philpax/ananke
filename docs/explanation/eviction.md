@@ -6,7 +6,7 @@ ananke lets you configure more services than fit in memory at once. When a servi
 
 An `on_demand` service, the default, starts when a request for it arrives and stops after its `idle_timeout`.
 
-A `persistent` service starts with the daemon and has no idle timeout. If it is evicted, ananke starts it again once no on-demand service is loaded. It checks every 5 seconds. Persistent does not mean immovable: the rules below decide when it can be evicted.
+A `persistent` service starts within a few seconds of the daemon and has no idle timeout. If it is evicted, ananke starts it again once no on-demand service is loaded. It checks every 5 seconds. Persistent does not mean immovable: the rules below decide when it can be evicted.
 
 ## Who can be evicted
 
@@ -27,7 +27,7 @@ Do not make two services persistent if they do not fit together. Each can evict 
 
 ananke normally takes the least recently used service first, and adds others until the new one fits. It prefers stopping two forgotten models to stopping the one you just used.
 
-A service whose memory is fixed to a device in advance is handled differently. This applies to a `llama-cpp` service with a `placement_override`, and to a `cpu-only` `command` service. ananke then takes idle services before busy ones, then the lowest priority, then the smallest.
+A service whose memory is fixed to a device in advance is handled differently. This applies to a `llama-cpp` service with a `placement_override`, and to a `command` service that reserves host memory. ananke then takes idle services before busy ones, then the lowest priority, then the smallest.
 
 Nothing is stopped unless the new service will fit afterwards.
 
@@ -35,11 +35,16 @@ Nothing is stopped unless the new service will fit afterwards.
 
 An evicted service gets no new requests, and finishes those it has. ananke waits for them for up to `max_request_duration`, then for `drain_timeout`, and for up to `extended_stream_drain` if any are left. Then it sends SIGTERM, and SIGKILL after `stop_grace`. An idle service gets SIGTERM at once. The next request for the evicted service starts it again.
 
-## When nothing can be evicted
+## When eviction is not enough
 
-If the services in the way are busy but have the same or a lower priority, the new one waits for them. After 10 seconds, its requests fail with the error `service_blocked`, which names them. Time spent waiting for an eviction to finish does not count.
+If evicting everything it may evict would not make enough room, a start usually fails at once with `insufficient_capacity`. It waits in two cases:
 
-If waiting cannot help, the requests fail at once with `insufficient_capacity`.
+- **Nothing can be evicted, and a busy service has the same priority.** That service can usually be evicted once it is idle. If it is still busy after 10 seconds, the start fails with `service_blocked`, which names it.
+- **A service of the same or a lower priority is itself evicting others**, and stopping it as well would make enough room. The time this takes does not count towards the 10 seconds.
+
+The first case is narrower than it looks. ananke does not wait for a busy service with a higher priority, although it could be evicted once idle. And if anything can be evicted, there is no wait, even if it is too small to help. With an idle embedding model loaded beside a busy chat model, a start that needs the chat model's memory fails at once.
+
+A service whose memory is fixed to a device in advance is again different. It waits for a busy service of the same priority whatever else is loaded.
 
 ## What counts as free
 
