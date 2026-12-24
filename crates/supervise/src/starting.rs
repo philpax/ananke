@@ -9,7 +9,7 @@ use tracing::{info, warn};
 
 use crate::{
     RunLoop, STARTING_SIGTERM_GRACE, StartingOutcome, Step, drain,
-    handle::{StartFailure, StartOutcome},
+    handle::{StartFailure, StartFailureKind, StartOutcome},
     health::{HealthConfig, HealthOutcome, wait_healthy},
     launch::launch_workload,
     logs::{spawn_pump_combined, spawn_pump_stderr, spawn_pump_stdout},
@@ -285,6 +285,14 @@ impl RunLoop {
         run_id: i64,
         after_deadline: bool,
     ) -> Step {
+        if self.went_down_with_daemon(&exit).await {
+            let failure = StartFailure {
+                kind: StartFailureKind::Disabled,
+                message: "supervisor shutting down".into(),
+            };
+            self.fail_start(failure, ServiceState::Stopped);
+            return Step::Exit;
+        }
         // Detect OOM kill: workload died within 30 s from a SIGKILL (native
         // process only — containers report a numeric code, and runtime OOM is
         // surfaced via the exit code, not a signal).

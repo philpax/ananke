@@ -36,6 +36,10 @@ const BACKGROUND_RETRY_WAITS: [Duration; 2] = [Duration::from_secs(30), Duration
 /// with it, unless a process it left behind still holds them.
 const OUTPUT_SETTLE_TIMEOUT: Duration = Duration::from_secs(1);
 
+/// How long to wait for the daemon to notice a shutdown that a process seems to
+/// have died of. Both are signalled at the same moment, so either can be first.
+const SHUTDOWN_NOTICE_TIMEOUT: Duration = Duration::from_millis(250);
+
 /// The most of a last output line that a failure repeats.
 const LAST_OUTPUT_CHARS: usize = 200;
 
@@ -129,6 +133,25 @@ impl RunLoop {
         (last + wait)
             .checked_duration_since(now)
             .filter(|left| !left.is_zero())
+    }
+
+    /// Whether a process that is gone went down with the daemon, which makes its
+    /// exit no failure. Ctrl-C signals the whole process group, and systemd the
+    /// whole control group unless `KillMode` says otherwise, so a child can be
+    /// gone before its supervisor is asked to stop it.
+    pub(crate) async fn went_down_with_daemon(
+        &mut self,
+        exit: &std::io::Result<WorkloadExit>,
+    ) -> bool {
+        let told_to_stop = self.deps.shutting_down.wait_for(|stopping| *stopping);
+        let patience = match exit {
+            Ok(exit) if is_stop_signal(exit) => SHUTDOWN_NOTICE_TIMEOUT,
+            _ => Duration::ZERO,
+        };
+        matches!(
+            tokio::time::timeout(patience, told_to_stop).await,
+            Ok(Ok(_))
+        )
     }
 
     /// Record that a service which was running has ended on its own.
@@ -273,6 +296,16 @@ fn disable_reason(kind: FailureKind) -> DisableReason {
     }
 }
 
+/// Whether the process died of a signal that asks a program to stop, directly
+/// or by the exit code that a shell or a container runtime makes of one.
+fn is_stop_signal(exit: &WorkloadExit) -> bool {
+    let signal = match exit {
+        WorkloadExit::Signal(signal) => *signal,
+        WorkloadExit::Code(code) => code - 128,
+    };
+    [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM].contains(&signal)
+}
+
 fn signal_name(signal: i32) -> String {
     match nix::sys::signal::Signal::try_from(signal) {
         Ok(signal) => signal.as_str().to_string(),
@@ -300,6 +333,26 @@ mod tests {
         assert_eq!(format_window(Duration::from_secs(90)), "90s");
         assert_eq!(signal_name(6), "SIGABRT");
         assert_eq!(signal_name(200), "signal 200");
+    }
+
+    #[test]
+    fn a_stop_signal_is_told_from_other_ends() {
+        for exit in [
+            WorkloadExit::Signal(libc::SIGTERM),
+            WorkloadExit::Signal(libc::SIGINT),
+            WorkloadExit::Code(143),
+        ] {
+            assert!(is_stop_signal(&exit), "{exit:?}");
+        }
+        for exit in [
+            WorkloadExit::Signal(libc::SIGKILL),
+            WorkloadExit::Signal(libc::SIGABRT),
+            WorkloadExit::Code(0),
+            WorkloadExit::Code(1),
+            WorkloadExit::Code(137),
+        ] {
+            assert!(!is_stop_signal(&exit), "{exit:?}");
+        }
     }
 
     #[test]

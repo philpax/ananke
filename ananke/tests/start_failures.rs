@@ -458,6 +458,66 @@ async fn a_crash_while_running_is_reported_but_not_counted() {
     h.cleanup().await;
 }
 
+/// Ctrl-C, and systemd by default, signal the children together with the
+/// daemon. They are gone before the daemon asks them to stop, which is neither
+/// a crash nor a start that failed.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_child_that_goes_down_with_the_daemon_did_not_fail() {
+    for (healthy, end) in [(false, libc::SIGINT), (true, libc::SIGTERM), (true, 0)] {
+        let h = harness(minimal_llama_service("demo", 0)).await;
+        h.echo_state.unhealthy.store(!healthy, Ordering::Relaxed);
+        let handle = h.supervisors[0].clone();
+        let pid = start(&handle).await;
+        if healthy {
+            wait_until("the service", || {
+                handle.peek_state() == ServiceState::Running
+            })
+            .await;
+        }
+        // A child that handles the signal exits by itself, and later. One that
+        // does not can be gone before the daemon has looked at its own.
+        if end == 0 {
+            h.shutting_down.send(true).unwrap();
+            assert!(h.process_spawner.exit(pid, 0));
+        } else {
+            assert!(h.process_spawner.kill_from_outside(pid, end));
+            sleep(Duration::from_millis(50)).await;
+            h.shutting_down.send(true).unwrap();
+        }
+        wait_until("the supervisor to stop", || {
+            handle.peek_state() == ServiceState::Stopped
+        })
+        .await;
+        let after = detail(&h).await;
+        assert_eq!(after.last_error, None, "healthy: {healthy}");
+        assert!(after.recent_failures.is_empty());
+        assert!(log(&h).await.is_empty());
+        assert!(h.state.db.list_running().await.unwrap().is_empty());
+        // The daemon still asks it to stop, and must not wait for an answer.
+        handle.shutdown().await;
+        h.cleanup().await;
+    }
+}
+
+/// Anyone else who stops the process is reported.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_signal_without_a_shutdown_is_a_failure() {
+    let h = harness(minimal_llama_service("demo", 0)).await;
+    let state = start_and(&h, |pid| {
+        h.process_spawner.kill_from_outside(pid, libc::SIGTERM)
+    })
+    .await;
+    assert_eq!(state, ServiceState::Idle);
+    assert_eq!(
+        last_error(&h).await.unwrap(),
+        (
+            FailureKind::ExitedEarly,
+            "the process was killed by SIGTERM before its health check passed".into()
+        )
+    );
+    h.cleanup().await;
+}
+
 /// The watcher asks every five seconds. Its attempts are spread out, so that a
 /// problem that passes within minutes does not leave the service disabled, and
 /// they end once the service is.

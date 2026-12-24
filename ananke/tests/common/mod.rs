@@ -80,6 +80,8 @@ pub struct TestHarness {
     pub process_spawner: Arc<ananke_system::FakeSpawner>,
     /// Concrete handle to the in-memory container runtime.
     pub container_engine: Arc<ananke_system::container::FakeContainerEngine>,
+    /// The daemon-wide "shutting down" flag, which a signal sets in production.
+    pub shutting_down: tokio::sync::watch::Sender<bool>,
     /// Shutdown channel for the reload reconciler task.
     pub reconciler_shutdown: tokio::sync::watch::Sender<bool>,
     /// Join handle for the reload reconciler; awaited in `cleanup`.
@@ -163,6 +165,7 @@ pub async fn build_harness(services: Vec<ServiceConfig>) -> TestHarness {
 
     let estimate_cache = ananke_events::EstimateCache::new();
     let mirror_changed = ananke_events::ChangeSignal::new();
+    let (shutting_down, shutting_down_rx) = tokio::sync::watch::channel(false);
     let deps = ananke::supervise::SupervisorDeps {
         db: db.clone(),
         batcher: batcher.clone(),
@@ -178,6 +181,7 @@ pub async fn build_harness(services: Vec<ServiceConfig>) -> TestHarness {
         activity: activity.clone(),
         estimate_cache: estimate_cache.clone(),
         mirror_changed: mirror_changed.clone(),
+        shutting_down: shutting_down_rx.clone(),
     };
     let mut supervisors = Vec::new();
     for svc in &services_rewritten {
@@ -211,6 +215,7 @@ pub async fn build_harness(services: Vec<ServiceConfig>) -> TestHarness {
         system: system.clone(),
         estimate_cache,
         mirror_changed,
+        shutting_down: shutting_down_rx,
         started_at: tokio::time::Instant::now(),
         reservations: ananke::reservations::ReservationStore::default(),
     };
@@ -237,6 +242,7 @@ pub async fn build_harness(services: Vec<ServiceConfig>) -> TestHarness {
         fs: fs_concrete,
         process_spawner: fake_spawner,
         container_engine,
+        shutting_down,
         reconciler_shutdown,
         reconciler_join,
     }

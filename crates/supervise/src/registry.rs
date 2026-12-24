@@ -60,6 +60,7 @@ mod tests {
             activity: ananke_tracking::activity::ActivityTable::new(),
             estimate_cache: crate::estimate_cache::EstimateCacheHandle::new(),
             mirror_changed: ananke_events::ChangeSignal::new(),
+            shutting_down: tokio::sync::watch::channel(false).1,
         };
         let handle = Arc::new(spawn_supervisor(init, svc.clone(), deps));
 
