@@ -56,34 +56,60 @@ pub(crate) fn standing_pledges<T: KillHandle>(
 
 /// Whether a manual reservation holds memory on `slot`.
 pub(crate) fn is_reserved(table: &AllocationTable, slot: &DeviceSlot) -> bool {
-    table
-        .iter()
-        .any(|(name, row)| is_manual_reservation(name) && row.contains_key(slot))
+    reservations_on(table, slot).next().is_some()
 }
 
-/// Whether `service_name` is on a device with a manual reservation, and the
-/// `used_mb` it uses there do not fit beside the `pledges` of the others. The
-/// service that grew is the one to leave: the reservation has no supervisor
-/// and outranks every service, and the peers beside it took no more than they
-/// were given.
-pub(crate) fn overruns_reservation(
+/// Whether the `used_mb` that `service_name` uses on its device reach into a
+/// manual reservation there. The service that grew is the one to leave: the
+/// reservation has no supervisor and outranks every service, and the peers
+/// beside it took no more than they were given. A service that is leaving
+/// already is not told to again.
+///
+/// A peer that is stopping has its memory until it is gone, so it counts. A
+/// reservation's own victims do not: it has to wait for them anyway, and once
+/// they are gone their memory is not in the way.
+pub(crate) fn overruns_reservation<T: KillHandle>(
     service_name: &SmolStr,
     used_mb: u64,
-    pledges: &AllocationTable,
+    table: &AllocationTable,
+    registry: &ServiceRegistry<T>,
     snapshot: &DeviceSnapshot,
 ) -> bool {
-    let Some(slot) = pledges.get(service_name).and_then(pledged_slot) else {
+    if registry
+        .get(service_name)
+        .is_none_or(|handle| handle.is_draining())
+    {
+        return false;
+    }
+    let Some(slot) = table.get(service_name).and_then(pledged_slot) else {
         return false;
     };
     let Some(total_bytes) = snapshot.total_bytes(&slot) else {
         return false;
     };
-    let others_mb: u64 = pledges
+    let makes_room_for = |name: &SmolStr, reservation: &SmolStr| {
+        registry
+            .get(name)
+            .is_some_and(|handle| handle.leaves_for(reservation))
+    };
+    reservations_on(table, &slot).any(|reservation| {
+        let others_mb: u64 = table
+            .iter()
+            .filter(|(name, _)| *name != service_name && !makes_room_for(name, reservation))
+            .filter_map(|(_, row)| row.get(&slot))
+            .sum();
+        (others_mb + used_mb) * 1024 * 1024 > total_bytes
+    })
+}
+
+fn reservations_on<'a>(
+    table: &'a AllocationTable,
+    slot: &'a DeviceSlot,
+) -> impl Iterator<Item = &'a SmolStr> {
+    table
         .iter()
-        .filter(|(name, _)| *name != service_name)
-        .filter_map(|(_, row)| row.get(&slot))
-        .sum();
-    is_reserved(pledges, &slot) && (others_mb + used_mb) * 1024 * 1024 > total_bytes
+        .filter(|(name, row)| is_manual_reservation(name) && row.contains_key(slot))
+        .map(|(name, _)| name)
 }
 
 fn is_manual_reservation(name: &SmolStr) -> bool {
@@ -384,6 +410,10 @@ mod tests {
         async fn fast_kill(&self, _reason: ananke_placement::DrainReason) {}
 
         fn is_draining(&self) -> bool {
+            false
+        }
+
+        fn leaves_for(&self, _claim: &SmolStr) -> bool {
             false
         }
 

@@ -30,24 +30,33 @@ pub struct Eviction {
 }
 
 impl Eviction {
-    /// Mark `victims` as leaving. `None` if one has no supervisor any more: a
-    /// config reload removed it, and is already stopping it.
+    /// Mark `victims` as leaving for `claim`. `None` if one has no supervisor
+    /// any more: a config reload removed it, and is already stopping it.
     ///
     /// Call it under the hold of the table lock that pledges the memory, so
     /// nobody sees the claim beside victims that look set to stay.
     pub fn announce<'a>(
         registry: &SupervisorRegistry,
+        claim: &SmolStr,
         victims: impl IntoIterator<Item = &'a SmolStr>,
     ) -> Option<Self> {
         let victims = victims
             .into_iter()
             .map(|victim| {
                 let handle = registry.get(victim)?;
-                let notice = handle.announce_drain();
+                let notice = handle.announce_eviction(claim);
                 Some((handle, notice))
             })
             .collect::<Option<_>>()?;
         Some(Self { victims })
+    }
+
+    /// Follow the claim to a new key in the table, under the same hold of its
+    /// lock.
+    pub fn rename(&mut self, claim: &SmolStr) {
+        for (victim, notice) in &mut self.victims {
+            *notice = victim.announce_eviction(claim);
+        }
     }
 
     /// Pledge `want` to `name`, out of the victims' pledges as far as they go,
@@ -206,7 +215,8 @@ mod tests {
             registry.insert("victim".into(), Arc::new(victim));
             let mut table = AllocationTable::from([("victim".into(), want.clone())]);
 
-            let eviction = Eviction::announce(&registry, [&"victim".into()]).unwrap();
+            let eviction =
+                Eviction::announce(&registry, &"claim".into(), [&"victim".into()]).unwrap();
             let claim = "claim".into();
             if returnable {
                 eviction

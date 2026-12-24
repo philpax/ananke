@@ -842,6 +842,38 @@ async fn a_start_evicted_while_making_room_keeps_its_victims_memory_pledged() {
     card.finish(&["newcomer"]).await;
 }
 
+/// A service that a reservation evicts is on its way out for that reservation,
+/// so another may grow into what will be left beside the two of them.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn growth_beside_a_reservation_does_not_wait_for_its_victim() {
+    let card = Card::new(vec![service("victim", 18, 40)]).await;
+    card.add_dynamic("comfy", 2, 20, 50).await;
+    card.start("victim").await;
+    card.start("comfy").await;
+    card.observe("comfy", 2).await;
+    let busy = card.keep_busy("victim");
+    let id = reserve(&card, 10).await;
+    wait_until("the victim to drain", || {
+        card.state_of("victim") == ServiceState::Draining
+    })
+    .await;
+    assert_eq!(card.pledged_gib("victim"), 8, "10 of 18 GiB are taken over");
+
+    card.observe("comfy", 14).await;
+    assert_eq!(card.state_of("comfy"), ServiceState::Running);
+    drop(busy);
+    wait_until("the victim to be gone", || !card.holds("victim")).await;
+    card.observe("comfy", 14).await;
+    assert_eq!(card.state_of("comfy"), ServiceState::Running);
+
+    card.observe("comfy", 15).await;
+    wait_until("comfy to be stopped", || !card.holds("comfy")).await;
+    ananke::reservations::remove(&card.h.state, id)
+        .await
+        .unwrap();
+    card.finish(&[]).await;
+}
+
 /// A queued start waits for an eviction only if it can help. A reservation
 /// placed meanwhile can take the memory that made the wait worthwhile.
 #[tokio::test(flavor = "current_thread", start_paused = true)]

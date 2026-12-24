@@ -633,10 +633,48 @@ async fn growth_beside_a_reservations_victim_kills_nobody() {
             .chain(reservation.into_iter().filter(|(_, gib)| *gib > 0))
             .collect();
         let mut d = reserved_device(DeviceSlot::Gpu(1), &pledges);
-        let _leaving = d.bystander_handle.announce_drain();
+        let _leaving = d
+            .bystander_handle
+            .announce_eviction(&"reservation:1".into());
         d.observe(&[4, 5, 6, 7, 8]).await;
         assert!(!was_killed(&mut d.comfy), "{pledges:?}");
         assert!(!was_killed(&mut d.bystander), "{pledges:?}");
+    }
+}
+
+/// A service that is stopping has its memory until it is gone, which can take
+/// as long as its last request. Only the reservation that it makes room for has
+/// to wait for that memory. To any other, it is in use.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_stopping_service_leaves_less_room_beside_a_reservation() {
+    for (leaves_for, others) in [
+        (None, vec![("bystander", 8), ("reservation:1", 10)]),
+        // 4 GiB went to the start that evicts it.
+        (
+            Some("starter"),
+            vec![("bystander", 4), ("starter", 4), ("reservation:1", 10)],
+        ),
+        // 2 GiB went to a reservation that it leaves for.
+        (
+            Some("reservation:2"),
+            vec![
+                ("bystander", 6),
+                ("reservation:2", 2),
+                ("reservation:1", 10),
+            ],
+        ),
+    ] {
+        let pledges: Vec<_> = [("comfy", 4)].into_iter().chain(others).collect();
+        let mut d = reserved_device(DeviceSlot::Gpu(1), &pledges);
+        let _leaving = match leaves_for {
+            Some(claim) => d.bystander_handle.announce_eviction(&claim.into()),
+            None => d.bystander_handle.announce_drain(),
+        };
+        d.observe(&[5, 6]).await;
+        assert!(!was_killed(&mut d.comfy), "{leaves_for:?}: 6 GiB fit");
+        d.observe(&[7]).await;
+        assert!(was_killed(&mut d.comfy), "{leaves_for:?}: 7 GiB do not");
+        assert!(!was_killed(&mut d.bystander), "{leaves_for:?}");
     }
 }
 

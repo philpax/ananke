@@ -171,9 +171,15 @@ where
             // stays up.
             let used_mb = observed / (1024 * 1024);
             if pledged_mb.is_some_and(|pledged_mb| used_mb > pledged_mb) {
-                let pledges = standing_pledges(&allocations.lock(), &registry);
                 let snapshot = snapshot.read().clone();
-                if overruns_reservation(&service_name, used_mb, &pledges, &snapshot) {
+                let overrun = overruns_reservation(
+                    &service_name,
+                    used_mb,
+                    &allocations.lock(),
+                    &registry,
+                    &snapshot,
+                );
+                if overrun {
                     warn!(
                         service = %service_name,
                         observed,

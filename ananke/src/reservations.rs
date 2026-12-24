@@ -303,7 +303,7 @@ fn claim_memory(
         )?;
         // A reload can take a victim out of the registry in between. The next
         // plan does without it.
-        if let Some(eviction) = Eviction::announce(&state.registry, &victims) {
+        if let Some(eviction) = Eviction::announce(&state.registry, &key, &victims) {
             break (eviction, victims);
         }
     };
@@ -331,10 +331,11 @@ impl Claim {
     /// Pledge the memory to the id the database assigned, taking over the
     /// victims' pledges. Returns the services to stop and what they gave up.
     fn store(mut self, id: i64) -> (Eviction, Takeover) {
-        let eviction = std::mem::take(&mut self.eviction);
+        let mut eviction = std::mem::take(&mut self.eviction);
         let mut table = self.allocations.lock();
         table.remove(&manual_reservation_key(UNSTORED_ID));
         let key = manual_reservation_key(id);
+        eviction.rename(&key);
         let takeover = eviction.take_over_returnably(&mut table, &key, &self.want);
         (eviction, takeover)
     }
@@ -459,7 +460,8 @@ mod tests {
             let (mut claim, allocations) = claimed();
             let pledge = BTreeMap::from([(DeviceSlot::Cpu, 2048)]);
             allocations.lock().insert("victim".into(), pledge);
-            claim.eviction = Eviction::announce(&registry, [&"victim".into()]).unwrap();
+            let key = manual_reservation_key(UNSTORED_ID);
+            claim.eviction = Eviction::announce(&registry, &key, [&"victim".into()]).unwrap();
 
             if stored {
                 claim.store(7);

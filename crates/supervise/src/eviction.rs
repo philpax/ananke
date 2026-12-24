@@ -139,7 +139,7 @@ impl RunLoop {
         }
         let (view, remaining) = after_eviction(snapshot, &table, victims);
         ananke_allocator::can_fit(want, &view, &remaining, Some(name)).ok()?;
-        let eviction = Eviction::announce(&self.deps.registry, standing)?;
+        let eviction = Eviction::announce(&self.deps.registry, name, standing)?;
         eviction.take_over(&mut table, name, want);
         Some(Claim { view, eviction })
     }
