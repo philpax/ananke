@@ -31,14 +31,14 @@ timeout = "10m"
 | `lifecycle` | string | `"on_demand"` | `"on_demand"` starts the service for a request and stops it when idle. `"persistent"` keeps it running. See [Eviction, priorities, and lifecycles](../explanation/eviction.md). |
 | `priority` | u8 | `50` (or `[defaults]` value) | Which services this one may [evict](../explanation/eviction.md) while they are busy: those with a lower number. |
 | `idle_timeout` | duration string | `10m` (or `[defaults]` value) | How long an on-demand service stays loaded without a request. |
-| `description` | string | none | Description shown in `/v1/models`, `/api/services`, and the web dashboard. |
+| `description` | string | none | Description shown in `/api/services` and the web dashboard. |
 | `modality` | string | `"chat"` | `"chat"` or `"embedding"`, shown to clients and in the web dashboard. The API leaves the field out for `"chat"`. On a `llama-cpp` service, `"embedding"` also passes `--embeddings`, and the GGUF decides the pooling. |
 | `filters` | table | none | Changes made to each request. See [Request filters](#request-filters). |
 | `metadata` | map string → toml value | none | Values returned through the API. See [Metadata](#metadata). |
 | `devices` | table | none | Which devices the service may use, and how it is split across them. See [Devices](#devices). |
-| `extra_args` | array of string | none | Arguments added to the end of the launch command. |
+| `extra_args` | array of string | none | Arguments added to the end of llama-server's command line. A `command` service accepts them, but does not use them. |
 | `extra_args_append` | array of string | none | Arguments added after the `extra_args` that this service inherits through `extends`, rather than replacing them. |
-| `env` | map string → string | none | Environment variables for the process. The values accept [placeholders](#placeholders). |
+| `env` | map string → string | none | Environment variables for the process. The values accept [placeholders](#placeholders), except on a `llama-cpp` service outside a container. |
 | `env_inherit` | bool | `true` | Whether the process also gets the daemon's environment, which `env` overrides. With `false`, it gets only `env` and `CUDA_VISIBLE_DEVICES`. Containers never inherit it. |
 | `health` | table | none | How ananke tells that the service is ready. See [Health check](#health-check). |
 | `drain_timeout` | duration string | `30s` | How long to wait after the last request in flight ends before sending SIGTERM. Skipped when there was none. |
@@ -141,7 +141,7 @@ ananke measures a service's memory by adding up its process and all of that proc
 
 ## Placeholders
 
-ananke replaces these in `command`, `shutdown_command`, `launcher`, and the values of `env`:
+ananke replaces these in `command`, `shutdown_command`, `launcher`, and the values of `env`. The exception is the `env` of a `llama-cpp` service that runs outside a container, which is passed on as it is written.
 
 | Placeholder | Value |
 | --- | --- |

@@ -21,7 +21,8 @@ pub struct RawCommandService {
     /// [placeholders](services.md#placeholders).
     #[config_schema(doc_default = "*required*")]
     pub command: Option<Vec<String>>,
-    /// Working directory for the spawned process.
+    /// Accepted, but not used yet. The program runs in the daemon's working
+    /// directory.
     pub workdir: Option<PathBuf>,
     /// Memory to reserve. See [Allocation](#allocation).
     #[config_schema(doc_default = "*required*")]

@@ -33,8 +33,8 @@ pub struct RawContainerConfig {
     /// `"bridge"` or `"host"`. See [Networking](#networking).
     #[config_schema(default = "bridge")]
     pub network: Option<SmolStr>,
-    /// Port the program listens on inside a bridge-networked container. Rejected
-    /// with host networking.
+    /// Port the program listens on inside a bridge-networked container. Ignored with
+    /// host networking.
     #[config_schema(doc_default = "*required in bridge mode*")]
     pub container_port: Option<u16>,
     /// IPC namespace, one of `"private"`, `"host"`. `host` shares the host

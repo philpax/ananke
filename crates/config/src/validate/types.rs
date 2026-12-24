@@ -127,7 +127,7 @@ pub struct ServiceConfig {
     pub allocation_mode: AllocationMode,
     /// Whether the service is reachable through the OpenAI multiplexer.
     pub openai_compat: bool,
-    /// Free-form description surfaced in `/v1/models` and `/api/services`.
+    /// Free-form description surfaced in `/api/services`.
     pub description: Option<String>,
     /// What kind of model the service exposes (chat or embedding).
     /// Defaults to [`Modality::Chat`], so a config that says nothing gets a

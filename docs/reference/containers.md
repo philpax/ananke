@@ -12,7 +12,7 @@ A `[service.container]` table runs a service of either template in Docker or Pod
 | `entrypoint` | string | the image's own | Replaces the image's entrypoint. `llama_server` has no effect in a container, so this is also how to choose the program for a `llama-cpp` service. |
 | `workdir` | string | the image's own | Working directory inside the container. |
 | `network` | string | `bridge` | `"bridge"` or `"host"`. See [Networking](#networking). |
-| `container_port` | u16 | *required in bridge mode* | Port the program listens on inside a bridge-networked container. Rejected with host networking. |
+| `container_port` | u16 | *required in bridge mode* | Port the program listens on inside a bridge-networked container. Ignored with host networking. |
 | `ipc` | string | `private` | IPC namespace, one of `"private"`, `"host"`. `host` shares the host `/dev/shm`, which vLLM and other multi-worker runtimes need. |
 | `gpu_device` | string | none | CDI name of a GPU, such as `nvidia.com/gpu=${id}`, with `${id}` exactly once. Unset, the container gets no GPU. See [GPUs](#gpus). |
 | `mounts` | array of table | none | Bind mounts. See [Mounts](#mounts). |

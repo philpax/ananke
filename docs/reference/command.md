@@ -25,7 +25,7 @@ The program has to listen on the port ananke gives it, as `${port}`. [Placeholde
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `command` | array of string | *required* | The program and its arguments. Accepts [placeholders](services.md#placeholders). |
-| `workdir` | path | none | Working directory for the spawned process. |
+| `workdir` | path | none | Accepted, but not used yet. The program runs in the daemon's working directory. |
 | `allocation` | table | *required* | Memory to reserve. See [Allocation](#allocation). |
 | `private_port` | u16 | auto-assigned | The port the program listens on. Set it for a program whose port is fixed. Unset, ananke picks one and passes it as `${port}`. |
 | `shutdown_command` | array of string | none | A command to run after the process has been stopped, for a wrapper that leaves something running, such as a script that calls `docker run`. Accepts the same placeholders as `command`. |

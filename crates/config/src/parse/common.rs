@@ -44,7 +44,7 @@ pub struct RawServiceCommon {
     /// How long an on-demand service stays loaded without a request.
     #[config_schema(duration, default = crate::docs::DEFAULT_IDLE_TIMEOUT_MS, inherits_defaults)]
     pub idle_timeout: Option<String>,
-    /// Description shown in `/v1/models`, `/api/services`, and the web dashboard.
+    /// Description shown in `/api/services` and the web dashboard.
     pub description: Option<String>,
     /// `"chat"` or `"embedding"`, shown to clients and in the web dashboard. The API
     /// leaves the field out for `"chat"`. On a `llama-cpp` service, `"embedding"`
@@ -57,13 +57,15 @@ pub struct RawServiceCommon {
     /// Which devices the service may use, and how it is split across them. See
     /// [Devices](#devices).
     pub devices: Option<RawServiceDevices>,
-    /// Arguments added to the end of the launch command.
+    /// Arguments added to the end of llama-server's command line. A `command`
+    /// service accepts them, but does not use them.
     pub extra_args: Option<Vec<String>>,
     /// Arguments added after the `extra_args` that this service inherits through
     /// `extends`, rather than replacing them.
     pub extra_args_append: Option<Vec<String>>,
     /// Environment variables for the process. The values accept
-    /// [placeholders](#placeholders).
+    /// [placeholders](#placeholders), except on a `llama-cpp` service outside a
+    /// container.
     pub env: Option<BTreeMap<String, String>>,
     /// Whether the process also gets the daemon's environment, which `env`
     /// overrides. With `false`, it gets only `env` and `CUDA_VISIBLE_DEVICES`.

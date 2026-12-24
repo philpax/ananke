@@ -23,7 +23,7 @@ let
     management_listen = optional string "Address of the management API and the web dashboard.";
     data_dir = optional string "Directory for the database. Under `$XDG_DATA_HOME` instead, if that is set.";
     shutdown_timeout = optional string "How long the daemon waits for its services to stop when it shuts down.";
-    allow_external_management = optional types.bool "Has to be `true` for `management_listen` to be anything but a loopback address.";
+    allow_external_management = optional types.bool "Has to be `true` for `management_listen` to be anything but a loopback address. The management API has no authentication, so set this only on a network you trust.";
     allow_external_services = optional types.bool "Make each service's own `port` reachable from other machines. The OpenAI API has its own address, `openai_api.listen`.";
     private_port_start = optional types.ints.u16 "First of the loopback ports that ananke gives to services.";
     private_port_end = optional types.ints.u16 "Last of those ports. Move the range if another program uses ports in it.";
@@ -79,7 +79,7 @@ let
     entrypoint = optional string "Replaces the image's entrypoint. `llama_server` has no effect in a container, so this is also how to choose the program for a `llama-cpp` service.";
     workdir = optional string "Working directory inside the container.";
     network = optional string "`\"bridge\"` or `\"host\"`. See Networking.";
-    container_port = optional types.ints.u16 "Port the program listens on inside a bridge-networked container. Rejected with host networking.";
+    container_port = optional types.ints.u16 "Port the program listens on inside a bridge-networked container. Ignored with host networking.";
     ipc = optional string "IPC namespace, one of `\"private\"`, `\"host\"`. `host` shares the host `/dev/shm`, which vLLM and other multi-worker runtimes need.";
     gpu_device = optional string "CDI name of a GPU, such as `nvidia.com/gpu=\${id}`, with `\${id}` exactly once. Unset, the container gets no GPU. See GPUs.";
     mounts = optional (types.listOf RawContainerMount) "Bind mounts. See Mounts.";
@@ -143,14 +143,14 @@ let
     lifecycle = optional (types.enum [ "persistent" "on_demand" ]) "`\"on_demand\"` starts the service for a request and stops it when idle. `\"persistent\"` keeps it running. See Eviction, priorities, and lifecycles.";
     priority = optional types.ints.u8 "Which services this one may evict while they are busy: those with a lower number.";
     idle_timeout = optional string "How long an on-demand service stays loaded without a request.";
-    description = optional string "Description shown in `/v1/models`, `/api/services`, and the web dashboard.";
+    description = optional string "Description shown in `/api/services` and the web dashboard.";
     modality = optional (types.enum [ "chat" "embedding" ]) "`\"chat\"` or `\"embedding\"`, shown to clients and in the web dashboard. The API leaves the field out for `\"chat\"`. On a `llama-cpp` service, `\"embedding\"` also passes `--embeddings`, and the GGUF decides the pooling.";
     filters = optional RawFilters "Changes made to each request. See Request filters.";
     metadata = optional (types.attrsOf types.anything) "Values returned through the API. See Metadata.";
     devices = optional RawServiceDevices "Which devices the service may use, and how it is split across them. See Devices.";
-    extra_args = optional (types.listOf string) "Arguments added to the end of the launch command.";
+    extra_args = optional (types.listOf string) "Arguments added to the end of llama-server's command line. A `command` service accepts them, but does not use them.";
     extra_args_append = optional (types.listOf string) "Arguments added after the `extra_args` that this service inherits through `extends`, rather than replacing them.";
-    env = optional (types.attrsOf string) "Environment variables for the process. The values accept placeholders.";
+    env = optional (types.attrsOf string) "Environment variables for the process. The values accept placeholders, except on a `llama-cpp` service outside a container.";
     env_inherit = optional types.bool "Whether the process also gets the daemon's environment, which `env` overrides. With `false`, it gets only `env` and `CUDA_VISIBLE_DEVICES`. Containers never inherit it.";
     health = optional RawHealth "How ananke tells that the service is ready. See Health check.";
     drain_timeout = optional string "How long to wait after the last request in flight ends before sending SIGTERM. Skipped when there was none.";
@@ -194,7 +194,7 @@ let
     launcher = optional (types.listOf string) "A command line that replaces `llama-server -m <model> ...`. See Launching llama-server.";
     container = optional RawContainerConfig "Run the service in a container. See Container settings.";
     command = optional (types.listOf string) "The program and its arguments. Accepts placeholders.";
-    workdir = optional string "Working directory for the spawned process.";
+    workdir = optional string "Accepted, but not used yet. The program runs in the daemon's working directory.";
     allocation = optional RawAllocation "Memory to reserve. See Allocation.";
     private_port = optional types.ints.u16 "The port the program listens on. Set it for a program whose port is fixed. Unset, ananke picks one and passes it as `\${port}`.";
     shutdown_command = optional (types.listOf string) "A command to run after the process has been stopped, for a wrapper that leaves something running, such as a script that calls `docker run`. Accepts the same placeholders as `command`.";

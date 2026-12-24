@@ -70,7 +70,8 @@ pub struct DaemonConfig {
     #[config_schema(duration)]
     pub shutdown_timeout: String,
     /// Has to be `true` for `management_listen` to be anything but a loopback
-    /// address.
+    /// address. The management API has no authentication, so set this only on a
+    /// network you trust.
     #[serde(default)]
     pub allow_external_management: bool,
     /// Make each service's own `port` reachable from other machines. The OpenAI API
