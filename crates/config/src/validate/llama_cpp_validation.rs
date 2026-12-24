@@ -26,6 +26,17 @@ pub(crate) fn validate_llama_cpp(
             "service {name}: template llama-cpp requires `model`"
         ))
     })?;
+    for (field, tokens) in [
+        ("max_input_tokens", lc.common.max_input_tokens),
+        ("max_tokens", lc.common.max_tokens),
+    ] {
+        if tokens.is_some() {
+            return Err(fail(format!(
+                "service {name}: {field} is for command services; a llama-cpp service takes its \
+                 limits from `context` and the model's GGUF"
+            )));
+        }
+    }
     let runtime = match &lc.runtime {
         None | Some(RawRuntime::LlamaCpp) => {
             // ik's --spec-type takes "mtp:..." specs; mainline's takes

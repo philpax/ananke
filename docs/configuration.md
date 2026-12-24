@@ -142,6 +142,8 @@ These fields appear at the top level of every `[[service]]` block, regardless of
 | `description` | string | none | Human-readable description exposed through `/v1/models` and `/api/services`. |
 | `modality` | string | `"chat"` | `"chat"` or `"embedding"` (see [Embedding Services](#embedding-services)). On `llama-cpp` services, `"embedding"` also passes `--embeddings` to llama-server. Any other string is a hard config error. |
 | `listed` | bool | `true` | Whether `GET /v1/models` lists the service. An unlisted service still answers requests that name it (see [Model listing](#model-listing)). |
+| `max_input_tokens` | u32 | none | Largest prompt the service accepts, in tokens. `command` services only (see [Context limits](#context-limits)). |
+| `max_tokens` | u32 | none | Largest completion the service generates, in tokens. `command` services only (see [Context limits](#context-limits)). |
 | `filters` | table | none | Changes made to each request before forwarding (see [Request Filters](#request-filters)). |
 | `metadata` | map string → toml value | none | Arbitrary values exposed through the API (see [Metadata](#metadata)). |
 | `devices` | table | none | Which devices the service may use, and how it is split across them (see [Placement](#placement)). |
@@ -340,6 +342,24 @@ listed = false
 ```
 
 Only the listing changes. A request that names the service still reaches it, with the same errors as for a listed service, so this setting does not restrict access. A service inherits `listed` through `extends`: hiding a base service also hides each of its children, until the child sets `listed = true`. The management API, `anankectl`, and the web UI still show the service, and show that it is unlisted. The setting has no effect on a `command` service without an [`openai_proxy`](#openai-proxy) block, which is never listed.
+
+### Context limits
+
+ananke reads the context window of a `llama-cpp` service from its config and its GGUF. It cannot inspect the runtime behind a `command` service, so such a service declares its limits itself:
+
+```toml
+[[service]]
+name = "qwen3.6-27b-vllm"
+template = "command"
+max_input_tokens = 114688
+max_tokens = 16384
+```
+
+`max_input_tokens` is the largest prompt that the runtime accepts, and `max_tokens` is the largest completion that it generates. Each is optional, and an undeclared limit is left out of every response. Both appear in the service's `GET /v1/models` entry, in `GET /api/services/{name}`, and in the web UI's service detail. ananke reports the values as declared: it does not check them against the runtime or apply them to requests.
+
+A runtime can enforce one cap over the prompt and the completion together, as vLLM's `--max-model-len` does. Declare two numbers that fit under that cap, because a client budgets its prompt and its completion separately. The example above divides a cap of 131072 tokens.
+
+A `llama-cpp` service that sets either field is rejected.
 
 ### Tracking
 

@@ -50,6 +50,12 @@ pub struct RawServiceCommon {
     /// answers requests that name it (see [Model listing](#model-listing)).
     #[config_schema(default = true)]
     pub listed: Option<bool>,
+    /// Largest prompt the service accepts, in tokens. `command` services only (see
+    /// [Context limits](#context-limits)).
+    pub max_input_tokens: Option<u32>,
+    /// Largest completion the service generates, in tokens. `command` services only
+    /// (see [Context limits](#context-limits)).
+    pub max_tokens: Option<u32>,
     /// Changes made to each request before forwarding (see [Request
     /// Filters](#request-filters)).
     pub filters: Option<RawFilters>,

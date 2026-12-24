@@ -146,6 +146,8 @@ let
     description = optional string "Human-readable description exposed through `/v1/models` and `/api/services`.";
     modality = optional (types.enum [ "chat" "embedding" ]) "`\"chat\"` or `\"embedding\"` (see Embedding Services). On `llama-cpp` services, `\"embedding\"` also passes `--embeddings` to llama-server. Any other string is a hard config error.";
     listed = optional types.bool "Whether `GET /v1/models` lists the service. An unlisted service still answers requests that name it (see Model listing).";
+    max_input_tokens = optional types.ints.u32 "Largest prompt the service accepts, in tokens. `command` services only (see Context limits).";
+    max_tokens = optional types.ints.u32 "Largest completion the service generates, in tokens. `command` services only (see Context limits).";
     filters = optional RawFilters "Changes made to each request before forwarding (see Request Filters).";
     metadata = optional (types.attrsOf types.anything) "Arbitrary values exposed through the API (see Metadata).";
     devices = optional RawServiceDevices "Which devices the service may use, and how it is split across them (see Placement).";

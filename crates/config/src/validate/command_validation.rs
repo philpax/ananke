@@ -8,7 +8,7 @@ use smol_str::SmolStr;
 
 use crate::{
     parse::RawCommandService,
-    validate::{CommandConfig, OpenAiProxyConfig, PlaceholderChecker, fail},
+    validate::{CommandConfig, ContextLimits, OpenAiProxyConfig, PlaceholderChecker, fail},
 };
 
 pub(crate) fn validate_command(
@@ -61,7 +61,28 @@ pub(crate) fn validate_command(
         shutdown_command: cmd.shutdown_command.clone(),
         private_port_override: cmd.private_port,
         openai_proxy,
+        context_limits: ContextLimits {
+            max_input_tokens: nonzero_tokens(
+                name,
+                "max_input_tokens",
+                cmd.common.max_input_tokens,
+            )?,
+            max_tokens: nonzero_tokens(name, "max_tokens", cmd.common.max_tokens)?,
+        },
     })
+}
+
+fn nonzero_tokens(
+    name: &SmolStr,
+    field: &str,
+    tokens: Option<u32>,
+) -> Result<Option<u32>, ExpectedError> {
+    if tokens == Some(0) {
+        return Err(fail(format!(
+            "service {name}: {field} must be greater than zero; leave it unset if the limit is unknown"
+        )));
+    }
+    Ok(tokens)
 }
 
 /// Returns `true` when the command service's argv or any env value
@@ -239,6 +260,59 @@ allocation.reserve_gb = 1
             format!("{err}").contains("openai_proxy.upstream_model"),
             "unexpected error: {err}"
         );
+    }
+
+    #[test]
+    fn command_service_declares_each_context_limit_independently() {
+        let limits = |fields: &str| {
+            let cfg = parse_and_merge(&format!(
+                r#"
+[[service]]
+name = "ext"
+template = "command"
+command = ["/bin/true"]
+port = 8500
+allocation = {{ mode = "static", reserve_gb = 1 }}
+{fields}
+"#
+            ));
+            let limits = validate(&cfg).expect("validate").services[0].context_limits();
+            (limits.max_input_tokens, limits.max_tokens)
+        };
+        assert_eq!(limits(""), (None, None));
+        assert_eq!(limits("max_input_tokens = 114688"), (Some(114_688), None));
+        assert_eq!(limits("max_tokens = 16384"), (None, Some(16_384)));
+        assert_eq!(
+            limits("max_input_tokens = 114688\nmax_tokens = 16384"),
+            (Some(114_688), Some(16_384))
+        );
+    }
+
+    #[test]
+    fn command_service_inherits_context_limits() {
+        let cfg = parse_and_merge(
+            r#"
+[[service]]
+name = "base"
+template = "command"
+command = ["/bin/true"]
+port = 8500
+allocation = { mode = "static", reserve_gb = 1 }
+max_input_tokens = 114688
+max_tokens = 16384
+
+[[service]]
+name = "child"
+template = "command"
+extends = "base"
+port = 8501
+max_tokens = 4096
+"#,
+        );
+        let eff = validate(&cfg).expect("validate");
+        let child = eff.services.iter().find(|s| s.name == "child").unwrap();
+        assert_eq!(child.context_limits().max_input_tokens, Some(114_688));
+        assert_eq!(child.context_limits().max_tokens, Some(4_096));
     }
 
     #[test]

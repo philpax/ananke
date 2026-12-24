@@ -76,6 +76,7 @@ fn env_test_service(name: &str, port: u16, env_inherit: bool) -> ServiceConfig {
             shutdown_command: None,
             private_port_override: None,
             openai_proxy: None,
+            context_limits: Default::default(),
         }),
         container: None,
     }

@@ -69,6 +69,7 @@ fn command_argv_substitutes_port() {
             shutdown_command: None,
             private_port_override: None,
             openai_proxy: None,
+            context_limits: Default::default(),
         }),
         container: None,
     };

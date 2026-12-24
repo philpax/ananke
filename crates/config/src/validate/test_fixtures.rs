@@ -19,10 +19,10 @@ use crate::{
     parse::{EstimationConfig, RawConfig, SamplingConfig, parse_toml},
     validate::{
         AllocationMode, AutoRestartSettings, CommandConfig, ContainerConfig, ContainerIpc,
-        ContainerMount, ContainerNetwork, ContainerRuntime, DEFAULT_SERVICE_PRIORITY,
-        DeviceReserves, DeviceSlot, Filters, HealthSettings, Lifecycle, LlamaCppConfig,
-        OffloadMode, PlacementPolicy, ServiceConfig, SplitMode, Template, TemplateConfig,
-        TrackingSettings, validate,
+        ContainerMount, ContainerNetwork, ContainerRuntime, ContextLimits,
+        DEFAULT_SERVICE_PRIORITY, DeviceReserves, DeviceSlot, Filters, HealthSettings, Lifecycle,
+        LlamaCppConfig, OffloadMode, PlacementPolicy, ServiceConfig, SplitMode, Template,
+        TemplateConfig, TrackingSettings, validate,
     },
 };
 
@@ -117,6 +117,7 @@ pub fn minimal_command_service(name: &str, argv: Vec<String>) -> ServiceConfig {
         shutdown_command: None,
         private_port_override: None,
         openai_proxy: None,
+        context_limits: ContextLimits::default(),
     });
     svc.openai_compat = false;
     svc

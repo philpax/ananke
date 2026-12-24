@@ -31,3 +31,7 @@
 030|failed to parse config at <config>: service a: devices.placement_override is empty
 031|failed to parse config at <config>: service a: devices.split=`tensor` requires placement=gpu-only (tensor/row split cannot spill to CPU)
 032|failed to parse config at <config>: service name `reservation:1` starts with `reservation:`, which is reserved for manual reservations
+033|failed to parse config at <config>: service a: max_input_tokens is for command services; a llama-cpp service takes its limits from `context` and the model's GGUF
+034|failed to parse config at <config>: service a: max_tokens is for command services; a llama-cpp service takes its limits from `context` and the model's GGUF
+035|failed to parse config at <config>: service a: max_input_tokens must be greater than zero; leave it unset if the limit is unknown
+036|failed to parse config at <config>: service a: max_tokens must be greater than zero; leave it unset if the limit is unknown
