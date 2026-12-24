@@ -43,6 +43,20 @@ impl ServiceStateKind {
             Self::Unknown => "unknown",
         }
     }
+
+    /// Whether the service holds its memory: it is loading, loaded, or on its
+    /// way out.
+    pub fn is_active(self) -> bool {
+        match self {
+            Self::Starting | Self::Running | Self::Draining => true,
+            Self::Idle
+            | Self::Stopped
+            | Self::Evicted
+            | Self::Failed
+            | Self::Disabled
+            | Self::Unknown => false,
+        }
+    }
 }
 
 impl std::fmt::Display for ServiceStateKind {

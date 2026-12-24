@@ -1,5 +1,5 @@
-//! Background loop that re-ensures every persistent service sitting in
-//! a dormant state (Idle / Evicted).
+//! Background loop that brings persistent services back after they were
+//! unloaded.
 //!
 //! A persistent service auto-respawns when VRAM permits — the corollary
 //! of making persistent services evictable while idle. The cheapest
@@ -13,6 +13,12 @@
 //! lower priority. Of two that do not fit together, the one that is up
 //! stays up.
 //!
+//! It keeps out of the way of on-demand services. While one is loaded, and for
+//! `daemon.persistent_return_delay` after the last one has unloaded, nothing is
+//! brought back: whoever was using that model may well return to it, and should
+//! not find its memory taken. Only this loop waits. The start at boot or on a
+//! config reload, a request, and an operator's start do not go through it.
+//!
 //! The tick is deliberately slower than the supervisor command
 //! channel is fast, so we don't meaningfully load the registry.
 //! `ensure()` is idempotent once a service is already
@@ -21,8 +27,13 @@
 
 use std::{sync::Arc, time::Duration};
 
-use ananke_config::{Lifecycle, manager::ConfigManager};
-use tokio::sync::watch;
+use ananke_api::events::Event;
+use ananke_config::{EffectiveConfig, Lifecycle, manager::ConfigManager};
+use ananke_events::EventBus;
+use tokio::{
+    sync::{broadcast::error::RecvError, watch},
+    time::Instant,
+};
 use tracing::debug;
 
 use crate::{registry::SupervisorRegistry, state::ServiceState};
@@ -36,9 +47,14 @@ const TICK: Duration = Duration::from_secs(5);
 pub struct PersistentWatchDeps {
     pub config: Arc<ConfigManager>,
     pub registry: SupervisorRegistry,
+    pub events: EventBus,
 }
 
 pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<bool>) {
+    let mut events = deps.events.subscribe();
+    // When an on-demand service last gave up its memory. `None` until one has,
+    // so that nothing waits after the daemon starts.
+    let mut last_unload: Option<Instant> = None;
     let mut tick = tokio::time::interval(TICK);
     // Skip rather than burst on missed ticks: if a prior `tick.tick()`
     // was blocked (e.g. awaiting a peer snapshot that queued behind a
@@ -52,48 +68,71 @@ pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<b
 
     loop {
         tokio::select! {
+            // An unload that is already published counts before the tick that
+            // would otherwise act on it.
+            biased;
             _ = shutdown.changed() => {
                 if *shutdown.borrow() { return; }
             }
+            event = events.recv() => {
+                // Events rather than what a tick sees, which would miss a run that
+                // begins and ends between two of them: a start that evicts a
+                // service and then fails, for one.
+                let unloaded = match event {
+                    Ok(event) => is_on_demand_unload(&event, &deps.config.effective()),
+                    // Waiting for too long does less harm than not waiting.
+                    Err(RecvError::Lagged(_)) => true,
+                    Err(RecvError::Closed) => return,
+                };
+                if unloaded {
+                    last_unload = Some(Instant::now());
+                }
+            }
             _ = tick.tick() => {
-                re_ensure_persistent(&deps).await;
+                let effective = deps.config.effective();
+                if any_on_demand_active(&deps.registry, &effective) {
+                    continue;
+                }
+                let delay = Duration::from_millis(effective.daemon.persistent_return_delay_ms);
+                if last_unload.is_none_or(|at| at.elapsed() >= delay) {
+                    re_ensure_persistent(&deps.registry, &effective);
+                }
             }
         }
     }
 }
 
-async fn re_ensure_persistent(deps: &PersistentWatchDeps) {
-    let effective = deps.config.effective();
+fn is_on_demand(effective: &EffectiveConfig, name: &str) -> bool {
+    effective
+        .services
+        .iter()
+        .any(|s| s.name == name && s.lifecycle == Lifecycle::OnDemand)
+}
 
-    // Passive: if *any* other service is currently active
-    // (Starting/Running), defer. The watcher's job is to
-    // reclaim VRAM that's going unused, not to fight on-demand traffic
-    // for it. If an on-demand service idle-drains out, the next tick
-    // finds the pool quiet and re-ensures; if the operator stops the
-    // on-demand service explicitly, same. This keeps the persistent
-    // service's respawn from ping-ponging against every peer start.
-    let any_peer_active = deps.registry.all().into_iter().any(|(name, handle)| {
-        let is_persistent = effective
-            .services
-            .iter()
-            .any(|s| s.name == name && s.lifecycle == Lifecycle::Persistent);
-        if is_persistent {
-            return false;
+/// Whether the event is an on-demand service giving up its memory. The steps
+/// before that match as well, which is fine: the last one is what counts.
+fn is_on_demand_unload(event: &Event, effective: &EffectiveConfig) -> bool {
+    match event {
+        Event::StateChanged { service, from, .. } => {
+            from.is_active() && is_on_demand(effective, service)
         }
-        matches!(
-            handle.peek_state(),
-            ServiceState::Starting | ServiceState::Running,
-        )
-    });
-    if any_peer_active {
-        return;
+        _ => false,
     }
+}
 
+fn any_on_demand_active(registry: &SupervisorRegistry, effective: &EffectiveConfig) -> bool {
+    registry
+        .all()
+        .into_iter()
+        .any(|(name, handle)| handle.peek_state().is_active() && is_on_demand(effective, &name))
+}
+
+fn re_ensure_persistent(registry: &SupervisorRegistry, effective: &EffectiveConfig) {
     for svc_cfg in effective.services.iter() {
         if svc_cfg.lifecycle != Lifecycle::Persistent {
             continue;
         }
-        let Some(handle) = deps.registry.get(&svc_cfg.name) else {
+        let Some(handle) = registry.get(&svc_cfg.name) else {
             continue;
         };
         // Read state via the lock-free mirror so the watcher doesn't

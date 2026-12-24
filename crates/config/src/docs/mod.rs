@@ -12,6 +12,11 @@
 /// that again; whatever else needs the memory can evict the model anyway.
 pub const DEFAULT_IDLE_TIMEOUT_MS: u64 = 3_600_000;
 
+/// Default wait before persistent services return to memory that on-demand
+/// services have left (5 minutes). Long enough that the model someone was just
+/// using is still loadable without a contest when they come back to it.
+pub const DEFAULT_PERSISTENT_RETURN_DELAY_MS: u64 = 300_000;
+
 /// Default OpenAI request body limit (64 MiB). Generous so multi-megabyte
 /// base64 vision payloads pass; axum's own default is only 2 MiB, which
 /// rejects most real images with `413 Payload Too Large`.

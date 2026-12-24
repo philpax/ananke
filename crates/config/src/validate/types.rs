@@ -7,7 +7,7 @@ use ananke_api::shared::{metadata::AnankeMetadata, modality::Modality};
 use smol_str::SmolStr;
 
 #[cfg(any(test, feature = "test-fakes"))]
-use crate::docs::DEFAULT_OPENAI_MAX_BODY_BYTES;
+use crate::docs::{DEFAULT_OPENAI_MAX_BODY_BYTES, DEFAULT_PERSISTENT_RETURN_DELAY_MS};
 use crate::{
     parse::{EstimationConfig, SamplingConfig},
     validate::{
@@ -67,6 +67,9 @@ pub struct DaemonSettings {
     pub data_dir: PathBuf,
     /// How long a service gets to drain before a forced shutdown.
     pub shutdown_timeout_ms: u64,
+    /// How long persistent services wait to return once the last on-demand
+    /// service has unloaded.
+    pub persistent_return_delay_ms: u64,
     /// Whether the management API binds 0.0.0.0 instead of 127.0.0.1.
     pub allow_external_management: bool,
     /// Whether per-service reverse proxies bind 0.0.0.0 instead of 127.0.0.1.
@@ -90,6 +93,7 @@ impl Default for DaemonSettings {
             openai_listen: String::new(),
             data_dir: PathBuf::new(),
             shutdown_timeout_ms: 5_000,
+            persistent_return_delay_ms: DEFAULT_PERSISTENT_RETURN_DELAY_MS,
             allow_external_management: false,
             allow_external_services: false,
             openai_enabled: true,

@@ -625,6 +625,7 @@ fn watch_deps(h: &TestHarness) -> PersistentWatchDeps {
     PersistentWatchDeps {
         config: h.state.config.clone(),
         registry: h.state.registry.clone(),
+        events: h.state.events.clone(),
     }
 }
 

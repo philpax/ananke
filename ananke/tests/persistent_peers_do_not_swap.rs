@@ -286,6 +286,7 @@ async fn a_start_whose_port_is_taken_evicts_nobody() {
         PersistentWatchDeps {
             config: h.state.config.clone(),
             registry: h.state.registry.clone(),
+            events: h.state.events.clone(),
         },
         stopped,
     ));
@@ -366,6 +367,7 @@ fn watch(h: &TestHarness) -> tokio::sync::watch::Sender<bool> {
     let deps = PersistentWatchDeps {
         config: h.state.config.clone(),
         registry: h.state.registry.clone(),
+        events: h.state.events.clone(),
     };
     let (stop, stopped) = tokio::sync::watch::channel(false);
     tokio::spawn(persistent_watcher::run_loop(deps, stopped));

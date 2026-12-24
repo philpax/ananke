@@ -76,6 +76,11 @@ pub struct DaemonConfig {
     #[serde(default = "default_shutdown_timeout")]
     #[config_schema(duration)]
     pub shutdown_timeout: String,
+    /// How long a persistent service that was unloaded waits, after the last
+    /// on-demand service has unloaded, before it is loaded again on its own (see
+    /// [Lifecycle](#lifecycle)). `"0s"` loads it as soon as there is room.
+    #[config_schema(duration, default = crate::docs::DEFAULT_PERSISTENT_RETURN_DELAY_MS)]
+    pub persistent_return_delay: Option<String>,
     /// Must be `true` when `management_listen` is non-loopback. The management API
     /// is unauthenticated, so only set this on a trusted network.
     #[serde(default)]

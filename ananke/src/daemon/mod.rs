@@ -264,6 +264,7 @@ pub async fn run() -> Result<(), ExpectedError> {
         crate::supervise::PersistentWatchDeps {
             config: app_state.config.clone(),
             registry: app_state.registry.clone(),
+            events: app_state.events.clone(),
         },
         shutdown_rx.clone(),
     ));

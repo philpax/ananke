@@ -1,21 +1,32 @@
 //! Integration test: how long services stay loaded, and when persistent ones
 //! come back.
+//!
+//! Models used to unload too soon and persistent services to return too soon,
+//! so a pause between two requests could hand a model's memory to a persistent
+//! service, and the next request found it taken.
 #![cfg(feature = "test-fakes")]
 
 mod common;
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use ananke::{
-    config::{DeviceSlot, ServiceConfig},
-    supervise::{EnsureOutcome, SupervisorHandle, await_ensure, state::ServiceState},
+    config::{DeviceSlot, EffectiveConfig, Lifecycle, ServiceConfig},
+    supervise::{
+        EnsureOutcome, PersistentWatchDeps, SupervisorHandle, await_ensure, drain::DrainReason,
+        persistent_watcher, state::ServiceState,
+    },
 };
 use ananke_placement::devices::{CpuSnapshot, DeviceSnapshot};
 use common::{TestHarness, build_harness_with_snapshot, minimal_llama_service, wait_until};
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(3600);
+
+/// How long after it may return a persistent service is back: the watcher's
+/// tick, and the start itself.
+const SLACK: Duration = Duration::from_secs(8);
 
 /// A service that takes most of the memory `harness` has.
 fn service(name: &str) -> ServiceConfig {
@@ -24,8 +35,19 @@ fn service(name: &str) -> ServiceConfig {
     svc
 }
 
-/// A daemon with room for one `service` at a time.
-async fn harness(services: Vec<ServiceConfig>) -> TestHarness {
+/// A persistent service, and an on-demand one that may displace it and unloads
+/// after ten minutes without a request.
+fn resident_and_visitor() -> Vec<ServiceConfig> {
+    let mut resident = service("resident");
+    resident.lifecycle = Lifecycle::Persistent;
+    let mut visitor = service("visitor");
+    visitor.priority = resident.priority + 1;
+    visitor.idle_timeout_ms = Some(600_000);
+    vec![resident, visitor]
+}
+
+/// A daemon with room for one `service` at a time, and its persistent watcher.
+async fn harness(services: Vec<ServiceConfig>) -> (TestHarness, Vec<Arc<SupervisorHandle>>) {
     let snapshot = DeviceSnapshot {
         gpus: Vec::new(),
         cpu: Some(CpuSnapshot {
@@ -34,7 +56,30 @@ async fn harness(services: Vec<ServiceConfig>) -> TestHarness {
         }),
         taken_at_ms: 0,
     };
-    build_harness_with_snapshot(services, snapshot).await
+    let h = build_harness_with_snapshot(services, snapshot).await;
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let deps = PersistentWatchDeps {
+        config: h.state.config.clone(),
+        registry: h.state.registry.clone(),
+        events: h.state.events.clone(),
+    };
+    tokio::spawn(async move {
+        // Held here, so that the watcher runs for as long as the test does.
+        let _stop = stop;
+        persistent_watcher::run_loop(deps, stopped).await;
+    });
+    let handles = h.supervisors.clone();
+    (h, handles)
+}
+
+fn set_return_delay(h: &TestHarness, delay: Duration) {
+    let effective = h.state.config.effective();
+    let mut daemon = effective.daemon.clone();
+    daemon.persistent_return_delay_ms = delay.as_millis() as u64;
+    h.state.config.swap_effective_for_test(EffectiveConfig {
+        daemon,
+        services: effective.services.clone(),
+    });
 }
 
 /// Start the service as a client's request or an operator would.
@@ -44,21 +89,152 @@ async fn request(handle: &SupervisorHandle) {
     assert_eq!(handle.peek_state(), ServiceState::Running);
 }
 
+/// Wait up to a day for the service to be loaded, or not to be, and return how
+/// long that took.
+async fn until_loaded(handle: &SupervisorHandle, loaded: bool) -> Duration {
+    let since = Instant::now();
+    while handle.peek_state().is_active() != loaded {
+        assert!(since.elapsed() < 24 * HOUR, "{}", handle.name);
+        sleep(Duration::from_millis(100)).await;
+    }
+    since.elapsed()
+}
+
+fn assert_about(took: Duration, expected: Duration) {
+    assert!(
+        (expected..expected + SLACK).contains(&took),
+        "took {took:?}, expected {expected:?}"
+    );
+}
+
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_service_that_never_times_out_stays_until_its_memory_is_needed() {
     let mut kept = service("kept");
     kept.idle_timeout_ms = None;
     // It yields even to a service that matters less.
     kept.priority = 60;
-    let h = harness(vec![kept, service("other")]).await;
-    let [kept, other] = [0, 1].map(|i| h.supervisors[i].clone());
+    let (h, handles) = harness(vec![kept, service("other")]).await;
+    let [kept, other] = [&handles[0], &handles[1]];
 
-    request(&kept).await;
+    request(kept).await;
     sleep(24 * HOUR).await;
     assert_eq!(kept.peek_state(), ServiceState::Running);
     assert_eq!(h.process_spawner.children().len(), 1, "it never restarted");
 
-    request(&other).await;
+    request(other).await;
     wait_until("the eviction", || !kept.peek_state().is_active()).await;
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_persistent_service_waits_after_the_last_on_demand_one_unloads() {
+    let mut services = resident_and_visitor();
+    let mut small = minimal_llama_service("small", 0);
+    small.placement_override = [(DeviceSlot::Cpu, 100)].into();
+    small.idle_timeout_ms = Some(120_000);
+    services.push(small);
+    let (h, handles) = harness(services).await;
+    let [resident, visitor, small] = [&handles[0], &handles[1], &handles[2]];
+
+    // The first start is the watcher's as well, and has nothing to wait for.
+    assert_about(until_loaded(resident, true).await, Duration::ZERO);
+    request(visitor).await;
+    assert!(!resident.peek_state().is_active());
+    until_loaded(visitor, false).await;
+
+    // Another one comes and goes before the wait is over, which restarts it.
+    sleep(4 * MINUTE).await;
+    request(small).await;
+    until_loaded(small, false).await;
+    assert_about(until_loaded(resident, true).await, 5 * MINUTE);
+    h.cleanup().await;
+}
+
+/// The watcher looks every five seconds, and this start is over sooner.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_that_displaced_it_and_failed_counts_too() {
+    let (h, handles) = harness(resident_and_visitor()).await;
+    let [resident, visitor] = [&handles[0], &handles[1]];
+    until_loaded(resident, true).await;
+    sleep(Duration::from_millis(500)).await;
+
+    h.echo_state
+        .unhealthy
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let requested = Instant::now();
+    let failing = tokio::spawn({
+        let visitor = visitor.clone();
+        async move { await_ensure(&visitor, MINUTE).await }
+    });
+    wait_until("the child", || visitor.peek().pid.is_some()).await;
+    assert!(
+        h.process_spawner
+            .exit(visitor.peek().pid.unwrap() as u32, 1)
+    );
+    assert!(matches!(failing.await.unwrap(), EnsureOutcome::Failed(_)));
+    assert!(
+        requested.elapsed() < Duration::from_secs(4),
+        "within a tick"
+    );
+    h.echo_state
+        .unhealthy
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+
+    assert!(!resident.peek_state().is_active());
+    assert_about(until_loaded(resident, true).await, 5 * MINUTE);
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn only_the_background_waits() {
+    let (h, handles) = harness(resident_and_visitor()).await;
+    let [resident, visitor] = [&handles[0], &handles[1]];
+
+    // Nothing on-demand has run, so there is nobody to wait for.
+    until_loaded(resident, true).await;
+    resident.begin_drain(DrainReason::UserKilled).await;
+    assert_about(until_loaded(resident, true).await, Duration::ZERO);
+
+    // A request does not wait for the watcher.
+    request(visitor).await;
+    until_loaded(visitor, false).await;
+    let asked = Instant::now();
+    request(resident).await;
+    assert!(asked.elapsed() < Duration::from_secs(2));
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_wait_is_configurable_while_it_runs() {
+    let (h, handles) = harness(resident_and_visitor()).await;
+    let [resident, visitor] = [&handles[0], &handles[1]];
+    set_return_delay(&h, 30 * MINUTE);
+    request(visitor).await;
+    until_loaded(visitor, false).await;
+    assert_about(until_loaded(resident, true).await, 30 * MINUTE);
+
+    request(visitor).await;
+    until_loaded(visitor, false).await;
+    sleep(MINUTE).await;
+    assert!(!resident.peek_state().is_active());
+    set_return_delay(&h, Duration::ZERO);
+    assert_about(until_loaded(resident, true).await, Duration::ZERO);
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn nothing_returns_while_a_service_that_never_unloads_is_loaded() {
+    let mut services = resident_and_visitor();
+    services[1].idle_timeout_ms = None;
+    // There is room for both, so only the rule keeps the persistent one away.
+    services[1].placement_override = [(DeviceSlot::Cpu, 100)].into();
+    let (h, handles) = harness(services).await;
+    let [resident, visitor] = [&handles[0], &handles[1]];
+    request(visitor).await;
+    sleep(12 * HOUR).await;
+    assert!(!resident.peek_state().is_active());
+
+    visitor.begin_drain(DrainReason::UserKilled).await;
+    assert_about(until_loaded(resident, true).await, 5 * MINUTE);
     h.cleanup().await;
 }

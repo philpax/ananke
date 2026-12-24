@@ -23,6 +23,7 @@ let
     management_listen = optional string "Bind address for the management API. Non-loopback requires `allow_external_management = true`.";
     data_dir = optional string "Directory for the SQLite database and runtime state. Before starting a second daemon from a copy of it, read \"Copying or moving the data directory\" in `docs/configuration.md`.";
     shutdown_timeout = optional string "Max time to wait for services to drain on daemon shutdown.";
+    persistent_return_delay = optional string "How long a persistent service that was unloaded waits, after the last on-demand service has unloaded, before it is loaded again on its own (see Lifecycle). `\"0s\"` loads it as soon as there is room.";
     allow_external_management = optional types.bool "Must be `true` when `management_listen` is non-loopback. The management API is unauthenticated, so only set this on a trusted network.";
     allow_external_services = optional types.bool "Bind per-service reverse proxies on `0.0.0.0` instead of `127.0.0.1`. Controls only the per-service proxies, not the OpenAI multiplexer (which honours `openai_api.listen`).";
     private_port_start = optional types.ints.u16 "Inclusive lower bound of the loopback port range handed to llama-server children for their private listener. Services get their ports in config order at boot, and each then keeps its own across reloads.";
