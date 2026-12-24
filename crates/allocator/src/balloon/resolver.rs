@@ -18,7 +18,9 @@ use crate::{
     balloon::{
         BalloonConfig,
         ceiling::{CeilingAction, ceiling_action, ceiling_bytes},
-        contention::{ContentionAction, overcommitted_gpus_for, resolve_contention},
+        contention::{
+            ContentionAction, overcommitted_gpus_for, resolve_contention, standing_pledges,
+        },
         growth::detect_growth,
         pledge::{pledged_slot, reconcile_pledge},
         window::SampleWindow,
@@ -194,7 +196,7 @@ where
             // wins; at tied priority, on-demand yields to persistent.
             let floor = cfg.min_mb * 1024 * 1024 + cfg.margin_bytes;
             if detect_growth(window.samples(), floor) {
-                let reservations = allocations.lock().clone();
+                let reservations = standing_pledges(&allocations.lock(), &registry);
                 let snap_now = snapshot.read().clone();
                 let overcommitted = overcommitted_gpus_for(&service_name, &reservations, &snap_now);
                 if overcommitted.is_empty() {

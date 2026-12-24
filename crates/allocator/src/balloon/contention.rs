@@ -5,7 +5,7 @@ use ananke_config::{
     Lifecycle,
     validate::{DEFAULT_SERVICE_PRIORITY, DeviceSlot},
 };
-use ananke_placement::ServiceRegistry;
+use ananke_placement::{KillHandle, ServiceRegistry};
 use smol_str::SmolStr;
 
 use crate::AllocationTable;
@@ -28,6 +28,29 @@ pub(crate) enum ContentionAction {
 /// eating into a peer's reservation. Aligned with
 /// [`crate::balloon::BalloonConfig::margin_bytes`] by convention.
 const OVERCOMMIT_MARGIN_BYTES: u64 = 512 * 1024 * 1024;
+
+/// The pledges that will still stand once every drain in progress has
+/// finished: those of services not on their way out.
+///
+/// A service that is leaving stays in the table until its process is gone,
+/// beside the pledge it is making way for. Counting both would find
+/// contention in memory that is about to be free, and kill a second service
+/// over it. A service without a registry entry was removed from the config
+/// and is being shut down.
+pub(crate) fn standing_pledges<T: KillHandle>(
+    table: &AllocationTable,
+    registry: &ServiceRegistry<T>,
+) -> AllocationTable {
+    table
+        .iter()
+        .filter(|(name, _)| {
+            registry
+                .get(name)
+                .is_some_and(|handle| !handle.is_draining())
+        })
+        .map(|(name, row)| (name.clone(), row.clone()))
+        .collect()
+}
 
 /// GPUs the named service holds an allocation on where the sum of all
 /// pledges already eats into the [`OVERCOMMIT_MARGIN_BYTES`] growth
@@ -319,8 +342,12 @@ mod tests {
     struct StubHandle;
 
     #[async_trait::async_trait]
-    impl ananke_placement::KillHandle for StubHandle {
+    impl KillHandle for StubHandle {
         async fn fast_kill(&self, _reason: ananke_placement::DrainReason) {}
+
+        fn is_draining(&self) -> bool {
+            false
+        }
     }
 
     /// Strict numeric priority always wins: an on-demand requester at

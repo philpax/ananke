@@ -13,6 +13,10 @@ mod common;
 
 use std::time::Duration;
 
+use ananke::{
+    config::ServiceConfig,
+    supervise::{EnsureOutcome, await_ensure},
+};
 use ananke_system::FakeProcessState;
 use common::{build_harness, minimal_llama_service, reload, wait_until};
 use tokio::{
@@ -141,6 +145,91 @@ async fn renamed_service_takes_over_the_port() {
         ananke::supervise::state::ServiceState::Running,
         "the old service's supervisor answered"
     );
+
+    h.cleanup().await;
+}
+
+/// A running service named `name` that ignores SIGTERM, so removing it takes
+/// its whole 10 s `stop_grace`.
+async fn add_slow_to_stop(h: &common::TestHarness, name: &str) -> ServiceConfig {
+    let mut svc = minimal_llama_service(name, common::free_port());
+    svc.private_port = h.echo_port;
+    let mut services = h.state.config.effective().services.clone();
+    services.push(svc.clone());
+    reload(h, services, &[name]);
+    wait_until("the service to be added", || {
+        h.state.registry.get(name).is_some()
+    })
+    .await;
+    h.process_spawner.set_ignore_sigterm(true);
+    let handle = h.state.registry.get(name).unwrap();
+    let started = await_ensure(&handle, Duration::from_secs(5)).await;
+    assert!(matches!(started, EnsureOutcome::Ready { .. }));
+    h.process_spawner.set_ignore_sigterm(false);
+    svc
+}
+
+fn live_children(h: &common::TestHarness) -> usize {
+    h.process_spawner
+        .children()
+        .iter()
+        .filter(|c| c.state == FakeProcessState::Running)
+        .count()
+}
+
+/// The config can change again while removed services drain. An addition takes
+/// the config as it is by then: an edit to a service that is not up yet is in
+/// no later change list, so nothing would correct it.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_addition_uses_the_config_as_it_is_after_the_drains() {
+    let h = build_harness(vec![minimal_llama_service("keep", 0)]).await;
+    let keep = h.state.config.effective().services[0].clone();
+    add_slow_to_stop(&h, "slow").await;
+    let mut added = minimal_llama_service("added", common::free_port());
+    added.private_port = h.echo_port;
+
+    reload(&h, vec![keep.clone(), added.clone()], &["added", "slow"]);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(live_children(&h), 1, "slow should still be draining");
+    added.port = common::free_port();
+    reload(&h, vec![keep, added.clone()], &[]);
+
+    wait_until("the addition", || h.state.registry.get("added").is_some()).await;
+    let client = reqwest::Client::new();
+    assert_eq!(
+        first_answer(&client, added.port).await,
+        Some(200),
+        "the added service is not on the port it was moved to"
+    );
+
+    h.cleanup().await;
+}
+
+/// One removal that is slow to drain holds up neither the others' ports nor
+/// their drains.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn removed_services_do_not_wait_for_each_other() {
+    let h = build_harness(vec![minimal_llama_service("keep", 0)]).await;
+    let keep = h.state.config.effective().services[0].clone();
+    let one = add_slow_to_stop(&h, "one").await;
+    let two = add_slow_to_stop(&h, "two").await;
+    assert_eq!(live_children(&h), 2);
+
+    let removed_at = tokio::time::Instant::now();
+    reload(&h, vec![keep], &["one", "two"]);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(live_children(&h), 2, "both should still be draining");
+    for svc in [one, two] {
+        assert!(h.state.registry.get(&svc.name).is_none(), "{}", svc.name);
+        assert!(
+            TcpStream::connect(("127.0.0.1", svc.port)).await.is_err(),
+            "{} still accepts connections",
+            svc.name
+        );
+    }
+    wait_until("both to stop", || live_children(&h) == 0).await;
+    let took = removed_at.elapsed();
+    assert!(took < Duration::from_secs(12), "drained in turn: {took:?}");
 
     h.cleanup().await;
 }

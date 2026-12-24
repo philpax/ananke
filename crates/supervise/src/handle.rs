@@ -2,7 +2,10 @@
 //! exchanged over its mailbox, [`SupervisorHandle`] itself, and
 //! [`spawn_supervisor`], which starts the actor task and returns a handle to it.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use ananke_config::validate::ServiceConfig;
 use ananke_db::{Database, logs::BatcherHandle};
@@ -189,6 +192,18 @@ pub struct SupervisorHandle {
     /// it's safe to call these from inside another supervisor's
     /// `handle_idle_ensure` or the eviction planner.
     mirror: Arc<SyncMutex<MirroredState>>,
+    /// Drains and kills that were asked for and have not finished; see
+    /// [`Self::is_draining`].
+    drains: Arc<AtomicUsize>,
+}
+
+/// Marks a service as leaving for as long as it is held.
+pub struct DrainNotice(Arc<AtomicUsize>);
+
+impl Drop for DrainNotice {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 impl SupervisorHandle {
@@ -206,6 +221,7 @@ impl SupervisorHandle {
             tx,
             join: tokio::sync::Mutex::new(None),
             mirror: Arc::new(SyncMutex::new(MirroredState::default())),
+            drains: Arc::default(),
         }
     }
 
@@ -223,6 +239,7 @@ impl SupervisorHandle {
                 tx,
                 join: tokio::sync::Mutex::new(None),
                 mirror: Arc::new(SyncMutex::new(MirroredState::default())),
+                drains: Arc::default(),
             },
             rx,
         )
@@ -285,7 +302,24 @@ impl SupervisorHandle {
             .try_send(SupervisorCommand::WatchdogStall { run_id });
     }
 
+    /// Whether the service has been told to stop and has not finished.
+    ///
+    /// The state alone answers too late: a command waits in the mailbox
+    /// while the task is busy launching, and a start being aborted reports
+    /// `Starting` until its child is gone.
+    pub fn is_draining(&self) -> bool {
+        self.drains.load(Ordering::Relaxed) > 0 || self.peek_state() == ServiceState::Draining
+    }
+
+    /// Mark the service as leaving ahead of the [`Self::begin_drain`] that
+    /// makes it so, for a caller that has already given its memory away.
+    pub fn announce_drain(&self) -> DrainNotice {
+        self.drains.fetch_add(1, Ordering::Relaxed);
+        DrainNotice(self.drains.clone())
+    }
+
     pub async fn begin_drain(&self, reason: crate::drain::DrainReason) {
+        let _notice = self.announce_drain();
         let (ack, rx) = tokio::sync::oneshot::channel();
         let _ = self
             .tx
@@ -295,6 +329,7 @@ impl SupervisorHandle {
     }
 
     pub async fn fast_kill(&self, reason: crate::drain::DrainReason) {
+        let _notice = self.announce_drain();
         let (ack, rx) = tokio::sync::oneshot::channel();
         let _ = self
             .tx
@@ -312,6 +347,7 @@ impl SupervisorHandle {
     }
 
     pub async fn disable(&self) -> DisableResult {
+        let _notice = self.announce_drain();
         let (ack, rx) = tokio::sync::oneshot::channel();
         let _ = self.tx.send(SupervisorCommand::Disable { ack }).await;
         rx.await
@@ -323,6 +359,10 @@ impl SupervisorHandle {
 impl KillHandle for SupervisorHandle {
     async fn fast_kill(&self, reason: crate::drain::DrainReason) {
         self.fast_kill(reason).await;
+    }
+
+    fn is_draining(&self) -> bool {
+        self.is_draining()
     }
 }
 
@@ -425,6 +465,7 @@ pub fn spawn_supervisor(
         tx,
         join: tokio::sync::Mutex::new(Some(join)),
         mirror,
+        drains: Arc::default(),
     }
 }
 
@@ -434,3 +475,34 @@ const SUPERVISOR_STOPPED: &str = "the service's supervisor has stopped";
 
 /// Mailbox depth for per-supervisor command channels.
 const SUPERVISOR_COMMAND_MAILBOX: usize = 32;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_service_is_draining_from_the_request_until_the_acknowledgement() {
+        let (handle, mut mailbox) = SupervisorHandle::stub_with_mailbox();
+        let handle = Arc::new(handle);
+        assert!(!handle.is_draining());
+
+        let drain = tokio::spawn({
+            let handle = handle.clone();
+            async move {
+                handle
+                    .begin_drain(crate::drain::DrainReason::Eviction)
+                    .await
+            }
+        });
+        let Some(SupervisorCommand::BeginDrain { ack, .. }) = mailbox.recv().await else {
+            panic!("expected a drain");
+        };
+        // The task has not acted on the command, so the state is unchanged.
+        assert_eq!(handle.peek_state(), ServiceState::Idle);
+        assert!(handle.is_draining());
+
+        ack.send(()).unwrap();
+        drain.await.unwrap();
+        assert!(!handle.is_draining());
+    }
+}

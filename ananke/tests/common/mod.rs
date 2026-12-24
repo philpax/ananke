@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 pub mod echo_server;
+pub mod gpu;
 pub mod live;
 
 use std::net::TcpListener;
