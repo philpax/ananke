@@ -196,7 +196,7 @@ impl RunLoop {
     /// planning a start that fails in the same way.
     async fn fail_plan(&mut self, failure: ReservationFailure) -> String {
         let (failure, next) = self
-            .conclude_failed_start(None, FailureKind::PlanFailed, failure.message())
+            .conclude_failed_start(None, FailureKind::PlanFailed, failure.message().into())
             .await;
         self.set_state(next);
         failure.message

@@ -550,6 +550,8 @@ A process that exits within 10 seconds after its health check timed out is repor
 
 The reason for a failure is in the service detail, in the web UI's events, in `anankectl show`, and at the end of the run's own log, on the `daemon` stream: `anankectl logs <service>` shows it right after the last line the process wrote. A crash while the service is running is reported in the same places, but does not count as a failed start.
 
+A client whose request could not be served is told how the start ended, such as the exit code. It is not told what the process wrote, which can hold a secret or part of someone else's prompt.
+
 ## Templates
 
 ### llama-cpp

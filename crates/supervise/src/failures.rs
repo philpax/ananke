@@ -39,6 +39,40 @@ const OUTPUT_SETTLE_TIMEOUT: Duration = Duration::from_secs(1);
 /// The most of a last output line that a failure repeats.
 const LAST_OUTPUT_CHARS: usize = 200;
 
+/// Why something failed.
+///
+/// The last thing a process wrote often says what was wrong, but it can also
+/// hold a secret or someone else's prompt. It is kept apart, so that it goes to
+/// the operator (the stored failure, the event, and the log) and never into the
+/// answer to a request.
+pub(crate) struct Cause {
+    pub(crate) summary: String,
+    pub(crate) last_output: Option<String>,
+}
+
+impl From<String> for Cause {
+    fn from(summary: String) -> Self {
+        Self {
+            summary,
+            last_output: None,
+        }
+    }
+}
+
+impl Cause {
+    /// Everything that is known, for the operator only.
+    fn for_operator(&self) -> String {
+        let Self {
+            summary,
+            last_output,
+        } = self;
+        match last_output {
+            Some(line) => format!("{summary}; its last output was: {line}"),
+            None => summary.clone(),
+        }
+    }
+}
+
 impl RunLoop {
     /// Record a failed start and decide what follows. Returns what to tell the
     /// waiters and the state to move to, which is `Disabled` once `max_restarts`
@@ -50,7 +84,7 @@ impl RunLoop {
         &mut self,
         run_id: Option<i64>,
         kind: FailureKind,
-        cause: String,
+        cause: Cause,
     ) -> (StartFailure, ServiceState) {
         let limits = self.current_svc().auto_restart;
         let window = Duration::from_millis(limits.flap_window_ms);
@@ -58,25 +92,26 @@ impl RunLoop {
         self.start_failures.record(now);
         let failures = self.start_failures.count(now, window);
 
-        let (message, next) = if failures >= limits.max_restarts {
+        let (consequence, next) = if failures >= limits.max_restarts {
             let starts = if failures == 1 { "start" } else { "starts" };
-            let message = format!(
-                "{cause}; disabled after {failures} failed {starts} within {}",
+            let consequence = format!(
+                "; disabled after {failures} failed {starts} within {}",
                 format_window(window)
             );
             let reason = disable_reason(kind);
-            (message, ServiceState::Disabled { reason })
+            (consequence, ServiceState::Disabled { reason })
         } else {
-            (cause, after_failed_start(kind, failures))
+            (String::new(), after_failed_start(kind, failures))
         };
-        self.record_failure(run_id, kind, message.clone()).await;
+        self.record_failure(run_id, kind, cause.for_operator() + &consequence)
+            .await;
         let failure = StartFailure {
             kind: match kind {
                 FailureKind::HealthTimeout => StartFailureKind::HealthTimeout,
                 FailureKind::Oom => StartFailureKind::Oom,
                 _ => StartFailureKind::LaunchFailed,
             },
-            message,
+            message: cause.summary + &consequence,
         };
         (failure, next)
     }
@@ -94,6 +129,12 @@ impl RunLoop {
         (last + wait)
             .checked_duration_since(now)
             .filter(|left| !left.is_zero())
+    }
+
+    /// Record that a service which was running has ended on its own.
+    pub(crate) async fn record_crash(&mut self, run_id: i64, cause: Cause) {
+        self.record_failure(Some(run_id), FailureKind::Crashed, cause.for_operator())
+            .await;
     }
 
     /// Persist a failure, append it to the run's log, and publish it if it
@@ -170,17 +211,17 @@ impl RunLoop {
         run_id: i64,
         exit: &std::io::Result<WorkloadExit>,
         when: &str,
-    ) -> String {
-        let how = match exit {
+    ) -> Cause {
+        let summary = match exit {
             Ok(WorkloadExit::Code(code)) => format!("the process exited with code {code} {when}"),
             Ok(WorkloadExit::Signal(signal)) => {
                 format!("the process was killed by {} {when}", signal_name(*signal))
             }
             Err(e) => format!("lost track of the process {when}: {e}"),
         };
-        match self.settle_output(run_id).await {
-            Some(line) => format!("{how}; its last output was: {line}"),
-            None => how,
+        Cause {
+            summary,
+            last_output: self.settle_output(run_id).await,
         }
     }
 

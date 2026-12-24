@@ -64,7 +64,7 @@ impl RunLoop {
             Ok(l) => l,
             Err(e) => {
                 let (failure, next) = self
-                    .conclude_failed_start(None, FailureKind::LaunchFailed, e.to_string())
+                    .conclude_failed_start(None, FailureKind::LaunchFailed, e.to_string().into())
                     .await;
                 self.fail_start(failure, next);
                 return Step::Continue;
@@ -250,7 +250,9 @@ impl RunLoop {
     ) {
         self.stop_starting_child(workload, run_id).await;
         self.settle_output(run_id).await;
-        let (failure, next) = self.conclude_failed_start(Some(run_id), kind, cause).await;
+        let (failure, next) = self
+            .conclude_failed_start(Some(run_id), kind, cause.into())
+            .await;
         self.fail_start(failure, next);
     }
 
@@ -303,7 +305,10 @@ impl RunLoop {
             self.deps
                 .rolling
                 .bump_for_oom_retry(&self.init.identity.name);
-            cause = format!("OOM kill; the next start reserves more memory ({cause})");
+            cause.summary = format!(
+                "OOM kill; the next start reserves more memory ({})",
+                cause.summary
+            );
         }
         let (failure, next) = self.conclude_failed_start(Some(run_id), kind, cause).await;
         self.fail_start(failure, next);

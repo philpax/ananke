@@ -11,6 +11,7 @@ use std::{sync::atomic::Ordering, time::Duration};
 use ananke::{
     api::{management, openai},
     config::{AliasConfig, EffectiveConfig},
+    supervise::state::ServiceState,
 };
 use ananke_db::{History, MetricBucket, Rename};
 use axum::{
@@ -210,25 +211,80 @@ async fn a_service_that_only_rejected_was_never_used() {
     h.cleanup().await;
 }
 
-/// The service's own port records the same endpoints whether it answers or not.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_per_service_proxy_records_its_rejections() {
+/// A harness whose `demo` listens on a port of its own, and that port.
+async fn harness_with_proxy() -> (TestHarness, u16) {
     let port = free_port();
     let h = build_harness(vec![minimal_llama_service("other", 0)]).await;
     let mut services = h.state.config.effective().services.clone();
-    services.push(minimal_llama_service("demo", port));
+    let mut demo = minimal_llama_service("demo", port);
+    demo.private_port = h.echo_port;
+    services.push(demo);
     common::reload(&h, services, &["demo"]);
     wait_until("demo to be provisioned", || {
         h.state.registry.get("demo").is_some()
     })
     .await;
-    h.state.registry.get("demo").unwrap().disable().await;
-
-    let client = reqwest::Client::new();
     wait_until("the listener", || {
         std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
     })
     .await;
+    (h, port)
+}
+
+/// What a process writes is for the operator. It can hold a secret, or the
+/// prompt of someone else, so a client only learns how the process ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_is_not_told_what_the_process_wrote() {
+    const SECRET: &str = "prompt was: my password is hunter2";
+    let (h, port) = harness_with_proxy().await;
+    let demo = h.state.registry.get("demo").unwrap();
+    h.echo_state.unhealthy.store(true, Ordering::Relaxed);
+    h.process_spawner.set_last_words(SECRET);
+
+    for surface in ["openai", "proxy"] {
+        wait_until("the backoff to end", || {
+            demo.peek_state() == ServiceState::Idle
+        })
+        .await;
+        let app = openai::router(h.state.clone());
+        let answer = tokio::spawn(async move {
+            let body = r#"{"model":"demo","messages":[]}"#;
+            if surface == "openai" {
+                return send(app, "POST", "/v1/chat/completions", body).await.1;
+            }
+            let url = format!("http://127.0.0.1:{port}/v1/chat/completions");
+            let request = reqwest::Client::new().post(url).body(body);
+            request.send().await.unwrap().text().await.unwrap()
+        });
+        wait_until("the child", || demo.peek().pid.is_some()).await;
+        assert!(h.process_spawner.exit(demo.peek().pid.unwrap() as u32, 7));
+        let body = answer.await.unwrap();
+        assert!(body.contains("the process exited with code 7"), "{body}");
+        assert!(!body.contains("hunter2"), "{surface}: {body}");
+    }
+
+    let failures = h
+        .state
+        .db
+        .recent_service_failures(service_id(&h).await, 10)
+        .await
+        .unwrap();
+    assert_eq!(failures.len(), 2);
+    assert!(
+        failures.iter().all(|f| f.message.ends_with(SECRET)),
+        "{failures:?}"
+    );
+    demo.shutdown().await;
+    h.cleanup().await;
+}
+
+/// The service's own port records the same endpoints whether it answers or not.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_per_service_proxy_records_its_rejections() {
+    let (h, port) = harness_with_proxy().await;
+    h.state.registry.get("demo").unwrap().disable().await;
+
+    let client = reqwest::Client::new();
     for path in ["/health", "/v1/chat/completions", "/v1/completions"] {
         let response = client
             .post(format!("http://127.0.0.1:{port}{path}"))
