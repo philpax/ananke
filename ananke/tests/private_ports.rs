@@ -39,6 +39,10 @@ use common::{
     synth_gguf,
 };
 use serde_json::Value;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
 use tower::util::ServiceExt;
 
 /// How many private ports each test has.
@@ -619,4 +623,30 @@ fn random_services(r: &mut Random, kinds: usize) -> Vec<Service> {
         }
     }
     services
+}
+
+/// `beta` crashes while a client is still sending, and `gamma` starts on the
+/// port that they share.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_slow_upload_does_not_reach_another_service() {
+    let f = Fixture::boot(&[("beta", Kind::Fixed(3)), ("gamma", Kind::Fixed(3))]).await;
+    f.assert_reaches_its_child("beta").await;
+    let mut upload = TcpStream::connect(("127.0.0.1", f.public["beta"]))
+        .await
+        .unwrap();
+    let head = "POST / HTTP/1.1\r\nhost: beta\r\nconnection: close\r\ncontent-length: 10\r\n\r\n";
+    upload.write_all(head.as_bytes()).await.unwrap();
+    upload.write_all(b"first").await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let children = f.h.process_spawner.children();
+    f.h.process_spawner.exit(children.last().unwrap().pid, 1);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    f.assert_reaches_its_child("gamma").await;
+
+    upload.write_all(b"-last").await.unwrap();
+    let mut answer = String::new();
+    upload.read_to_string(&mut answer).await.unwrap();
+    assert!(answer.starts_with("HTTP/1.1 502"), "{answer}");
+    f.shut_down().await;
 }

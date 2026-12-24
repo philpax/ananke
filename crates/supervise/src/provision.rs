@@ -159,7 +159,7 @@ pub async fn provision_service(
         ExpectedError::bind_failed(listen_str.clone(), e.to_string())
     })?;
     let shutdown_rx = deps.shutdown_rx.clone();
-    let upstream: Arc<dyn Fn() -> Option<u16> + Send + Sync> = {
+    let upstream: proxy::UpstreamPort = {
         let config = deps.supervisor_deps.config.clone();
         let name = svc.name.clone();
         Arc::new(move || config.child_port(&name))
