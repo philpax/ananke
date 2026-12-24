@@ -4,12 +4,13 @@ This file is a project-specific rewrite of the [contributing-templates](https://
 
 ## Project layout
 
-The repository contains two main components:
+The repository contains three main components:
 
 - The Rust backend, a workspace producing two binaries: `ananke` (the daemon) and `anankectl` (the CLI).
 - The frontend at `frontend/`, which is the web UI for this project. It is a Vite-based React 19 application written in TypeScript, styled with Tailwind CSS 4, and built with the React Compiler enabled.
+- The documentation site at `site/`, which is built with Astro Starlight and published at <https://philpax.github.io/ananke>. It shows a landing page, `CHANGELOG.md`, and the files in `docs/`, which it reads in place. List a new `docs/*.md` file in `site/src/repository/pages.ts`, and check the site with `npm run lint` and `npm run build` in `site/`.
 
-Both components share the general conventions below. The Rust- and TypeScript-specific sections that follow apply to their respective trees.
+All three share the general conventions below. The Rust- and TypeScript-specific sections that follow apply to their respective trees.
 
 The backend's crates, leaves first. Package names keep the `ananke-` prefix; the directories do not.
 

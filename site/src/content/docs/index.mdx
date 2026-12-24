@@ -1,0 +1,125 @@
+---
+title: ananke
+template: splash
+hero:
+  tagline: One daemon in front of all your models. ananke starts a model when a request arrives, unloads it when it goes idle, and works out how much memory a GGUF model needs.
+  actions:
+    - text: Quick start
+      link: "#quick-start"
+    - text: Configuration
+      link: /ananke/reference/configuration/
+      variant: secondary
+---
+
+import { Card, CardGrid, LinkCard, Steps } from "@astrojs/starlight/components";
+
+ananke is a GPU/CPU-aware model proxy daemon for Linux. It manages multiple LLMs and other AI tools, such as ComfyUI, on one machine, behind an OpenAI-compatible API.
+
+<div class="screenshots">
+
+![The ananke web dashboard, with memory charts for two GPUs and the CPU above a list of services](../../../../docs/media/overview.png)
+
+![A service's page in the web dashboard, with its memory estimate, its placement on each device, and its request charts](../../../../docs/media/service.png)
+
+</div>
+
+This site describes the `main` branch, so the latest release can lack some of the features and settings here. The [changelog](/ananke/changelog/) lists those under "Unreleased", and [building from source](https://github.com/philpax/ananke#building-from-source) gets you all of them.
+
+## What it does
+
+<CardGrid>
+  <Card title="Estimates memory for you">
+    ananke reads a GGUF file and predicts the VRAM and host RAM that serving it
+    takes, so a model with a supported architecture needs no declared size. [The
+    memory model](/ananke/explanation/memory-model/) explains how.
+  </Card>
+  <Card title="Loads models on demand">
+    The first request for a model starts it. After 10 idle minutes, by default,
+    ananke unloads it to free the memory.
+  </Card>
+  <Card title="Makes room when memory is full">
+    When a model does not fit, ananke can unload an idle on-demand service,
+    whatever its priority. A busy service normally gives way only to a higher
+    priority, and so does an idle persistent one when an on-demand service needs
+    the room.
+  </Card>
+  <Card title="Runs more than llama.cpp">
+    The `llama-cpp` template serves GGUF models, and the `command` template runs
+    any other program. Either can run in a [Docker or Podman
+    container](/ananke/reference/configuration/#container-workloads).
+  </Card>
+  <Card title="Restarts stuck services">
+    Watchdogs restart a service that is still running but has stopped answering
+    correctly. [Auto-restart](/ananke/explanation/auto-restart/) describes what
+    each one detects.
+  </Card>
+  <Card title="Shows what it is doing">
+    A web dashboard has service status, logs, metrics, and chat. `anankectl`
+    manages the daemon from a terminal, and both use the [management
+    API](/ananke/reference/api/#management-api).
+  </Card>
+</CardGrid>
+
+## Quick start
+
+This serves a GGUF model with llama.cpp. It needs the NVIDIA driver and `llama-server` on your `PATH`. The README also covers [NixOS](https://github.com/philpax/ananke#nixos) and [building from source](https://github.com/philpax/ananke#building-from-source).
+
+<Steps>
+
+1. Download a binary from the [releases page](https://github.com/philpax/ananke/releases), and put `ananke` and `anankectl` on your `PATH`.
+
+2. Create `~/.config/ananke/config.toml` with one service:
+
+   ```toml
+   [[service]]
+   name = "my-model"
+   template = "llama-cpp"
+   port = 8200
+   model = "/path/to/model.gguf"
+   ```
+
+3. Start the daemon:
+
+   ```bash
+   ananke
+   ```
+
+4. Open `http://localhost:7071` for the web dashboard, or send a request to the OpenAI-compatible API:
+
+   ```bash
+   curl http://127.0.0.1:7070/v1/chat/completions \
+     -H "Content-Type: application/json" \
+     -d '{"model": "my-model", "messages": [{"role": "user", "content": "Hello!"}]}'
+   ```
+
+</Steps>
+
+## Documentation
+
+<CardGrid>
+  <LinkCard
+    title="Configuration"
+    description="Every setting for the daemon, its devices, and its services."
+    href="/ananke/reference/configuration/"
+  />
+  <LinkCard
+    title="API"
+    description="The OpenAI-compatible API, the management API, and the live WebSocket."
+    href="/ananke/reference/api/"
+  />
+  <LinkCard
+    title="Auto-restart"
+    description="How ananke finds and restarts services that have stopped working."
+    href="/ananke/explanation/auto-restart/"
+  />
+  <LinkCard
+    title="The memory model"
+    description="Where each part of a memory estimate comes from."
+    href="/ananke/explanation/memory-model/"
+  />
+  <LinkCard
+    title="Changelog"
+    description="What changed in each release, and what you have to update."
+    href="/ananke/changelog/"
+  />
+</CardGrid>

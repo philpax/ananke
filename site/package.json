@@ -1,0 +1,24 @@
+{
+  "name": "ananke-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build --force",
+    "preview": "astro preview",
+    "format": "prettier -w .",
+    "lint": "prettier --check . && astro check"
+  },
+  "dependencies": {
+    "@astrojs/markdown-satteri": "^0.5.1",
+    "@astrojs/starlight": "^0.43.4",
+    "@fontsource-variable/work-sans": "^5.3.1",
+    "astro": "^7.5.3",
+    "starlight-links-validator": "^0.27.2"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "prettier": "^3.10.3",
+    "typescript": "~6.0.3"
+  }
+}
