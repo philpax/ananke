@@ -239,6 +239,34 @@ async fn nothing_returns_while_a_service_that_never_unloads_is_loaded() {
     h.cleanup().await;
 }
 
+/// The loop of a service that never times out, or not for hours, has nothing
+/// to wake it, so an edit used to wait for the next request.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_new_idle_timeout_applies_to_a_service_that_is_loaded() {
+    const NEW: Duration = Duration::from_secs(20 * 60);
+    for (old, waited, left) in [
+        // It has been idle for longer than it may be now.
+        (None, HOUR, Duration::ZERO),
+        // The new timeout counts from the last request, like the old one.
+        (None, 5 * MINUTE, 15 * MINUTE),
+        (Some(10 * HOUR), 5 * MINUTE, 15 * MINUTE),
+    ] {
+        let mut kept = service("kept");
+        kept.idle_timeout_ms = old.map(|t: Duration| t.as_millis() as u64);
+        kept.auto_restart.error_rate = None;
+        let (h, handles) = harness(vec![kept]).await;
+        request(&handles[0]).await;
+        sleep(waited).await;
+        assert_eq!(handles[0].peek_state(), ServiceState::Running);
+
+        let mut services = h.state.config.effective().services.clone();
+        services[0].idle_timeout_ms = Some(NEW.as_millis() as u64);
+        common::reload(&h, services, &[]);
+        assert_about(until_loaded(&handles[0], false).await, left);
+        h.cleanup().await;
+    }
+}
+
 /// Whoever was using a model that is taken out of the config, or renamed, may
 /// carry on with it under another name.
 #[tokio::test(flavor = "current_thread", start_paused = true)]

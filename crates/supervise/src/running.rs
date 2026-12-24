@@ -4,6 +4,8 @@
 
 use std::time::Duration;
 
+use ananke_api::events::Event;
+use tokio::sync::broadcast::{self, error::RecvError};
 use tracing::{info, warn};
 
 use crate::{
@@ -77,6 +79,8 @@ impl RunLoop {
         // being watched. The latch is per-run local state, so it resets on
         // every respawn exactly like the run-scoped query does.
         let mut spec_ever_accepted = false;
+
+        let mut events = self.deps.events.subscribe();
 
         loop {
             let idle_deadline = self.idle_deadline();
@@ -208,6 +212,9 @@ impl RunLoop {
                     self.set_state(ServiceState::Idle);
                     return StartingOutcome::Break;
                 }
+                // The idle timeout or the lifecycle may have changed, and nothing
+                // else may wake this loop for hours. The next pass reads both.
+                _ = config_reloaded(&mut events) => {}
                 cmd = self.rx.recv() => {
                     match self.on_running_command(cmd, workload, run_id).await {
                         RunningOutcome::Continue => {}
@@ -277,5 +284,16 @@ impl RunLoop {
         self.run_shutdown_command().await;
         self.end_run(run_id).await;
         self.record_drain_complete();
+    }
+}
+
+/// Wait until the config has been reloaded, or until that may have been missed.
+async fn config_reloaded(events: &mut broadcast::Receiver<Event>) {
+    loop {
+        match events.recv().await {
+            Ok(Event::ConfigReloaded { .. }) | Err(RecvError::Lagged(_)) => return,
+            Ok(_) => {}
+            Err(RecvError::Closed) => std::future::pending().await,
+        }
     }
 }
