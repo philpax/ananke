@@ -92,6 +92,25 @@ async fn other_requests_are_not_changed() {
     }
 }
 
+/// An operator strips the field for an upstream that rejects it, so it must be
+/// gone whatever the client sent.
+#[tokio::test(flavor = "current_thread")]
+async fn strip_params_opts_a_service_out() {
+    let mut service = minimal_llama_service("alpha", 0);
+    service.filters.strip_params = vec!["stream_options".into()];
+    let bare = json!({"model": "alpha", "stream": true});
+    for path in ["/v1/chat/completions", "/v1/completions"] {
+        for choice in [None, Some(false), Some(true)] {
+            let mut body = bare.clone();
+            if let Some(include_usage) = choice {
+                body["stream_options"] = json!({"include_usage": include_usage});
+            }
+            let sent = forwarded(service.clone(), path, body).await;
+            assert_eq!(sent, bare, "{path}: client sent {choice:?}");
+        }
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn set_params_can_opt_a_service_out() {
     let mut service = minimal_llama_service("alpha", 0);

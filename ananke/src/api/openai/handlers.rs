@@ -286,9 +286,9 @@ async fn forward_json_post(
         .get("stream")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    // Also after the filters, so an operator can turn this off for a service
-    // with `set_params`.
-    if is_streaming && stream_options::supported_by(path) {
+    // Also after the filters, so that a value the operator sets there counts
+    // as a choice.
+    if is_streaming && stream_options::wanted(path, &svc.filters) {
         stream_options::request_usage(&mut parsed);
     }
     // For spec-decoding llama-cpp services, ask llama.cpp to attach its

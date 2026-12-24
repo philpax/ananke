@@ -1,15 +1,21 @@
 //! Ask the upstream to end a stream with its token counts.
 //!
-//! An OpenAI-compatible server reports `usage` on a stream only when the
-//! request sets `stream_options.include_usage`, and those counts are the only
-//! source for the request's recorded token metrics.
+//! An upstream can leave `usage` out of a stream unless the request sets
+//! `stream_options.include_usage`, and those counts are the only source for
+//! the request's recorded token metrics.
 
 use serde_json::{Map, Value};
 
-/// Whether the endpoint at `path` accepts `stream_options`. Embeddings go
-/// through the same forwarder, but their API does not define the field.
-pub fn supported_by(path: &str) -> bool {
+use crate::config::Filters;
+
+/// Whether to ask for usage on a stream from the endpoint at `path`.
+///
+/// Embeddings go through the same forwarder, but their API does not define
+/// `stream_options`. A service that strips the field may have an upstream that
+/// rejects it, so the field must not come back after the filters ran.
+pub fn wanted(path: &str, filters: &Filters) -> bool {
     matches!(path, "/v1/chat/completions" | "/v1/completions")
+        && !filters.strip_params.iter().any(|p| p == "stream_options")
 }
 
 /// Set `stream_options.include_usage` unless the request already chose a value.
@@ -90,8 +96,19 @@ mod tests {
 
     #[test]
     fn only_the_completion_endpoints_accept_the_field() {
-        assert!(supported_by("/v1/chat/completions"));
-        assert!(supported_by("/v1/completions"));
-        assert!(!supported_by("/v1/embeddings"));
+        let filters = Filters::default();
+        assert!(wanted("/v1/chat/completions", &filters));
+        assert!(wanted("/v1/completions", &filters));
+        assert!(!wanted("/v1/embeddings", &filters));
+    }
+
+    #[test]
+    fn a_service_that_strips_the_field_opts_out() {
+        let stripping = |param: &str| Filters {
+            strip_params: vec![param.into()],
+            ..Filters::default()
+        };
+        assert!(!wanted("/v1/completions", &stripping("stream_options")));
+        assert!(wanted("/v1/completions", &stripping("temperature")));
     }
 }
