@@ -170,6 +170,9 @@ struct RunLoop {
     /// Recent starts that failed. Lives on the supervisor for the same reason
     /// as [`Self::auto_restart_history`], and has the same limits.
     start_failures: flap::FlapHistory,
+    /// When a start last failed, counted or not, which the background watcher
+    /// keeps its distance from.
+    last_failed_start: Option<tokio::time::Instant>,
     /// The tasks reading the current run's output, awaited when it ends so
     /// that the reason is logged after the last of it.
     log_pumps: Vec<tokio::task::JoinHandle<()>>,

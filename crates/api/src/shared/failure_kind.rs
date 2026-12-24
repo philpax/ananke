@@ -20,19 +20,23 @@ pub enum FailureKind {
     Oom,
     /// The process exited after the service was running.
     Crashed,
+    /// The container runtime stopped answering, so it is not known whether the
+    /// container has ended.
+    ExitUnconfirmed,
     /// Auto-restart tripped its flap cap.
     AutoRestartLoop,
 }
 
 impl FailureKind {
     /// Every kind.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::PlanFailed,
         Self::LaunchFailed,
         Self::ExitedEarly,
         Self::HealthTimeout,
         Self::Oom,
         Self::Crashed,
+        Self::ExitUnconfirmed,
         Self::AutoRestartLoop,
     ];
 
@@ -45,6 +49,7 @@ impl FailureKind {
             Self::HealthTimeout => "health_timeout",
             Self::Oom => "oom",
             Self::Crashed => "crashed",
+            Self::ExitUnconfirmed => "exit_unconfirmed",
             Self::AutoRestartLoop => "auto_restart_loop",
         }
     }
@@ -54,7 +59,9 @@ impl FailureKind {
         Self::ALL.into_iter().find(|kind| kind.as_str() == name)
     }
 
-    /// Whether the service failed before it was ever running.
+    /// Whether a start is known to have failed, which counts towards the cap
+    /// that disables a service. An exit that nobody confirmed does not, even
+    /// during a start: the runtime failed, not the service.
     pub fn is_start_failure(self) -> bool {
         match self {
             Self::PlanFailed
@@ -62,7 +69,7 @@ impl FailureKind {
             | Self::ExitedEarly
             | Self::HealthTimeout
             | Self::Oom => true,
-            Self::Crashed | Self::AutoRestartLoop => false,
+            Self::Crashed | Self::ExitUnconfirmed | Self::AutoRestartLoop => false,
         }
     }
 }

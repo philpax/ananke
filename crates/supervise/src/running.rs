@@ -104,7 +104,7 @@ impl RunLoop {
                         return StartingOutcome::Exit;
                     }
                     let cause = self.describe_exit(run_id, &exit, "while it was running").await;
-                    self.record_crash(run_id, cause).await;
+                    self.record_lost_run(run_id, exit.is_ok(), cause).await;
                     self.set_state(ServiceState::Failed { retry_count: 0 });
                     return StartingOutcome::Break;
                 }

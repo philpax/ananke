@@ -1073,6 +1073,7 @@ export interface components {
       | "health_timeout"
       | "oom"
       | "crashed"
+      | "exit_unconfirmed"
       | "auto_restart_loop";
     /**
      * @description Whether a service's estimated placement fits under current conditions.

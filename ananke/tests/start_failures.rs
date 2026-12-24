@@ -35,8 +35,8 @@ use tokio::time::{Instant, sleep};
 use tower::util::ServiceExt;
 
 const MINUTE: Duration = Duration::from_secs(60);
-/// The health timeout, the grace in which a child may still exit on its own,
-/// and some slack for the supervisor to act.
+/// The health timeout, and the grace in which a child may still become healthy
+/// or exit on its own.
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
 const HEALTH_GRACE: Duration = Duration::from_secs(10);
 
@@ -454,6 +454,92 @@ async fn a_start_that_never_gets_a_process_says_why() {
     h.cleanup().await;
 }
 
+/// When the container runtime stops answering, nobody knows whether the
+/// workload ended, so it is not held against the service.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_exit_that_nobody_confirmed_is_not_counted() {
+    for healthy in [false, true] {
+        let mut svc = gpu::gpu_service("demo", 1);
+        svc.container = Some(minimal_container_config("demo:local"));
+        let h = harness(svc).await;
+        *h.state.snapshot.write() = gpu::snapshot_with_used(0);
+        h.echo_state.unhealthy.store(!healthy, Ordering::Relaxed);
+        let handle = h.supervisors[0].clone();
+        let mut events = h.state.events.subscribe();
+        for _ in 0..4 {
+            h.container_engine.run_until_stopped();
+            start(&handle).await;
+            if healthy {
+                wait_until("the service", || {
+                    handle.peek_state() == ServiceState::Running
+                })
+                .await;
+            }
+            h.container_engine.stop_answering_waits();
+            wait_until("the loss to be handled", || {
+                handle.peek_state() == ServiceState::Idle
+            })
+            .await;
+            let (kind, message) = last_error(&h).await.unwrap();
+            assert_eq!(kind, FailureKind::ExitUnconfirmed);
+            assert!(
+                message.starts_with("lost track of the process"),
+                "{message}"
+            );
+        }
+        assert!(start_failures(&mut events).is_empty());
+        h.cleanup().await;
+    }
+}
+
+/// Not counting it must not mean trying again at once, each time leaving
+/// another container behind that may still be running.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_background_waits_after_an_unconfirmed_exit_too() {
+    let mut svc = gpu::gpu_service("demo", 1);
+    svc.container = Some(minimal_container_config("demo:local"));
+    svc.lifecycle = Lifecycle::Persistent;
+    let h = harness(svc).await;
+    *h.state.snapshot.write() = gpu::snapshot_with_used(0);
+    h.container_engine.stop_answering_waits();
+    let (_stop, stopped) = tokio::sync::watch::channel(false);
+    let watcher = tokio::spawn(persistent_watcher::run_loop(watch_deps(&h), stopped));
+    sleep(5 * MINUTE).await;
+    let starts = h.container_engine.snapshot().len();
+    assert!((5..=10).contains(&starts), "{starts} starts in 5 minutes");
+    watcher.abort();
+    h.cleanup().await;
+}
+
+/// Enabling a service is a fresh start for the watcher as well.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_background_does_not_wait_after_an_enable() {
+    let mut svc = minimal_llama_service("demo", 0);
+    svc.lifecycle = Lifecycle::Persistent;
+    svc.auto_restart.max_restarts = 1;
+    let h = harness(svc).await;
+    let handle = h.supervisors[0].clone();
+    let pid = start(&handle).await;
+    assert!(h.process_spawner.exit(pid, 1));
+    wait_until("the failure", || handle.peek_state() == BY_LAUNCH).await;
+
+    let (_stop, stopped) = tokio::sync::watch::channel(false);
+    let watcher = tokio::spawn(persistent_watcher::run_loop(watch_deps(&h), stopped));
+    handle.enable().await;
+    let enabled = Instant::now();
+    wait_until("the next attempt", || handle.peek().pid.is_some()).await;
+    assert!(enabled.elapsed() < Duration::from_secs(10));
+    watcher.abort();
+    h.cleanup().await;
+}
+
+fn watch_deps(h: &TestHarness) -> PersistentWatchDeps {
+    PersistentWatchDeps {
+        config: h.state.config.clone(),
+        registry: h.state.registry.clone(),
+    }
+}
+
 /// A crash is reported like a failed start, but it does not use up the starts.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_crash_while_running_is_reported_but_not_counted() {
@@ -550,13 +636,7 @@ async fn a_persistent_service_spaces_out_its_retries() {
     let h = harness(svc).await;
     let handle = h.supervisors[0].clone();
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let watcher = tokio::spawn(persistent_watcher::run_loop(
-        PersistentWatchDeps {
-            config: h.state.config.clone(),
-            registry: h.state.registry.clone(),
-        },
-        stopped,
-    ));
+    let watcher = tokio::spawn(persistent_watcher::run_loop(watch_deps(&h), stopped));
 
     let mut failed_at = Vec::new();
     let mut started_at = Vec::new();

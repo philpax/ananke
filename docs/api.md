@@ -484,7 +484,7 @@ List recent events
     // start_failed
     | {
       at_ms: number
-      kind: "plan_failed" | "launch_failed" | "exited_early" | "health_timeout" | "oom" | "crashed" | "auto_restart_loop"
+      kind: "plan_failed" | "launch_failed" | "exited_early" | "health_timeout" | "oom" | "crashed" | "exit_unconfirmed" | "auto_restart_loop"
       message: string
       run_id?: number | null
       service: string
@@ -732,7 +732,7 @@ Get service detail
   idle_timeout_ms: number
   last_error?: {
     at_ms: number
-    kind: "plan_failed" | "launch_failed" | "exited_early" | "health_timeout" | "oom" | "crashed" | "auto_restart_loop"
+    kind: "plan_failed" | "launch_failed" | "exited_early" | "health_timeout" | "oom" | "crashed" | "exit_unconfirmed" | "auto_restart_loop"
     message: string
     run_id?: number | null
   } | null
@@ -824,7 +824,7 @@ Get service detail
   private_port: number
   recent_failures?: {
     at_ms: number
-    kind: "plan_failed" | "launch_failed" | "exited_early" | "health_timeout" | "oom" | "crashed" | "auto_restart_loop"
+    kind: "plan_failed" | "launch_failed" | "exited_early" | "health_timeout" | "oom" | "crashed" | "exit_unconfirmed" | "auto_restart_loop"
     message: string
     run_id?: number | null
   }[]
@@ -1250,6 +1250,7 @@ The service detail explains what went wrong. `last_error` is why the service las
 | `health_timeout` | yes | The health check didn't pass within the timeout. |
 | `oom` | yes | The process was killed with SIGKILL within 30 seconds of spawning, which is taken for the OOM killer. |
 | `crashed` | no | The process exited after the service was running. |
+| `exit_unconfirmed` | no | The container runtime stopped answering, during a start or later, so it is not known whether the container has ended. The daemon looks for it when it next starts. |
 | `auto_restart_loop` | no | Auto-restart tripped its flap cap. |
 
 Failed starts count towards the cap that disables a service. Each one is also a [`start_failed`](#start_failed) event.
@@ -1263,7 +1264,7 @@ Failed starts count towards the cap that disables a service. Each one is also a 
 - `starting → idle`: the health check timed out, the process was OOM-killed, or the service was stopped or evicted before the health check passed.
 - `starting → stopped`: the daemon shut down, or a config reload removed the service, before the health check passed.
 - `running → draining`: drain requested (stop, evict, or shutdown).
-- `running → failed`: the process exited on its own.
+- `running → failed`: the process exited on its own, or its container runtime stopped answering.
 - `running → disabled`: the auto-restart flap cap was tripped → `auto_restart_loop`.
 - `draining → idle`: drain complete.
 - `draining → stopped`: process exited during drain.

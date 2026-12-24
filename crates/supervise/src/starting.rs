@@ -281,7 +281,9 @@ impl RunLoop {
         // process only — containers report a numeric code, and runtime OOM is
         // surfaced via the exit code, not a signal).
         let was_sigkill = matches!(exit, Ok(WorkloadExit::Signal(sig)) if sig == libc::SIGKILL);
-        let kind = if spawn_time.elapsed() < OOM_KILL_WINDOW && was_sigkill {
+        let kind = if exit.is_err() {
+            FailureKind::ExitUnconfirmed
+        } else if spawn_time.elapsed() < OOM_KILL_WINDOW && was_sigkill {
             FailureKind::Oom
         } else {
             FailureKind::ExitedEarly

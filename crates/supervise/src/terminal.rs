@@ -128,6 +128,7 @@ impl RunLoop {
                     // The same goes for the starts that failed.
                     self.auto_restart_history.clear();
                     self.start_failures.clear();
+                    self.last_failed_start = None;
                     let next = transition(&self.read_state(), StateEvent::UserEnable);
                     self.set_state(next);
                     let _ = ack.send(EnableResult::Enabled);

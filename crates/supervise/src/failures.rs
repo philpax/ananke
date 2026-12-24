@@ -80,7 +80,8 @@ impl Cause {
 impl RunLoop {
     /// Record a failed start and decide what follows. Returns what to tell the
     /// waiters and the state to move to, which is `Disabled` once `max_restarts`
-    /// starts have failed within `flap_window`.
+    /// starts have failed within `flap_window`. A start whose end nobody could
+    /// confirm is recorded, but not one of them.
     ///
     /// Call it once the run is over, so that the verdict is the last line of
     /// its log. `run_id` is `None` for a start that never got that far.
@@ -93,10 +94,14 @@ impl RunLoop {
         let limits = self.current_svc().auto_restart;
         let window = Duration::from_millis(limits.flap_window_ms);
         let now = Instant::now();
-        self.start_failures.record(now);
+        self.last_failed_start = Some(now);
+        let counts = kind.is_start_failure();
+        if counts {
+            self.start_failures.record(now);
+        }
         let failures = self.start_failures.count(now, window);
 
-        let (consequence, next) = if failures >= limits.max_restarts {
+        let (consequence, next) = if counts && failures >= limits.max_restarts {
             let starts = if failures == 1 { "start" } else { "starts" };
             let consequence = format!(
                 "; disabled after {failures} failed {starts} within {}",
@@ -128,9 +133,8 @@ impl RunLoop {
         let window = Duration::from_millis(self.current_svc().auto_restart.flap_window_ms);
         let now = Instant::now();
         let failures = self.start_failures.count(now, window) as usize;
-        let last = self.start_failures.last()?;
-        let wait = BACKGROUND_RETRY_WAITS[failures.min(BACKGROUND_RETRY_WAITS.len()) - 1];
-        (last + wait)
+        let wait = BACKGROUND_RETRY_WAITS[failures.clamp(1, BACKGROUND_RETRY_WAITS.len()) - 1];
+        (self.last_failed_start? + wait)
             .checked_duration_since(now)
             .filter(|left| !left.is_zero())
     }
@@ -154,9 +158,14 @@ impl RunLoop {
         )
     }
 
-    /// Record that a service which was running has ended on its own.
-    pub(crate) async fn record_crash(&mut self, run_id: i64, cause: Cause) {
-        self.record_failure(Some(run_id), FailureKind::Crashed, cause.for_operator())
+    /// Record that a service which was running is gone, or at least lost.
+    pub(crate) async fn record_lost_run(&mut self, run_id: i64, confirmed: bool, cause: Cause) {
+        let kind = if confirmed {
+            FailureKind::Crashed
+        } else {
+            FailureKind::ExitUnconfirmed
+        };
+        self.record_failure(Some(run_id), kind, cause.for_operator())
             .await;
     }
 
@@ -279,11 +288,12 @@ impl RunLoop {
 /// has taken minutes already, so the next request may try at once.
 fn after_failed_start(kind: FailureKind, failures: u32) -> ServiceState {
     match kind {
-        FailureKind::PlanFailed | FailureKind::LaunchFailed | FailureKind::ExitedEarly => {
-            ServiceState::Failed {
-                retry_count: u8::try_from(failures.saturating_sub(1)).unwrap_or(u8::MAX),
-            }
-        }
+        FailureKind::PlanFailed
+        | FailureKind::LaunchFailed
+        | FailureKind::ExitedEarly
+        | FailureKind::ExitUnconfirmed => ServiceState::Failed {
+            retry_count: u8::try_from(failures.saturating_sub(1)).unwrap_or(u8::MAX),
+        },
         _ => ServiceState::Idle,
     }
 }
