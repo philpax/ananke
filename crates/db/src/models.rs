@@ -156,6 +156,8 @@ pub struct RequestMetric {
     pub run_id: Option<i64>,
     pub timestamp_ms: i64,
     pub endpoint: String,
+    /// The model name the client used: the service's own, or one of its
+    /// aliases. `service_id` is the service either way.
     pub model: String,
     pub prompt_tokens: Option<i64>,
     pub completion_tokens: Option<i64>,

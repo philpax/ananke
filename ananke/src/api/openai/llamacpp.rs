@@ -16,10 +16,10 @@
 //! or 501), and the non-`/v1` aliases would create unmonitored parallel
 //! copies of it.
 //!
-//! Routing is by model name, the same selector the OpenAI surface uses:
-//! a `model` field in the request body chooses the service, and a
-//! request without one falls back to the sole llama-cpp service when
-//! exactly one is configured (the reference single-model setup). A body
+//! Routing is by model name, the same selector the OpenAI surface uses: a
+//! `model` field in the request body chooses the service by its name or by an
+//! alias, and a request without one falls back to the sole llama-cpp service
+//! when exactly one is configured (the reference single-model setup). A body
 //! that names a non-llama-cpp service, or a multi-llama-cpp daemon
 //! without a `model` field, gets a structured error naming the fix.
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
@@ -46,7 +46,7 @@ use tracing::{info, warn};
 
 use crate::{
     api::{errors::ApiErrorCode, openai::errors},
-    config::Template,
+    config::{ServiceConfig, Template},
     daemon::app_state::AppState,
     supervise::{EnsureFailure, EnsureOutcome, SupervisorHandle, await_ensure},
 };
@@ -78,6 +78,8 @@ const NATIVE_PATHS: &[&str] = &[
 #[derive(Clone)]
 struct Target {
     name: SmolStr,
+    /// The name the client used, which may be an alias. Errors report it.
+    requested: SmolStr,
     handle: Arc<SupervisorHandle>,
     max_request_duration_ms: u64,
 }
@@ -111,6 +113,17 @@ impl<B: hyper::body::Body> hyper::body::Body for InflightBody<B> {
     }
 }
 
+impl Target {
+    fn new(svc: &ServiceConfig, requested: &str, handle: Arc<SupervisorHandle>) -> Self {
+        Self {
+            name: svc.name.clone(),
+            requested: SmolStr::new(requested),
+            handle,
+            max_request_duration_ms: svc.max_request_duration_ms,
+        }
+    }
+}
+
 pub fn register(router: Router, state: AppState) -> Router {
     let native: Router = NATIVE_PATHS
         .iter()
@@ -121,10 +134,10 @@ pub fn register(router: Router, state: AppState) -> Router {
 
 /// Forward one llama.cpp-native request to the resolved service's
 /// upstream, verbatim: the original method, path, query, headers (minus
-/// hop-by-hop), and body bytes are passed through untouched. Filters do
-/// not apply (they expect OpenAI-shaped bodies), and no request is
-/// recorded for metrics — matching the per-service proxy, which only
-/// records the token-generating `/v1/*` endpoints.
+/// hop-by-hop), and body bytes are passed through untouched. Filters and an
+/// alias's `set_params` do not apply (they expect OpenAI-shaped bodies), and
+/// no request is recorded for metrics — matching the per-service proxy, which
+/// only records the token-generating `/v1/*` endpoints.
 async fn passthrough(State(state): State<AppState>, req: Request<Body>) -> Response {
     let (parts, body) = req.with_limited_body().into_parts();
     let method = parts.method;
@@ -147,14 +160,14 @@ async fn passthrough(State(state): State<AppState>, req: Request<Body>) -> Respo
         Ok(t) => t,
         Err(code) => return code.into_response(),
     };
-    info!(path = %path_and_query, service = %target.name, "llama.cpp-native request received");
+    info!(path = %path_and_query, model = %target.requested, service = %target.name, "llama.cpp-native request received");
 
     // Ensure the service is running (coalescing concurrent first-requests),
     // exactly like the OpenAI surface and the per-service proxy.
     let max_request_duration = Duration::from_millis(target.max_request_duration_ms);
     match await_ensure(&target.handle, max_request_duration).await {
         EnsureOutcome::Ready { .. } => {}
-        EnsureOutcome::Failed(f) => return ensure_failure_response(&target.name, f),
+        EnsureOutcome::Failed(f) => return ensure_failure_response(&target.requested, f),
     }
 
     // Bump activity and acquire an in-flight guard so the service stays
@@ -294,30 +307,23 @@ fn llama_cpp_targets(state: &AppState) -> Vec<Target> {
         .iter()
         .filter(|s| s.template() == Template::LlamaCpp)
         .filter_map(|s| {
-            state.registry.get(&s.name).map(|handle| Target {
-                name: s.name.clone(),
-                handle,
-                max_request_duration_ms: s.max_request_duration_ms,
-            })
+            state
+                .registry
+                .get(&s.name)
+                .map(|handle| Target::new(s, &s.name, handle))
         })
         .collect()
 }
 
-/// Resolve a request-level `model` name, mirroring the OpenAI surface:
-/// registry lookup first, then the effective config, gated to the
-/// llama-cpp template.
+/// Resolve a request-level `model` name the way the OpenAI surface does, by
+/// service name or alias, gated to the llama-cpp template.
 fn named_target(state: &AppState, model: &str) -> Result<Target, ApiErrorCode> {
-    let Some(handle) = state.registry.get(model) else {
-        return Err(ApiErrorCode::ModelNotFound {
-            name: SmolStr::new(model),
-        });
+    let not_found = || ApiErrorCode::ModelNotFound {
+        name: SmolStr::new(model),
     };
     let eff = state.config.effective();
-    let Some(svc) = eff.services.iter().find(|s| s.name == model) else {
-        return Err(ApiErrorCode::ModelNotFound {
-            name: SmolStr::new(model),
-        });
-    };
+    let svc = eff.resolve_model(model).ok_or_else(not_found)?.service;
+    let handle = state.registry.get(&svc.name).ok_or_else(not_found)?;
     if svc.template() != Template::LlamaCpp {
         return Err(ApiErrorCode::InvalidRequest {
             reason: format!(
@@ -326,11 +332,7 @@ fn named_target(state: &AppState, model: &str) -> Result<Target, ApiErrorCode> {
             ),
         });
     }
-    Ok(Target {
-        name: svc.name.clone(),
-        handle,
-        max_request_duration_ms: svc.max_request_duration_ms,
-    })
+    Ok(Target::new(svc, model, handle))
 }
 
 /// Extract a `model` from a JSON request body if one is present. Native

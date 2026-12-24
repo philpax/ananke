@@ -37,7 +37,7 @@ use crate::{
         stall::{self, StallDisarm},
         stream_options,
     },
-    config::ServiceConfig,
+    config::{ModelTarget, ServiceConfig},
     daemon::app_state::AppState,
     supervise::{EnsureFailure, EnsureOutcome, await_ensure, state::ServiceState},
 };
@@ -123,9 +123,12 @@ pub async fn list_models(State(state): State<AppState>) -> Response {
         match handle.peek_state() {
             ServiceState::Idle | ServiceState::Starting | ServiceState::Running => {
                 // Routing does not read `listed`: a request that names an
-                // unlisted service is handled like any other.
+                // unlisted service or alias is handled like any other.
                 if svc.listed {
                     data.push(model_listing(&name, svc));
+                }
+                for alias in svc.aliases.iter().filter(|a| a.listed) {
+                    data.push(model_listing(&alias.name, svc));
                 }
             }
             _ => {}
@@ -135,7 +138,7 @@ pub async fn list_models(State(state): State<AppState>) -> Response {
     (StatusCode::OK, Json(body)).into_response()
 }
 
-/// The listing entry that offers `svc` as `id`.
+/// The listing entry that offers `svc` as `id`, its own name or an alias.
 fn model_listing(id: &str, svc: &ServiceConfig) -> ModelListing {
     let limits = svc.context_limits();
     ModelListing {
@@ -216,7 +219,7 @@ async fn forward_json_post(
 ) -> Response {
     let request_start = Instant::now();
     // Untyped on purpose: the body belongs to the client and is forwarded
-    // verbatim. Besides the operator's filters, the daemon reads `model`,
+    // verbatim. Besides the operator's `set_params`, the daemon reads `model`,
     // `stream`, and `stream_options`, and writes back at most `model`,
     // `timings_per_token`, and `stream_options.include_usage`; every other
     // key has to survive the round trip unexamined, which a struct would not
@@ -238,20 +241,29 @@ async fn forward_json_post(
 
     info!(model = %model, endpoint = path, "openai request received");
 
-    let handle = match state.registry.get(&model) {
-        Some(h) => h,
-        None => {
-            warn!(model = %model, endpoint = path, "request rejected: model not found in registry");
-            return errors::not_found_model(&model);
-        }
-    };
-
+    // From here on, `model` is the name the client used, which errors and
+    // metrics report, and `svc.name` is the service behind it.
     let eff = state.config.effective();
-    let svc = eff.services.iter().find(|s| s.name == model);
-    let Some(svc) = svc else {
+    let Some(ModelTarget {
+        service: svc,
+        alias,
+    }) = eff.resolve_model(&model)
+    else {
         warn!(model = %model, endpoint = path, "request rejected: model not found in effective config");
         return errors::not_found_model(&model);
     };
+    // Looked up by the resolved name: after a reload, the registry can still
+    // hold a removed service whose name has become an alias of another.
+    let Some(handle) = state.registry.get(&svc.name) else {
+        warn!(model = %model, service = %svc.name, endpoint = path, "request rejected: service not found in registry");
+        return errors::not_found_model(&model);
+    };
+    if alias.is_some() {
+        info!(model = %model, service = %svc.name, endpoint = path, "request names an alias");
+        // The filters and the upstream see the name they would see if the
+        // client had named the service.
+        parsed["model"] = Value::String(svc.name.to_string());
+    }
 
     // Ensure the service is running (coalescing concurrent first-requests).
     let max_request_duration = Duration::from_millis(svc.max_request_duration_ms);
@@ -281,8 +293,12 @@ async fn forward_json_post(
           // consistent with the per-service proxy's hyper data plane.
     }
 
-    // Apply filters.
+    // Apply filters, then the alias's fields, so that an alias can override a
+    // filter that applies to the whole service.
     filters::apply(&mut parsed, &svc.filters);
+    if let Some(alias) = alias {
+        filters::set_params(&mut parsed, &alias.set_params);
+    }
     // For openai-proxy command services, rewrite the JSON `model` field
     // to the upstream's expected name. Runs after filters so the proxy
     // rewrite is the last word — operators can use filters to mangle
@@ -293,13 +309,13 @@ async fn forward_json_post(
     {
         parsed["model"] = Value::String(proxy.upstream_model.to_string());
     }
-    // Read after the filters, which can set or strip `stream`.
+    // Read after the filters and the alias, which can set or strip `stream`.
     let is_streaming = parsed
         .get("stream")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    // Also after the filters, so that a value the operator sets there counts
-    // as a choice.
+    // Also after both, so that a value the operator sets there counts as a
+    // choice.
     if is_streaming && stream_options::wanted(path, &svc.filters) {
         stream_options::request_usage(&mut parsed);
     }
@@ -435,7 +451,7 @@ async fn forward_json_post(
     // Resolve the service_id and run_id for metric recording. If the
     // service can't be resolved (not yet in the DB), skip metrics —
     // the proxy still works, we just don't record this request.
-    let service_id = state.db.resolve_service_id(&model).await.ok().flatten();
+    let service_id = state.db.resolve_service_id(&svc.name).await.ok().flatten();
     let run_id = handle.peek().run_id;
 
     let axum_body = if let Some(service_id) = service_id {
