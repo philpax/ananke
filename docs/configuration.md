@@ -172,9 +172,13 @@ Each service runs in one of two modes:
   With `idle_timeout = "never"`, it stays loaded until something else needs its memory: a request for another service, which may evict it whenever it has no request in flight, or a manual reservation, which evicts it in any case, once its requests have finished.
 - **Persistent**: Stays loaded in memory indefinitely, ensuring zero-latency startup for critical models. A persistent service that stops is started again when there is room; to make room it evicts another persistent service only if that one has a lower `priority`. Give the service you want up the higher priority when two do not fit together.
 
-A persistent service can still be unloaded, for example when a request for a service of a higher priority needs its memory. The daemon brings it back on its own once no on-demand service is loaded, after waiting for `daemon.persistent_return_delay` (default: 5m) from when the last one unloaded. This way, a pause in the use of a model does not cost it its memory. The start of the daemon, a request for the persistent service, and starting it from the API, the CLI, or the web UI do not wait.
+A persistent service can still be unloaded, for example when a request for a service of a higher priority needs its memory. The daemon brings it back on its own once no on-demand service is loaded, after waiting for `daemon.persistent_return_delay` (default: 5m) from when the last one unloaded, so that a model that has just been unloaded can be used again without a contest for the memory. The start of the daemon, a request for the persistent service, and starting it from the API, the CLI, or the web UI do not wait.
 
-Persistent services never return on their own while an on-demand service stays loaded. With `idle_timeout = "never"`, that can be forever: once such a service has been used, a persistent service that is not loaded returns only when it is requested or started, or after the on-demand service has been stopped or evicted.
+The rule is about whether an on-demand service is loaded, not about memory: a persistent service stays away even when there is room for both. With the default settings, one that was displaced returns about 65 minutes after the last request to the service that displaced it: an hour until that service is unloaded, and then the 5 minutes. Lower `idle_timeout` or `persistent_return_delay` to have it back sooner.
+
+With `idle_timeout = "never"`, an on-demand service that has been used keeps persistent services away for good. One that is not loaded then returns only when it is requested or started, or after the on-demand service has been stopped or evicted.
+
+A new `idle_timeout` applies as soon as the config is reloaded, to services that are already loaded as well.
 
 ```toml
 [[service]]
