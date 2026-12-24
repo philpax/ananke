@@ -1,7 +1,7 @@
 // A configured group in the service list: a header that collapses it, its own
 // services, then the groups nested in it.
 
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ServiceSummary } from "../../../api/client.ts";
@@ -20,6 +20,7 @@ type ListGroupProps = {
   /// The item standing for the selected service: this group's header when the
   /// group is collapsed around it.
   readonly selectedItem: string | undefined;
+  readonly selectedRef: Ref<HTMLButtonElement>;
   readonly renderRow: (service: ServiceSummary) => ReactNode;
 };
 
@@ -29,7 +30,8 @@ export function ListGroup({
   ...shared
 }: ListGroupProps) {
   const { t } = useTranslation();
-  const { collapsed, onToggle, current, selectedItem, renderRow } = shared;
+  const { collapsed, onToggle, current, selectedItem, selectedRef, renderRow } =
+    shared;
   const item = groupItem(group.path);
   const open = !collapsed.has(group.path);
   const ungrouped = group.path === UNGROUPED;
@@ -37,6 +39,7 @@ export function ListGroup({
   return (
     <div>
       <button
+        ref={item === selectedItem ? selectedRef : undefined}
         type="button"
         data-list-item={item}
         tabIndex={item === current ? 0 : -1}

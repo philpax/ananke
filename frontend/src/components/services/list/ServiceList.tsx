@@ -99,11 +99,17 @@ export function ServiceList({
     else setKeptCollapsed(JSON.stringify([...next]));
   }
 
-  // A deep link lands on a service that may be far down the list.
-  const selectedRef = useRef<HTMLAnchorElement>(null);
+  // A deep link lands on a service that may be far down the list, and that
+  // is not in the list until the services load. The element is the service's
+  // link, or the header of the collapsed group around it.
+  const selectedElement = useRef<HTMLElement>(null);
+  const selectedRef = (element: HTMLElement | null) => {
+    selectedElement.current = element;
+  };
+  const loaded = services.data !== undefined;
   useEffect(() => {
-    selectedRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [selected]);
+    selectedElement.current?.scrollIntoView?.({ block: "nearest" });
+  }, [selected, loaded]);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     const elements = [
@@ -227,6 +233,7 @@ export function ServiceList({
               onToggle={onToggle}
               current={current}
               selectedItem={selectedItem}
+              selectedRef={selectedRef}
               renderRow={renderRow}
             />
           ))}

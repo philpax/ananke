@@ -1,11 +1,20 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import {
   installLiveFakes,
   renderLive,
   service,
+  setServices,
 } from "../../../test/renderLive.tsx";
 import { ServiceList } from "./ServiceList.tsx";
 
@@ -337,6 +346,28 @@ describe("ServiceList with groups", () => {
       "aria-current",
       "page",
     );
+  });
+
+  it("scrolls to what stands for the selection once the list loads", async () => {
+    // jsdom lays nothing out, so it has no `scrollIntoView` to spy on.
+    const scrolled: (string | null)[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.getAttribute("data-list-item"));
+    };
+    onTestFinished(() => {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    });
+
+    const first = renderLive(<ServiceList selected="deep" />);
+    expect(scrolled).toEqual([]);
+    await setServices(first.client, grouped);
+    expect(scrolled).toEqual(["service:deep"]);
+    first.unmount();
+
+    localStorage.setItem("ananke-collapsed-groups", '["Qwen4"]');
+    const second = renderLive(<ServiceList selected="deep" />);
+    await setServices(second.client, grouped);
+    expect(scrolled).toEqual(["service:deep", "group:Qwen4"]);
   });
 
   it("moves the tab stop to whatever was clicked last", () => {
