@@ -15,6 +15,7 @@ export function serviceDetail(
     private_port: 48202,
     template: "llama-cpp",
     openai_compat: true,
+    listed: true,
     placement: {
       policy: "gpu-only",
       gpu_headroom_bytes: 0,

@@ -89,6 +89,25 @@ async fn detail_reports_a_tensor_split_with_its_weights() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn an_unlisted_service_is_shown_as_unlisted() {
+    let mut hidden = minimal_llama_service("hidden", 0);
+    hidden.listed = false;
+    let h = build_harness(vec![minimal_llama_service("alpha", 0), hidden]).await;
+
+    let list = get_json(&h, "/api/services").await;
+    let listed: Vec<_> = list["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["name"].as_str().unwrap(), s["listed"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(listed, [("alpha", true), ("hidden", false)]);
+    let detail = get_json(&h, "/api/services/hidden").await;
+    assert_eq!(detail["listed"], false);
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn openai_compat_and_command_settings_reach_the_wire() {
     let mut proxied = minimal_command_service("proxied", vec!["serve".into()]);
     proxied.openai_compat = true;

@@ -43,6 +43,9 @@ pub struct ServiceDetail {
     /// Whether the service is reachable through the OpenAI-compatible API,
     /// and so can be chatted with or embedded against.
     pub openai_compat: bool,
+    /// Whether `GET /v1/models` may list the service. See
+    /// [`crate::services::list::ServiceSummary::listed`].
+    pub listed: bool,
     /// The validated placement constraints the packer works under.
     pub placement: PlacementConfig,
     /// Command-template settings. `None` for llama-cpp services.

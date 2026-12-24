@@ -1597,7 +1597,7 @@ export interface components {
     };
     /** @description `GET /v1/models` response body. */
     ModelsResponse: {
-      /** @description Available models. */
+      /** @description Available models, without those whose service sets `listed = false`. */
       data: components["schemas"]["ModelListing"][];
       /** @description Always `"list"`. */
       object: string;
@@ -1727,6 +1727,11 @@ export interface components {
       last_used_ms?: number | null;
       /** @description When the service starts and stops. */
       lifecycle: components["schemas"]["Lifecycle"];
+      /**
+       * @description Whether `GET /v1/models` may list the service. See
+       *     [`crate::services::list::ServiceSummary::listed`].
+       */
+      listed: boolean;
       /**
        * @description What kind of OpenAI endpoint the service serves. See
        *     [`crate::services::list::ServiceSummary::modality`] for the rendering rule.
@@ -1945,6 +1950,12 @@ export interface components {
       last_used_ms?: number | null;
       /** @description When the service starts and stops. */
       lifecycle: components["schemas"]["Lifecycle"];
+      /**
+       * @description Whether `GET /v1/models` may list the service: `false` when its config
+       *     sets `listed = false`. Requests that name an unlisted service still
+       *     reach it. No effect unless `openai_compat` is set.
+       */
+      listed: boolean;
       /**
        * @description What kind of OpenAI endpoint the service serves. Elided from
        *     JSON when [`Modality::Chat`] (the default), so a chat service's

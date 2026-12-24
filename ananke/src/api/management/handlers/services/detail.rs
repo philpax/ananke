@@ -118,6 +118,7 @@ pub(crate) async fn service_detail_snapshot(
         template: svc_cfg.template().as_str().to_string(),
         description: svc_cfg.description.clone(),
         openai_compat: svc_cfg.openai_compat,
+        listed: svc_cfg.listed,
         placement: placement_config(svc_cfg),
         command: command_detail(svc_cfg, private_port),
         placement_override,

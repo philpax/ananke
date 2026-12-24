@@ -50,7 +50,7 @@ impl ModelListing {
 pub struct ModelsResponse {
     /// Always `"list"`.
     pub object: String,
-    /// Available models.
+    /// Available models, without those whose service sets `listed = false`.
     pub data: Vec<ModelListing>,
 }
 

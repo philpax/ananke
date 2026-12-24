@@ -43,6 +43,7 @@ fn service_summary_roundtrips() {
         name: "demo".into(),
         description: None,
         openai_compat: true,
+        listed: true,
         state: ServiceStateKind::Running,
         disabled_reason: None,
         lifecycle: Lifecycle::Persistent,
@@ -252,6 +253,7 @@ fn service_detail_roundtrips() {
         template: "llamacpp".into(),
         description: Some("A chat model.".into()),
         openai_compat: true,
+        listed: true,
         placement: PlacementConfig {
             policy: PlacementPolicy::GpuOnly,
             gpu_allow: vec![0, 1],
@@ -336,6 +338,7 @@ fn service_detail_roundtrips_mainline() {
         template: "llamacpp".into(),
         description: None,
         openai_compat: true,
+        listed: true,
         placement: PlacementConfig {
             policy: PlacementPolicy::Hybrid,
             gpu_allow: vec![],
@@ -388,6 +391,7 @@ fn service_detail_roundtrips_no_runtime() {
         template: "command".into(),
         description: None,
         openai_compat: false,
+        listed: false,
         placement: PlacementConfig {
             policy: PlacementPolicy::GpuOnly,
             gpu_allow: vec![],
