@@ -133,7 +133,6 @@ pub async fn run() -> Result<(), ExpectedError> {
         events: events.clone(),
         system: system.clone(),
         estimate_cache: crate::supervise::estimate_cache::EstimateCacheHandle::new(),
-        fit_hold: crate::supervise::FitHold::new(),
         mirror_changed: ananke_events::ChangeSignal::new(),
         started_at: tokio::time::Instant::now(),
     };

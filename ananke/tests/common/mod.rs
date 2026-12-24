@@ -205,7 +205,6 @@ pub async fn build_harness(services: Vec<ServiceConfig>) -> TestHarness {
         events: events.clone(),
         system: system.clone(),
         estimate_cache,
-        fit_hold: ananke::supervise::FitHold::new(),
         mirror_changed,
         started_at: tokio::time::Instant::now(),
     };

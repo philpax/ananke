@@ -10,10 +10,9 @@
 //! I/O beyond the read-only GGUF parse the estimator needs, and mutates
 //! nothing.
 
-mod hold;
 mod verdict;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use ananke_allocator::{
     AllocationTable,
@@ -27,13 +26,18 @@ use ananke_placement::service_inputs::placement_inputs;
 use ananke_system::Fs;
 use ananke_templates::SubstituteError;
 use ananke_tracking::rolling::Corrections;
-pub use hold::FitHold;
 pub use verdict::{
     PreviewContext, preview_command_placement, preview_override_placement, preview_placement,
 };
 
 pub use crate::eviction::eviction_candidates;
 use crate::spawn::{SpawnConfig, container::render_container_spec, render_argv};
+
+/// How long a peer must have been without requests before a verdict counts it
+/// as idle. A peer in use is idle between any two requests, so without this the
+/// verdict of the service it blocks would change with each one. Admission uses
+/// no such period: a real start may evict a peer the moment it is idle.
+pub const PEER_QUIET_PERIOD: Duration = Duration::from_secs(30);
 
 /// Why a launch-command preview could not be produced.
 #[derive(Debug)]

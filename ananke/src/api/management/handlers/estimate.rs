@@ -4,7 +4,6 @@
 use ananke_api::services::detail::{DevicePlacement, PlacementPreview};
 use ananke_estimate::estimate_with_summary;
 use smol_str::SmolStr;
-use tokio::time::Instant;
 use tracing::warn;
 
 use crate::{
@@ -58,16 +57,13 @@ pub(crate) fn placement_preview(
     estimate: Option<&ananke_estimate::Estimate>,
     running: bool,
 ) -> Option<PlacementPreview> {
-    let effective = state.config.effective();
-    state
-        .fit_hold
-        .prune(|name| effective.services.iter().any(|svc| &svc.name == name));
     let snapshot = state.snapshot.read().clone();
     let table = state.allocations.lock().clone();
     let candidates = crate::supervise::preview::eviction_candidates(
         &svc_cfg.name,
         &state.supervisor_deps(),
         &table,
+        crate::supervise::preview::PEER_QUIET_PERIOD,
     );
     let context = crate::supervise::preview::PreviewContext {
         running,
@@ -113,10 +109,6 @@ pub(crate) fn placement_preview(
         crate::supervise::preview_placement(svc_cfg, est, &snapshot, &table, context, corrections)
     };
 
-    let verdict = state
-        .fit_hold
-        .apply(&svc_cfg.name, outcome.verdict, Instant::now());
-
     // A dynamic command service can grow past its reserved floor up to its
     // configured maximum; every other service is pinned at `bytes`.
     let growth_ceiling = match svc_cfg.allocation_mode {
@@ -158,7 +150,7 @@ pub(crate) fn placement_preview(
         .collect();
     Some(PlacementPreview {
         devices,
-        verdict,
+        verdict: outcome.verdict,
         expert_offload_bytes,
         expert_offload_layers,
     })
