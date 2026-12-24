@@ -155,7 +155,9 @@ impl ConfigManager {
     }
 
     /// The renames that the current config's `migrate_from` fields ask for,
-    /// whether or not they have been applied.
+    /// whether or not they have been applied, after any earlier ones that they
+    /// build on. Read [`Self::effective`] first: a reload stores its renames
+    /// before its services, so no service can then be seen without its rename.
     pub fn migrations(&self) -> Vec<Migration> {
         self.migrations.read().clone()
     }
@@ -211,7 +213,10 @@ impl ConfigManager {
         };
         let changed = diff_services(&self.effective.load(), &effective);
         *self.raw.write() = raw;
-        *self.migrations.write() = migrations;
+        {
+            let mut current = self.migrations.write();
+            *current = with_earlier_renames(&current, migrations, &effective);
+        }
         self.effective.store(Arc::new(effective));
         info!(?changed, "config reloaded");
         self.events.publish(Event::ConfigReloaded {
@@ -266,6 +271,29 @@ impl ConfigManager {
             }
         });
     }
+}
+
+/// Put the renames of the `previous` config that `renames` builds on in front
+/// of it. After a second rename the config names only the last two of the three
+/// names, while the first rename may still be waiting for its old service to
+/// stop.
+///
+/// A rename whose names are in use again is about a different service.
+fn with_earlier_renames(
+    previous: &[Migration],
+    mut renames: Vec<Migration>,
+    config: &EffectiveConfig,
+) -> Vec<Migration> {
+    let configured = |name: &str| config.services.iter().any(|s| s.name == name);
+    for earlier in previous.iter().rev() {
+        if renames.iter().any(|r| r.old_name == earlier.new_name)
+            && !configured(&earlier.old_name)
+            && !configured(&earlier.new_name)
+        {
+            renames.insert(0, earlier.clone());
+        }
+    }
+    renames
 }
 
 fn hash_of(s: &str) -> ConfigHash {
@@ -414,6 +442,34 @@ lifecycle = "on_demand"
         assert_eq!(raw_after, new_toml);
         let eff = manager.effective();
         assert_eq!(eff.services[0].name.as_str(), "demo2");
+    }
+
+    #[tokio::test]
+    async fn a_rename_of_a_renamed_service_keeps_the_first_rename() {
+        let (fs, toml, path) = fixture();
+        let manager = ConfigManager::open_with_fs(path, EventBus::new(), fs)
+            .await
+            .unwrap();
+        let save = async |name: &str, migrate_from: &str| {
+            let service = format!("\"{name}\"\nmigrate_from = \"{migrate_from}\"");
+            let (_, hash) = manager.raw();
+            let result = manager
+                .apply(toml.replace("\"demo\"", &service), hash)
+                .await;
+            assert!(matches!(result, Ok(())), "{result:?}");
+            manager
+                .migrations()
+                .iter()
+                .map(|m| format!("{} -> {}", m.old_name, m.new_name))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(save("b", "demo").await, ["demo -> b"]);
+        assert_eq!(save("c", "b").await, ["demo -> b", "b -> c"]);
+        assert_eq!(save("d", "c").await, ["demo -> b", "b -> c", "c -> d"]);
+        // Back to the first name: its own rows are the ones to keep.
+        assert_eq!(save("demo", "d").await, ["b -> c", "c -> d", "d -> demo"]);
+        assert_eq!(save("e", "other").await, ["other -> e"]);
     }
 
     #[tokio::test]

@@ -261,6 +261,28 @@ async fn an_addition_that_becomes_a_rename_during_a_drain_keeps_the_disable() {
     h.cleanup().await;
 }
 
+/// The second rename replaces the first in the config before the first has
+/// been applied.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn renaming_again_during_a_drain_keeps_the_disable() {
+    let h = build_harness(vec![]).await;
+    let port = common::free_port();
+    save_config(&h, config_toml(&[("old", port, None)])).await;
+    wait_until("old provisioned", || h.state.registry.get("old").is_some()).await;
+    let old = start_slow_to_stop(&h, "old").await;
+    let id = h.state.db.resolve_service_id("old").await.unwrap();
+    let disable = tokio::spawn(async move { old.disable().await });
+
+    save_config(&h, config_toml(&[("mid", port, Some("old"))])).await;
+    assert_still_draining(&h).await;
+    save_config(&h, config_toml(&[("new", port, Some("mid"))])).await;
+
+    assert_new_took_over(&h, id).await;
+    assert_eq!(disable.await.unwrap(), DisableResult::Disabled);
+
+    h.cleanup().await;
+}
+
 /// The old name of a renamed service can go to a different one while
 /// `migrate_from` stays in the config. Each boot then sees rows under both
 /// names, and must not take them for the two halves of a rename.
