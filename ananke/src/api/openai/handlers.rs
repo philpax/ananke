@@ -120,11 +120,15 @@ pub async fn list_models(State(state): State<AppState>) -> Response {
         }
         match handle.peek_state() {
             ServiceState::Idle | ServiceState::Starting | ServiceState::Running => {
-                data.push(ModelListing::new(
-                    name.to_string(),
-                    svc.modality,
-                    svc.metadata.clone(),
-                ));
+                // Routing does not read `listed`: a request that names an
+                // unlisted service is handled like any other.
+                if svc.listed {
+                    data.push(ModelListing::new(
+                        name.to_string(),
+                        svc.modality,
+                        svc.metadata.clone(),
+                    ));
+                }
             }
             _ => {}
         }

@@ -336,4 +336,35 @@ env_inherit = false
         let svc = validated.services.iter().find(|s| s.name == "svc").unwrap();
         assert!(!svc.env_inherit, "env_inherit should be false");
     }
+
+    #[test]
+    fn listed_defaults_to_true_and_is_inherited() {
+        let cfg = parse_and_merge(
+            r#"
+[[service]]
+name = "plain"
+template = "llama-cpp"
+model = "/m/x.gguf"
+port = 11500
+
+[[service]]
+name = "hidden"
+template = "llama-cpp"
+model = "/m/x.gguf"
+port = 11501
+listed = false
+
+[[service]]
+name = "child"
+template = "llama-cpp"
+extends = "hidden"
+port = 11502
+"#,
+        );
+        let validated = validate(&cfg).unwrap();
+        for (name, listed) in [("plain", true), ("hidden", false), ("child", false)] {
+            let svc = validated.services.iter().find(|s| s.name == name).unwrap();
+            assert_eq!(svc.listed, listed, "{name}");
+        }
+    }
 }

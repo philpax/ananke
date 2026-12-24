@@ -134,6 +134,9 @@ pub struct ServiceConfig {
     /// chat service. Embedding services opt in with `modality = "embedding"`
     /// in their `[[service]]` block.
     pub modality: Modality,
+    /// Whether `GET /v1/models` lists the service under its own name. Requests
+    /// that name it are routed the same either way.
+    pub listed: bool,
     /// Capacity of the queue for requests arriving while the service is starting.
     pub start_queue_depth: usize,
     /// Extra arguments appended to the resolved command line.

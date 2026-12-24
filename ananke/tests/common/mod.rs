@@ -299,6 +299,7 @@ pub fn minimal_llama_service(name: &str, port: u16) -> ServiceConfig {
         openai_compat: true,
         description: None,
         modality: ananke_api::shared::Modality::Chat,
+        listed: true,
         start_queue_depth: DEFAULT_START_QUEUE_DEPTH,
         extra_args: Vec::new(),
         env: BTreeMap::new(),

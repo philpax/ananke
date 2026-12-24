@@ -67,6 +67,7 @@ fn command_service(name: &str) -> ServiceConfig {
         openai_compat: false,
         description: None,
         modality: ananke_api::shared::Modality::Chat,
+        listed: true,
         start_queue_depth: DEFAULT_START_QUEUE_DEPTH,
         extra_args: Vec::new(),
         env: BTreeMap::new(),

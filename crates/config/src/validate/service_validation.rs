@@ -125,6 +125,7 @@ pub(crate) fn validate_service(
     let metadata = build_ananke_metadata(common.metadata.as_ref())
         .map_err(|e| fail(format!("service {name} metadata: {e}")))?;
     let modality = common.modality.unwrap_or_default();
+    let listed = common.listed.unwrap_or(true);
     // llama-cpp always speaks OpenAI. Command services opt in by
     // setting `[service.openai_proxy] upstream_model = ...`; that's
     // also where the model-name rewrite to the upstream lives.
@@ -509,6 +510,7 @@ pub(crate) fn validate_service(
         openai_compat,
         description: common.description.clone(),
         modality,
+        listed,
         start_queue_depth,
         extra_args: all_extra,
         env,
