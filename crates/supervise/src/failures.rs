@@ -240,7 +240,7 @@ fn signal_name(signal: i32) -> String {
 /// A flap window as the config spells one.
 fn format_window(window: Duration) -> String {
     let secs = window.as_secs();
-    if secs > 0 && secs % 60 == 0 {
+    if secs > 0 && secs.is_multiple_of(60) {
         format!("{}m", secs / 60)
     } else {
         format!("{secs}s")
