@@ -10,7 +10,15 @@
 
 mod common;
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    net::TcpListener,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Duration,
+};
 
 use ananke::{
     api::{management, openai},
@@ -68,10 +76,15 @@ impl Fixture {
         let mut h = build_harness(vec![]).await;
         let containers = Arc::new(FakeContainerEngine::new());
         h.state.system.container_engine = containers.clone();
-        let first_port = serve_children(&h.process_spawner);
-        let public = ["alpha", "beta", "gamma", "delta"]
-            .map(|name| (name, common::free_port()))
-            .into();
+        let names = ["alpha", "beta", "gamma", "delta"];
+        let mut listeners = free_ports(names.len() as u16);
+        let port = |listener: &TcpListener| listener.local_addr().unwrap().port();
+        let first_port = port(&listeners[0]);
+        let released = listeners.split_off(usize::from(PORTS));
+        let public = names.into_iter().zip(released.iter().map(port)).collect();
+        // The proxies bind these themselves.
+        drop(released);
+        serve_children(listeners, &h.process_spawner);
         let model = synth_gguf::Builder::new().arch("qwen3").build();
         let fs = InMemoryFs::new().with("/m.gguf", model);
         let config = toml(services, first_port, &public);
@@ -192,21 +205,24 @@ fn toml(services: &[Service], first_port: u16, public: &BTreeMap<&str, u16>) -> 
     config
 }
 
-/// Listen on [`PORTS`] consecutive free ports, and return the first. Holding
-/// them all from the start keeps other processes off a port that a child is
-/// about to be given.
-fn serve_children(spawner: &Arc<FakeSpawner>) -> u16 {
-    let (first, listeners) = std::iter::repeat_with(common::free_port)
-        .take(100)
+/// Listen on [`PORTS`] and `more` consecutive free ports. They are below the range that the system hands out from, and
+/// each process and test starts elsewhere, so nobody else takes one that is
+/// released to be bound again later on.
+fn free_ports(more: u16) -> Vec<TcpListener> {
+    static BLOCK: AtomicU32 = AtomicU32::new(0);
+    std::iter::repeat_with(|| std::process::id() * 8 + BLOCK.fetch_add(1, Ordering::Relaxed))
+        .map(|block| 20_000 + (block * 16 % 12_000) as u16)
         .find_map(|first| {
-            let listeners: Result<Vec<_>, _> = (0..PORTS)
-                .map(|i| {
-                    std::net::TcpListener::bind(("127.0.0.1", first.checked_add(i).unwrap_or(0)))
-                })
-                .collect();
-            Some((first, listeners.ok()?))
+            let ports = first..first + PORTS + more;
+            let listeners = ports.map(|port| TcpListener::bind(("127.0.0.1", port)));
+            listeners.collect::<Result<_, _>>().ok()
         })
-        .expect("consecutive free ports");
+        .unwrap()
+}
+
+/// Answer on every one of `listeners` for the child that was launched on its
+/// port.
+fn serve_children(listeners: Vec<TcpListener>, spawner: &Arc<FakeSpawner>) {
     for listener in listeners {
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -224,7 +240,6 @@ fn serve_children(spawner: &Arc<FakeSpawner>) -> u16 {
         }));
         tokio::spawn(async move { axum::serve(listener, app).await });
     }
-    first
 }
 
 /// The services whose live children were launched on `port`.

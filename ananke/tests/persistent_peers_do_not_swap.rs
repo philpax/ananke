@@ -69,8 +69,13 @@ async fn start(h: &TestHarness, name: &str, source: EnsureSource) -> bool {
     }
 }
 
-/// Replace the daemon's services, as a config reload does.
-fn reload(h: &TestHarness, services: Vec<ServiceConfig>, changed: &[&str]) {
+/// Replace the daemon's services, as a config reload does. A service that
+/// starts afterwards takes its port from here, so it has to be the echo
+/// server's, as it is for the services that the harness started with.
+fn reload(h: &TestHarness, mut services: Vec<ServiceConfig>, changed: &[&str]) {
+    for svc in &mut services {
+        svc.private_port = h.echo_port;
+    }
     let daemon = h.state.config.effective().daemon.clone();
     h.state
         .config
@@ -144,8 +149,7 @@ async fn a_config_edit_that_raises_the_priority_lets_the_watcher_swap_once() {
     .await;
     assert!(start(&h, "first", EnsureSource::BackgroundWatcher).await);
 
-    let mut raised = service("second", Lifecycle::Persistent, 60);
-    raised.private_port = h.echo_port;
+    let raised = service("second", Lifecycle::Persistent, 60);
     reload(&h, vec![first, raised], &["second"]);
     assert!(start(&h, "second", EnsureSource::BackgroundWatcher).await);
     assert!(!start(&h, "first", EnsureSource::BackgroundWatcher).await);
@@ -183,7 +187,6 @@ async fn a_persistent_service_replaced_in_the_config_gives_way_to_its_successor(
 
     let mut successor = service("new", Lifecycle::Persistent, 50);
     successor.port = common::free_port();
-    successor.private_port = h.echo_port;
     reload(&h, vec![successor], &["new", "old"]);
     until("the reload settles", || {
         h.state.registry.get("new").is_some() && !h.state.allocations.lock().contains_key("old")
