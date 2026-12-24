@@ -148,38 +148,6 @@ pub struct DeviceReserves {
     pub cpu_bytes: u64,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn split_mode_vocab_is_single_sourced_and_complete() {
-        for &(variant, flag) in SplitMode::VARIANTS {
-            assert_eq!(variant.as_flag(), flag);
-            assert_eq!(SplitMode::from_flag(flag), Some(variant));
-            // The dataset's `split` column and the flag are one spelling; a
-            // rename here re-hashes every cell identity in the campaign.
-            assert_eq!(
-                serde_json::to_string(&variant).expect("a unit variant serializes"),
-                format!("\"{flag}\"")
-            );
-        }
-        // Completeness: the exhaustive match makes a newly added variant a
-        // compile error until it is handled, and the assert then requires it
-        // to be registered in VARIANTS (so `as_flag` never hits its expect).
-        for variant in [SplitMode::Layer, SplitMode::Row, SplitMode::Tensor] {
-            match variant {
-                SplitMode::Layer | SplitMode::Row | SplitMode::Tensor => {}
-            }
-            assert!(
-                SplitMode::VARIANTS.iter().any(|&(v, _)| v == variant),
-                "{variant:?} missing from SplitMode::VARIANTS"
-            );
-        }
-        assert_eq!(SplitMode::from_flag("bogus"), None);
-    }
-}
-
 /// What the packer reads about a service, distilled out of its config.
 ///
 /// The packer needs eight fields, all of them either primitives or types declared
@@ -254,5 +222,37 @@ impl OffloadMode {
     /// Whether any expert offload is requested (i.e. not [`OffloadMode::Off`]).
     pub fn is_enabled(self) -> bool {
         !matches!(self, OffloadMode::Off)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_mode_vocab_is_single_sourced_and_complete() {
+        for &(variant, flag) in SplitMode::VARIANTS {
+            assert_eq!(variant.as_flag(), flag);
+            assert_eq!(SplitMode::from_flag(flag), Some(variant));
+            // The dataset's `split` column and the flag are one spelling; a
+            // rename here re-hashes every cell identity in the campaign.
+            assert_eq!(
+                serde_json::to_string(&variant).expect("a unit variant serializes"),
+                format!("\"{flag}\"")
+            );
+        }
+        // Completeness: the exhaustive match makes a newly added variant a
+        // compile error until it is handled, and the assert then requires it
+        // to be registered in VARIANTS (so `as_flag` never hits its expect).
+        for variant in [SplitMode::Layer, SplitMode::Row, SplitMode::Tensor] {
+            match variant {
+                SplitMode::Layer | SplitMode::Row | SplitMode::Tensor => {}
+            }
+            assert!(
+                SplitMode::VARIANTS.iter().any(|&(v, _)| v == variant),
+                "{variant:?} missing from SplitMode::VARIANTS"
+            );
+        }
+        assert_eq!(SplitMode::from_flag("bogus"), None);
     }
 }

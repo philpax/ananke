@@ -20,7 +20,7 @@ Emitted when a service transitions between states.
 
 #### `allocation_changed`
 
-Emitted when a service's per-device memory pledge changes.
+Emitted when a service's per-device memory pledge changes. A service that is being evicted hands its pledge over to the one that takes its place as soon as the eviction starts, so its own pledge can fall to zero while it is still stopping.
 
 ```json
 {

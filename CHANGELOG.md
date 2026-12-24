@@ -103,6 +103,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - A GPU that `gpu_allow` lists twice counts once.
 - A model that fits on the GPUs now runs there in full. llama.cpp builds since December 2025 give the output layer the first `-ngl` slot, and ananke did not count it, so the first layer of the model ran on the CPU. Models with `expert_offload` or a sharded split were not affected. An `ik-llama` service whose model fits on one GPU now also runs its output layer there; over several GPUs it stays on the CPU, as before.
 - The output head is reserved on the GPU that holds the model's last layer, which is where llama.cpp loads it, instead of on the first GPU. A model over two or more GPUs could run out of memory on the last one.
+- Starting a service while it, or another one, is stopping no longer goes wrong. A service that was stopped, disabled, or evicted while still starting could not be used again until the daemon restarted. A start or restart right after a stop could fail with "weights do not fit" on an empty GPU. A service removed from the config and added back, or renamed, could lose its port until the daemon restarted. A service that evicts others now reserves their memory before they stop, so nothing else can be started in it meanwhile.
 
 ### Notes
 
