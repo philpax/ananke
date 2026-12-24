@@ -22,7 +22,11 @@ A service's placement preview reports `fits` when strict placement succeeds agai
 
 `does_not_fit` means no placement succeeds after all currently eligible peers are removed under that model. Its shortfalls report the remaining device deficits. Fitting on empty hardware alone does not imply `needs_eviction`.
 
-The reported verdict is sticky in one direction: once a service reports `does_not_fit`, it keeps reporting `does_not_fit` until it fits with at least 5% headroom on every device it would occupy, or it fits strictly on a device no other service has pledged (where the only remaining deficit is fixed driver overhead), or until it is running. The held verdict's shortfalls always come from the freshest computation, so the numbers never go stale while the kind is held. This holds the verdict steady while in-flight requests toggle a blocking peer between busy and idle and while observed free memory wobbles around the fit boundary, so the service list does not flash between fits and does-not-fit. Admission is unaffected: the supervisor still plans placements against the fresh computation.
+A peer that is serving a request usually cannot be evicted, and can be once the request ends, so a blocked service would otherwise alternate between `does_not_fit` and `needs_eviction` with every request. Once a service computes as `does_not_fit`, a later `needs_eviction` is therefore reported as `does_not_fit`, with its own current shortfalls, until 30 seconds have passed since the last `does_not_fit` computation. In practice the verdict becomes `needs_eviction` once the blocking peer has been idle for 30 seconds. `fits` is never held: it is reported as soon as it is computed and ends the hold.
+
+The hold does not cover free memory that hovers exactly at the size a service needs. Such a service can still alternate between `does_not_fit` and `fits`.
+
+The hold affects only what the management API reports. A start request is always planned against current conditions, so it can succeed by evicting an idle peer while the service still reports `does_not_fit`.
 
 ### Disabled reasons
 

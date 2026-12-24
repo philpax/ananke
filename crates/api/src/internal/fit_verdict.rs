@@ -12,10 +12,10 @@ use utoipa::ToSchema;
 /// Serialised as a `kind`-tagged union so a failing verdict can carry the
 /// per-device numbers that explain it.
 ///
-/// The management preview holds a `does_not_fit` verdict sticky until the
-/// placement fits with at least 5% headroom on every device it would
-/// occupy, strictly fits on a device no other service has pledged, or
-/// the service is running. See the supervise preview's `FitLatch`.
+/// The management API reports a `needs_eviction` verdict as `does_not_fit`
+/// until 30 seconds have passed since the service last computed as
+/// `does_not_fit`, so the verdict stays steady while a blocking peer
+/// alternates between busy and idle. A `fits` verdict is reported at once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FitVerdict {
