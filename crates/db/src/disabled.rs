@@ -104,4 +104,17 @@ mod tests {
         assert_eq!(db.service_disabled_at(b).await.unwrap(), None);
         assert_eq!(db.service_disabled_at(a).await.unwrap(), None);
     }
+
+    /// `migrate_from` stays in the config, so each boot repeats the rename.
+    #[tokio::test]
+    async fn repeating_a_rename_keeps_a_later_disable() {
+        let db = Database::open_in_memory().await.unwrap();
+        db.upsert_service("old", 1).await.unwrap();
+        let new = db.upsert_service("new", 1).await.unwrap();
+        db.reparent("old", "new", 2).await.unwrap();
+
+        db.mark_service_disabled(new, 10).await.unwrap();
+        db.reparent("old", "new", 3).await.unwrap();
+        assert_eq!(db.service_disabled_at(new).await.unwrap(), Some(10));
+    }
 }

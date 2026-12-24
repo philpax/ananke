@@ -29,7 +29,10 @@ impl Database {
     /// - If both exist: tombstone `old_name` (the new service keeps its own id)
     ///   and move `old_name`'s operator disable onto it, replacing any the new
     ///   id had, since the renamed service is the old one.
-    /// - If `old_name` doesn't exist: no-op (warning is issued upstream).
+    /// - If `old_name` doesn't exist or is tombstoned: no-op (warning is issued
+    ///   upstream). `migrate_from` stays in the config, so every boot asks for
+    ///   the same rename again, and a repeat would clear a disable that the
+    ///   operator has since put on the new name.
     pub async fn reparent(
         &self,
         old_name: &str,
@@ -39,7 +42,7 @@ impl Database {
         let mut conn = self.conn.lock();
         let old_exists: Option<i64> = conn
             .query_row(
-                "SELECT service_id FROM services WHERE name = ?1",
+                "SELECT service_id FROM services WHERE name = ?1 AND deleted_at IS NULL",
                 [old_name],
                 |row| row.get(0),
             )
