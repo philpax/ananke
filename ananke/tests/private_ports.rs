@@ -544,7 +544,7 @@ async fn random_sequence(seed: u64) {
     let mut r = Random::new(seed);
     let mut log = format!("seed {seed}\n");
     // Without fixed ports in every other sequence.
-    let kinds = if seed % 2 == 0 { 2 } else { 5 };
+    let kinds = if seed.is_multiple_of(2) { 2 } else { 5 };
     let mut services = random_services(&mut r, kinds);
     let f = Arc::new(Fixture::boot(&services).await);
     let mut tasks = tokio::task::JoinSet::new();
