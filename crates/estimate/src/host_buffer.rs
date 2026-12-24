@@ -228,8 +228,19 @@ pub fn slot_host_bytes(arch: &Architecture, inputs: &EstimatorInputs<'_>) -> u64
 /// flag's other name is `--swa-checkpoints`, and a sliding-window model needs
 /// them to rewind its window.
 ///
-/// Reserved, not predicted, for the reason [`slot_host_bytes`] gives.
+/// Slop rather than a prediction, for the reason [`slot_host_bytes`] gives. The
+/// packer does not charge it yet.
+///
+/// The figures were measured at a cap of 32 with 16384-token prompts, and only a
+/// cap of zero changes them. A smaller cap can only hold less, but by how much is
+/// unmeasured: a checkpoint's size follows the prompt, so the count alone does not
+/// scale it. A longer prompt can hold more than this whatever the cap. With
+/// checkpoints off, [`host_overhead_bytes`] still includes the one checkpoint that
+/// its short probe left behind.
 pub fn checkpoint_headroom_bytes(summary: &GgufSummary, inputs: &EstimatorInputs<'_>) -> u64 {
+    if inputs.ctx_checkpoints == Some(0) {
+        return 0;
+    }
     let slots = u64::from(inputs.parallel.unwrap_or(1).max(1));
     lookup(
         crate::tuning::CHECKPOINT_HEADROOM_BYTES,
@@ -993,6 +1004,21 @@ mod tests {
         assert_eq!(prompt_cache_bytes(&i), 0);
         i.cache_ram_mb = Some(512);
         assert_eq!(prompt_cache_bytes(&i), 512 * 1024 * 1024);
+    }
+
+    /// Only a cap of zero has a known effect on the measured headroom.
+    #[test]
+    fn checkpoint_headroom_is_dropped_only_when_checkpoints_are_off() {
+        let summary = summary(&Architecture::Gemma4, 5376, 60, Some(1024));
+        let mut i = inputs(4096, 512, true, 2);
+        let measured = checkpoint_headroom_bytes(&summary, &i);
+        assert!(measured > 0);
+        for cap in [1, 32, 64] {
+            i.ctx_checkpoints = Some(cap);
+            assert_eq!(checkpoint_headroom_bytes(&summary, &i), measured);
+        }
+        i.ctx_checkpoints = Some(0);
+        assert_eq!(checkpoint_headroom_bytes(&summary, &i), 0);
     }
 }
 
