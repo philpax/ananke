@@ -8,6 +8,7 @@ import type {
   ServiceFailureEntry,
   ServiceRestartEntry,
 } from "../../api/client.ts";
+import { isStartFailure } from "../../api/failures.ts";
 import {
   toErrorsData,
   type AggregatedBucket,
@@ -96,7 +97,7 @@ export function StatsCharts({
           heading={t("stats.errorsChart")}
           empty={
             buckets.length === 0 &&
-            failures.length === 0 &&
+            !failures.some((f) => isStartFailure(f.kind)) &&
             restarts.length === 0
           }
           data={toErrorsData(
