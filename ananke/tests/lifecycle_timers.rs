@@ -12,12 +12,15 @@ use std::{sync::Arc, time::Duration};
 
 use ananke::{
     config::{DeviceSlot, EffectiveConfig, Lifecycle, ServiceConfig},
+    reservations,
     supervise::{
         EnsureOutcome, PersistentWatchDeps, SupervisorHandle, await_ensure, drain::DrainReason,
         persistent_watcher, state::ServiceState,
     },
 };
+use ananke_api::reservations::CreateReservationRequest;
 use ananke_placement::devices::{CpuSnapshot, DeviceSnapshot};
+use ananke_proxy::InflightGuard;
 use common::{TestHarness, build_harness_with_snapshot, minimal_llama_service, wait_until};
 use tokio::time::{Instant, sleep};
 
@@ -124,6 +127,50 @@ async fn a_service_that_never_times_out_stays_until_its_memory_is_needed() {
     request(other).await;
     wait_until("the eviction", || !kept.peek_state().is_active()).await;
     h.cleanup().await;
+}
+
+/// A manual reservation outranks every service, so one that never times out
+/// goes as well, once it has answered its requests. Its memory is then reserved
+/// and not free, which is no failure of the persistent service that waits for
+/// it: that is back as soon as the reservation is gone.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_service_that_never_times_out_gives_way_to_a_reservation() {
+    // A failure would hold the persistent service back for 30 seconds at a
+    // time, which one moment alone could miss.
+    for moment in [0, 10, 20].map(Duration::from_secs) {
+        let mut services = resident_and_visitor();
+        services[1].idle_timeout_ms = None;
+        services[1].max_request_duration_ms = 600_000;
+        let (h, handles) = harness(services).await;
+        let [resident, visitor] = [&handles[0], &handles[1]];
+        request(visitor).await;
+        sleep(12 * HOUR).await;
+
+        let answering = InflightGuard::new(h.state.inflight.counter(&visitor.name));
+        let wanted = CreateReservationRequest {
+            devices: [("cpu".to_string(), 8 << 30)].into(),
+            label: None,
+            wait: Some(false),
+        };
+        let created = reservations::create(&h.state, wanted).await.unwrap();
+        assert_eq!(created.evicted, ["visitor"]);
+        sleep(MINUTE).await;
+        assert!(visitor.peek_state().is_active(), "it is still answering");
+        drop(answering);
+        until_loaded(visitor, false).await;
+
+        sleep(HOUR + moment).await;
+        assert!(
+            !resident.peek_state().is_active(),
+            "there is no room for it"
+        );
+        reservations::remove(&h.state, created.reservation.id)
+            .await
+            .unwrap();
+        assert_about(until_loaded(resident, true).await, Duration::ZERO);
+        assert!(!visitor.peek_state().is_active(), "nobody asked for it");
+        h.cleanup().await;
+    }
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
