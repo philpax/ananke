@@ -34,6 +34,7 @@ use crate::{
         errors, filters,
         metrics::{MetricsBody, MetricsRecorder, RequestMetricsRecorder},
         stall::{self, StallDisarm},
+        stream_options,
     },
     daemon::app_state::AppState,
     supervise::{EnsureFailure, EnsureOutcome, await_ensure, state::ServiceState},
@@ -203,9 +204,11 @@ async fn forward_json_post(
 ) -> Response {
     let request_start = Instant::now();
     // Untyped on purpose: the body belongs to the client and is forwarded
-    // verbatim. The daemon reads `model` and `stream` and writes back at
-    // most `model` and `timings_per_token`; every other key has to survive
-    // the round trip unexamined, which a struct would not let it do.
+    // verbatim. Besides the operator's filters, the daemon reads `model`,
+    // `stream`, and `stream_options`, and writes back at most `model`,
+    // `timings_per_token`, and `stream_options.include_usage`; every other
+    // key has to survive the round trip unexamined, which a struct would not
+    // let it do.
     let mut parsed: Value = match serde_json::from_slice(&body_bytes) {
         Ok(v) => v,
         Err(e) => {
@@ -278,6 +281,16 @@ async fn forward_json_post(
     {
         parsed["model"] = Value::String(proxy.upstream_model.to_string());
     }
+    // Read after the filters, which can set or strip `stream`.
+    let is_streaming = parsed
+        .get("stream")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    // Also after the filters, so an operator can turn this off for a service
+    // with `set_params`.
+    if is_streaming && stream_options::supported_by(path) {
+        stream_options::request_usage(&mut parsed);
+    }
     // For spec-decoding llama-cpp services, ask llama.cpp to attach its
     // cumulative `timings` (including the draft counts) to every streamed
     // chunk instead of only the final one. An aborted stream never receives
@@ -285,10 +298,7 @@ async fn forward_json_post(
     // traffic — long generations cut off by client timeouts — so without
     // per-chunk timings the spec-collapse watchdog gets no evidence from
     // the requests that matter most. An explicit client value wins.
-    if parsed
-        .get("stream")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
+    if is_streaming
         && svc.llama_cpp().is_some_and(|lc| lc.spec_type.is_some())
         && let Some(obj) = parsed.as_object_mut()
     {
@@ -316,11 +326,6 @@ async fn forward_json_post(
         .auto_restart
         .ttft_stall
         .map(|_| state.progress.stamp(&svc.name));
-
-    let is_streaming = parsed
-        .get("stream")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
 
     // Arm the stall watchdog only for streaming requests. A streaming upstream
     // returns headers before any token, so silence on the body is the wedge

@@ -6,6 +6,7 @@ pub mod handlers;
 pub mod llamacpp;
 pub mod metrics;
 pub mod stall;
+pub mod stream_options;
 pub mod unimplemented;
 
 use axum::Router;
