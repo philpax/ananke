@@ -422,6 +422,27 @@ mod tests {
         assert_eq!(restarted.ensure_owner_uuid().await.unwrap(), minted);
     }
 
+    /// They are what an operator decided, not records of something running, and
+    /// a copy on the same machine shares the memory that is reserved.
+    #[tokio::test]
+    async fn a_copy_keeps_the_operators_disables_and_reservations() {
+        let (db, _) = populated().await;
+        db.mark_service_disabled("demo", 5).await.unwrap();
+        let devices = [("gpu:0".to_string(), 1024)].into();
+        db.insert_manual_reservation(Some("train"), 5, &devices)
+            .await
+            .unwrap();
+
+        let copy = db.copy_in_memory_to(Path::new(COPY)).await.unwrap();
+
+        assert!(copy.take_relocation().is_some());
+        assert_eq!(copy.service_disabled_at("demo").await.unwrap(), Some(5));
+        let kept = copy.list_manual_reservations().await.unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].label.as_deref(), Some("train"));
+        assert_eq!(kept[0].devices, devices);
+    }
+
     #[tokio::test]
     async fn an_identity_without_a_directory_adopts_the_current_one() {
         let (db, owner) = populated().await;
