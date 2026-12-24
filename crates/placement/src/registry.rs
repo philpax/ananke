@@ -13,12 +13,17 @@ use smol_str::SmolStr;
 /// The kill-capable surface of a service handle the allocator depends on.
 ///
 /// The balloon resolver needs to fast-kill a peer on an over-committed
-/// GPU without reaching into the supervise crate; `SupervisorHandle`
-/// implements this trait in supervise.
+/// GPU, and to know which peers are leaving anyway, without reaching into
+/// the supervise crate; `SupervisorHandle` implements this trait in
+/// supervise.
 #[async_trait::async_trait]
 pub trait KillHandle: Send + Sync {
     /// Fast-kill the service (short SIGTERM grace, then SIGKILL).
     async fn fast_kill(&self, reason: DrainReason);
+
+    /// Whether the service has been told to stop and has not finished. It
+    /// keeps its pledge until it has.
+    fn is_draining(&self) -> bool;
 }
 
 /// Why a service is being drained or killed. Shared between the supervise

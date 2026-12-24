@@ -99,28 +99,28 @@ pub fn should_update_pledge(current_mb: Option<u64>, desired_mb: u64, min_mb: u6
 /// [`AllocationTable`]. Command-template services hold a single slot at a
 /// time, so the first non-CPU entry (or the only entry) is the one to
 /// update. No-op when the service has no row (idle, draining, or never
-/// started).
+/// started). Returns whether the pledge rose.
 pub(crate) fn reconcile_pledge(
     service_name: &SmolStr,
     window: &VecDeque<u64>,
     cfg: &BalloonConfig,
     allocations: &Mutex<AllocationTable>,
     events: &EventBus,
-) {
+) -> bool {
     let Some(desired_mb) = pledge_from_window(window, cfg.min_mb, cfg.max_mb) else {
-        return;
+        return false;
     };
 
     let mut guard = allocations.lock();
     let Some(row) = guard.get_mut(service_name) else {
-        return;
+        return false;
     };
     let Some(slot) = pledged_slot(row) else {
-        return;
+        return false;
     };
     let current_mb = row.get(&slot).copied();
     if !should_update_pledge(current_mb, desired_mb, cfg.min_mb) {
-        return;
+        return false;
     }
     debug!(
         service = %service_name,
@@ -141,6 +141,7 @@ pub(crate) fn reconcile_pledge(
         reservations,
         at_ms: ananke_time::now_unix_ms(),
     });
+    current_mb.is_none_or(|previous| desired_mb > previous)
 }
 
 #[cfg(test)]

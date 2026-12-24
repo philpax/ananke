@@ -18,6 +18,10 @@
 //! reservation stands whatever becomes of the drains: a slow one only delays
 //! the memory, and a daemon that stops midway loads the reservation again at
 //! boot, before it starts any service.
+//!
+//! A dynamic service that is already running can still allocate past the room
+//! beside a reservation. Its balloon resolver catches that at the next
+//! sample and stops the service; see [`ananke_allocator::balloon`].
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -39,12 +43,13 @@ use crate::{
     api::errors::ApiErrorCode,
     daemon::app_state::AppState,
     supervise::{
+        SupervisorHandle,
         drain::DrainReason,
+        handle::DrainNotice,
         manual_reservation::{
             ReservationPlanFailure, manual_reservation_id, manual_reservation_key, plan_evictions,
         },
         preview::eviction_candidates,
-        state::ServiceState,
     },
 };
 
@@ -159,7 +164,7 @@ pub async fn create(
         .map_err(|e| ApiErrorCode::PersistFailed {
             reason: e.to_string(),
         })?;
-    claim.store(id);
+    let departures = claim.store(id);
     let reservation = ManualReservation {
         id,
         label,
@@ -180,7 +185,7 @@ pub async fn create(
         at_ms: created_at_ms,
     });
 
-    let drains = start_drains(state, &victims);
+    let drains = start_drains(departures);
     // The memory is claimed, so another placement or a removal need not wait
     // for these drains.
     drop(serial);
@@ -239,7 +244,7 @@ fn claim_memory(
         state
             .registry
             .get(name)
-            .is_some_and(|handle| handle.peek_state() == ServiceState::Draining)
+            .is_some_and(|handle| handle.is_draining())
     };
     let last_used_age_ms = |name: &str| {
         state
@@ -259,26 +264,44 @@ fn claim_memory(
         |ReservationPlanFailure::NoFit { reason }| ApiErrorCode::ReservationNoFit { reason },
     )?;
     table.insert(key, want.clone());
+    // Announced under the same lock, so nobody sees the reservation beside
+    // victims that look set to stay.
+    let departures = victims
+        .iter()
+        .filter_map(|victim| state.registry.get(victim))
+        .map(|handle| {
+            let notice = handle.announce_drain();
+            (handle, notice)
+        })
+        .collect();
     let claim = Claim {
         allocations: state.allocations.clone(),
+        departures,
     };
     Ok((claim, victims))
 }
+
+/// A service to evict, marked as leaving until its notice is dropped.
+type Departure = (Arc<SupervisorHandle>, DrainNotice);
 
 /// A reservation's memory, held in the allocation table while the database
 /// stores the reservation. Dropping the claim releases the memory, so one
 /// that could not be stored leaves nothing behind.
 struct Claim {
     allocations: Arc<Mutex<AllocationTable>>,
+    departures: Vec<Departure>,
 }
 
 impl Claim {
-    /// Move the claimed row to the id the database assigned.
-    fn store(self, id: i64) {
+    /// Move the claimed row to the id the database assigned, and hand over
+    /// the services to evict.
+    fn store(mut self, id: i64) -> Vec<Departure> {
+        let departures = std::mem::take(&mut self.departures);
         let mut table = self.allocations.lock();
         if let Some(row) = table.remove(&manual_reservation_key(UNSTORED_ID)) {
             table.insert(manual_reservation_key(id), row);
         }
+        departures
     }
 }
 
@@ -293,13 +316,15 @@ impl Drop for Claim {
 /// Drain every victim, each in a task of its own. Dropping the handles
 /// detaches the tasks, so the drains finish whether or not the request that
 /// started them is still there to wait.
-fn start_drains(state: &AppState, victims: &[SmolStr]) -> Vec<JoinHandle<()>> {
-    victims
-        .iter()
-        .filter_map(|victim| state.registry.get(victim))
-        .map(|handle| {
+fn start_drains(departures: Vec<Departure>) -> Vec<JoinHandle<()>> {
+    departures
+        .into_iter()
+        .map(|(handle, notice)| {
             info!(service = %handle.name, "evicting for manual reservation");
-            tokio::spawn(async move { handle.begin_drain(DrainReason::Eviction).await })
+            tokio::spawn(async move {
+                handle.begin_drain(DrainReason::Eviction).await;
+                drop(notice);
+            })
         })
         .collect()
 }
@@ -365,6 +390,7 @@ mod tests {
         )])));
         let claim = Claim {
             allocations: allocations.clone(),
+            departures: Vec::new(),
         };
         (claim, allocations)
     }

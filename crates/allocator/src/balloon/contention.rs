@@ -3,12 +3,12 @@
 
 use ananke_config::{
     Lifecycle,
-    validate::{DEFAULT_SERVICE_PRIORITY, DeviceSlot},
+    validate::{DEFAULT_SERVICE_PRIORITY, DeviceSlot, RESERVED_SERVICE_NAME_PREFIX},
 };
-use ananke_placement::ServiceRegistry;
+use ananke_placement::{KillHandle, ServiceRegistry, devices::DeviceSnapshot};
 use smol_str::SmolStr;
 
-use crate::AllocationTable;
+use crate::{AllocationTable, balloon::pledge::pledged_slot};
 
 /// Outcome of the contention resolver's peer pick.
 #[derive(Debug, PartialEq, Eq)]
@@ -28,6 +28,56 @@ pub(crate) enum ContentionAction {
 /// eating into a peer's reservation. Aligned with
 /// [`crate::balloon::BalloonConfig::margin_bytes`] by convention.
 const OVERCOMMIT_MARGIN_BYTES: u64 = 512 * 1024 * 1024;
+
+/// The pledges that will still stand once every drain in progress has
+/// finished: those of manual reservations, and of services not on their way
+/// out.
+///
+/// A service that is leaving stays in the table until its process is gone,
+/// beside the pledge it is making way for. Counting both would find
+/// contention in memory that is about to be free, and kill a second service
+/// over it. A service without a registry entry was removed from the config
+/// and is being shut down.
+pub(crate) fn standing_pledges<T: KillHandle>(
+    table: &AllocationTable,
+    registry: &ServiceRegistry<T>,
+) -> AllocationTable {
+    table
+        .iter()
+        .filter(|(name, _)| {
+            is_manual_reservation(name)
+                || registry
+                    .get(name)
+                    .is_some_and(|handle| !handle.is_draining())
+        })
+        .map(|(name, row)| (name.clone(), row.clone()))
+        .collect()
+}
+
+/// Whether `service_name` is on a device with a manual reservation whose
+/// `pledges` add up to more than the device holds. The service that grew is
+/// the one to leave: the reservation has no supervisor and outranks every
+/// service, and the peers beside it took no more than they were given.
+pub(crate) fn overruns_reservation(
+    service_name: &SmolStr,
+    pledges: &AllocationTable,
+    snapshot: &DeviceSnapshot,
+) -> bool {
+    let Some(slot) = pledges.get(service_name).and_then(pledged_slot) else {
+        return false;
+    };
+    let Some(total_bytes) = snapshot.total_bytes(&slot) else {
+        return false;
+    };
+    let reserved = pledges
+        .iter()
+        .any(|(name, row)| is_manual_reservation(name) && row.contains_key(&slot));
+    reserved && pledged_bytes_on_slot(pledges, slot) > total_bytes
+}
+
+fn is_manual_reservation(name: &SmolStr) -> bool {
+    name.starts_with(RESERVED_SERVICE_NAME_PREFIX)
+}
 
 /// GPUs the named service holds an allocation on where the sum of all
 /// pledges already eats into the [`OVERCOMMIT_MARGIN_BYTES`] growth
@@ -319,8 +369,12 @@ mod tests {
     struct StubHandle;
 
     #[async_trait::async_trait]
-    impl ananke_placement::KillHandle for StubHandle {
+    impl KillHandle for StubHandle {
         async fn fast_kill(&self, _reason: ananke_placement::DrainReason) {}
+
+        fn is_draining(&self) -> bool {
+            false
+        }
     }
 
     /// Strict numeric priority always wins: an on-demand requester at

@@ -20,7 +20,7 @@ use ananke::{
         DaemonSettings, DeviceSlot, EffectiveConfig, Lifecycle, manager::ConfigManager,
         validate::test_fixtures::minimal_service,
     },
-    supervise::{SupervisorHandle, registry::ServiceRegistry},
+    supervise::{SupervisorCommand, SupervisorHandle, registry::ServiceRegistry},
 };
 use ananke_allocator::{
     AllocationTable,
@@ -28,10 +28,10 @@ use ananke_allocator::{
 };
 use ananke_events::EventBus;
 use ananke_observation::{ObservationTable, SharedSnapshot};
-use ananke_placement::devices::{DeviceSnapshot, GpuSnapshot};
+use ananke_placement::devices::{CpuSnapshot, DeviceSnapshot, GpuSnapshot};
 use parking_lot::Mutex;
 use smol_str::SmolStr;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -374,4 +374,156 @@ async fn growing_balloon_evicts_lower_priority_peer_before_physical_oom() {
     );
 
     let _ = shutdown.send(true);
+}
+
+/// The resolver of a growing `comfy` (priority 70) beside a lower-priority
+/// `bystander` and whatever else a test pledges, on a 24 GiB device. The
+/// mailboxes show which service the resolver kills.
+struct ReservedDevice {
+    slot: DeviceSlot,
+    observation: ObservationTable,
+    comfy: mpsc::Receiver<SupervisorCommand>,
+    bystander: mpsc::Receiver<SupervisorCommand>,
+    bystander_handle: Arc<SupervisorHandle>,
+    _shutdown: watch::Sender<bool>,
+}
+
+fn reserved_device(slot: DeviceSlot, pledges_gib: &[(&str, u64)]) -> ReservedDevice {
+    let table = pledges_gib
+        .iter()
+        .map(|(name, gib)| {
+            (
+                SmolStr::new(name),
+                BTreeMap::from([(slot.clone(), gib * 1024)]),
+            )
+        })
+        .collect();
+    let observation = ObservationTable::new();
+    observation.register(&SmolStr::new("comfy"), 1000);
+
+    let registry = ServiceRegistry::new();
+    let (comfy_handle, comfy) = SupervisorHandle::stub_with_mailbox();
+    let (bystander_handle, bystander) = SupervisorHandle::stub_with_mailbox();
+    let bystander_handle = Arc::new(bystander_handle);
+    registry.insert("comfy".into(), Arc::new(comfy_handle));
+    registry.insert("bystander".into(), bystander_handle.clone());
+
+    let snapshot = one_24g_gpu(24 * 1024 * 1024 * 1024);
+    snapshot.write().cpu = Some(CpuSnapshot {
+        total_bytes: 24 * 1024 * 1024 * 1024,
+        available_bytes: 24 * 1024 * 1024 * 1024,
+    });
+    let events = EventBus::new();
+    let services = [("comfy", 70), ("bystander", 50)]
+        .into_iter()
+        .map(|(name, priority)| {
+            let mut svc = minimal_service(name);
+            svc.lifecycle = Lifecycle::OnDemand;
+            svc.priority = priority;
+            svc
+        })
+        .collect();
+    let config = ConfigManager::in_memory(
+        EffectiveConfig {
+            daemon: DaemonSettings::default(),
+            services,
+        },
+        events.clone(),
+    );
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    spawn_resolver(
+        "comfy".into(),
+        BalloonConfig {
+            min_mb: 2 * 1024,
+            max_mb: 20 * 1024,
+            min_borrower_runtime: Duration::from_secs(60),
+            margin_bytes: 512 * 1024 * 1024,
+        },
+        70,
+        Lifecycle::OnDemand,
+        ResolverDeps {
+            observation: observation.clone(),
+            registry,
+            allocations: Arc::new(Mutex::new(table)),
+            events,
+            snapshot,
+            config,
+            shutdown: shutdown_rx,
+        },
+    );
+    ReservedDevice {
+        slot,
+        observation,
+        comfy,
+        bystander,
+        bystander_handle,
+        _shutdown: shutdown,
+    }
+}
+
+impl ReservedDevice {
+    /// Let the resolver take one sample per entry, reading `comfy`'s memory
+    /// on the reserved device.
+    async fn observe(&self, gib: &[u64]) {
+        for gib in gib {
+            let bytes = mb(gib * 1024);
+            let (vram, rss) = match self.slot {
+                DeviceSlot::Gpu(_) => (bytes, 0),
+                DeviceSlot::Cpu => (0, bytes),
+            };
+            self.observation.record_sample(
+                &SmolStr::new("comfy"),
+                vram,
+                ananke_system::Rss {
+                    total: rss,
+                    owned: rss,
+                    file: 0,
+                },
+            );
+            step().await;
+        }
+    }
+}
+
+fn was_killed(mailbox: &mut mpsc::Receiver<SupervisorCommand>) -> bool {
+    matches!(mailbox.try_recv(), Ok(SupervisorCommand::FastKill { .. }))
+}
+
+/// A reservation has no supervisor to evict and outranks every service, so
+/// the balloon that grows into it is the one that goes. Killing the
+/// lower-priority bystander would leave the reservation overrun all the same.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn growth_into_a_reservation_stops_the_growing_service() {
+    for slot in [DeviceSlot::Gpu(1), DeviceSlot::Cpu] {
+        let mut d = reserved_device(
+            slot.clone(),
+            &[("comfy", 4), ("bystander", 4), ("reservation:1", 14)],
+        );
+        // 14 + 4 leave 6 GiB, which `comfy` outgrows at the last sample.
+        d.observe(&[4, 5]).await;
+        assert!(!was_killed(&mut d.comfy), "{slot:?}: 5 GiB still fits");
+        d.observe(&[9]).await;
+        assert!(was_killed(&mut d.comfy), "{slot:?}: comfy must yield");
+        assert!(!was_killed(&mut d.bystander), "{slot:?}: bystander killed");
+    }
+}
+
+/// A service on its way out keeps its pledge until it is gone. Growth beside
+/// it is neither an overrun of the reservation it is leaving for nor
+/// contention with a peer that stays.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn growth_beside_a_service_that_is_leaving_kills_nobody() {
+    for reservation_gib in [14, 0] {
+        let pledges = [("comfy", 4), ("bystander", 18)];
+        let reservation = [("reservation:1", reservation_gib)];
+        let pledges: Vec<_> = pledges
+            .into_iter()
+            .chain(reservation.into_iter().filter(|(_, gib)| *gib > 0))
+            .collect();
+        let mut d = reserved_device(DeviceSlot::Gpu(1), &pledges);
+        let _leaving = d.bystander_handle.announce_drain();
+        d.observe(&[4, 5, 6, 7, 8]).await;
+        assert!(!was_killed(&mut d.comfy), "{pledges:?}");
+        assert!(!was_killed(&mut d.bystander), "{pledges:?}");
+    }
 }

@@ -5,6 +5,11 @@
 //! maintains a rolling window, and takes action when either the ceiling is
 //! breached for too long or growth pressure is detected while contention with
 //! a borrower exists.
+//!
+//! Holding a dynamic service to its room is reactive. Nothing stops the
+//! process from allocating, so memory it takes from a manual reservation is
+//! noticed at the next sample, and it keeps that memory until the kill
+//! completes.
 
 mod ceiling;
 mod contention;

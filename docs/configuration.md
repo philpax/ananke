@@ -275,6 +275,8 @@ max_reserve_gb = 12.0        # dynamic: maximum reservation in GiB
 min_borrower_runtime = "60s" # dynamic: balloon resolver grace period
 ```
 
+A dynamic service's pledge follows the memory it is seen to use, sampled every two seconds. If it grows past the room left beside a manual reservation, on a GPU or in host RAM, ananke stops that service rather than any other. This is reactive: nothing prevents the process from allocating, so it can hold part of the reserved memory until the next sample catches it and the stop completes.
+
 **Eviction**: When VRAM is exhausted, ananke uses a priority-based eviction system. Higher priority services can displace dormant on-demand services.
 
 <!-- fields: RawAllocation -->

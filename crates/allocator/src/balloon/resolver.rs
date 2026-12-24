@@ -18,7 +18,10 @@ use crate::{
     balloon::{
         BalloonConfig,
         ceiling::{CeilingAction, ceiling_action, ceiling_bytes},
-        contention::{ContentionAction, overcommitted_gpus_for, resolve_contention},
+        contention::{
+            ContentionAction, overcommitted_gpus_for, overruns_reservation, resolve_contention,
+            standing_pledges,
+        },
         growth::detect_growth,
         pledge::{pledged_slot, reconcile_pledge},
         window::SampleWindow,
@@ -56,8 +59,10 @@ pub struct ResolverDeps<T> {
 /// 2. Reconciles the pledge book against that recent peak so other services'
 ///    fit decisions see realistic usage rather than the stale `min_mb`
 ///    floor (rate-limited by [`crate::balloon::should_update_pledge`]).
-/// 3. Enforces the `max_mb * 110 %` ceiling against a sustained breach.
-/// 4. Resolves contention by fast-killing the lower-priority side when
+/// 3. Fast-kills the service if its pledge has grown into a manual
+///    reservation.
+/// 4. Enforces the `max_mb * 110 %` ceiling against a sustained breach.
+/// 5. Resolves contention by fast-killing the lower-priority side when
 ///    growth pressure is detected and a borrower is present.
 pub fn spawn_resolver<T>(
     service_name: SmolStr,
@@ -125,7 +130,30 @@ where
                 exceeded_since = None;
             }
 
-            reconcile_pledge(&service_name, window.samples(), &cfg, &allocations, &events);
+            let grew =
+                reconcile_pledge(&service_name, window.samples(), &cfg, &allocations, &events);
+
+            // Only the service whose pledge just rose can be at fault.
+            // Everything else that enters the table is checked against the
+            // reservation first, so a balloon that merely shares the device
+            // with the one that grew stays up.
+            if grew {
+                let pledges = standing_pledges(&allocations.lock(), &registry);
+                let snapshot = snapshot.read().clone();
+                if overruns_reservation(&service_name, &pledges, &snapshot) {
+                    warn!(
+                        service = %service_name,
+                        observed,
+                        "balloon: grew into a manual reservation; fast-killing dynamic service",
+                    );
+                    if let Some(handle) = registry.get(&service_name) {
+                        handle.fast_kill(DrainReason::Eviction).await;
+                    }
+                    window.clear();
+                    exceeded_since = None;
+                    continue;
+                }
+            }
 
             // Fast-kill self once current usage has stayed above
             // `max_mb * 110 %` for the whole grace period. The reading is
@@ -194,7 +222,7 @@ where
             // wins; at tied priority, on-demand yields to persistent.
             let floor = cfg.min_mb * 1024 * 1024 + cfg.margin_bytes;
             if detect_growth(window.samples(), floor) {
-                let reservations = allocations.lock().clone();
+                let reservations = standing_pledges(&allocations.lock(), &registry);
                 let snap_now = snapshot.read().clone();
                 let overcommitted = overcommitted_gpus_for(&service_name, &reservations, &snap_now);
                 if overcommitted.is_empty() {
