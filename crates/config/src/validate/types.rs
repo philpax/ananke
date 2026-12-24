@@ -251,6 +251,10 @@ pub struct LlamaCppConfig {
     /// means llama.cpp's default; the spawn path emits the resolved value
     /// either way so the reservation and the runtime cap agree.
     pub cache_ram_mb: Option<u32>,
+    /// Context checkpoints per slot (`--ctx-checkpoints`), with the mainline
+    /// default applied. `None` passes no flag, which is an ik service that does
+    /// not set the key: ik builds that predate the flag exit on it.
+    pub ctx_checkpoints: Option<u32>,
     /// `--metrics` endpoint toggle.
     pub metrics: Option<bool>,
     /// `--slots` endpoint toggle.

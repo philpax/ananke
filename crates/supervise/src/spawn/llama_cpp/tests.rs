@@ -486,6 +486,43 @@ fn an_operator_supplied_cache_ram_is_not_duplicated() {
     );
 }
 
+/// The values of every checkpoint-cap flag in the rendered argv, by any name.
+fn rendered_checkpoint_caps(svc: &ServiceConfig) -> Vec<String> {
+    let alloc = Allocation::from_override(&svc.placement_override);
+    let args = render_argv(svc, &alloc, None).unwrap().args;
+    let names = [
+        "--ctx-checkpoints",
+        "--swa-checkpoints",
+        "-ctxcp",
+        "-ctx-ckpt",
+    ];
+    args.windows(2)
+        .filter(|pair| names.contains(&pair[0].as_str()))
+        .map(|pair| pair[1].clone())
+        .collect()
+}
+
+#[test]
+fn the_checkpoint_cap_is_passed_unless_the_operator_or_ik_decides_it() {
+    let mut svc = base_service();
+    assert_eq!(rendered_checkpoint_caps(&svc), ["32"]);
+    expect_llama_cpp(&mut svc).ctx_checkpoints = Some(0);
+    assert_eq!(rendered_checkpoint_caps(&svc), ["0"]);
+    for flag in [
+        "--ctx-checkpoints",
+        "--swa-checkpoints",
+        "-ctxcp",
+        "-ctx-ckpt",
+    ] {
+        svc.extra_args = vec![flag.into(), "4".into()];
+        assert_eq!(rendered_checkpoint_caps(&svc), ["4"], "{flag}");
+    }
+    // What validation leaves for an ik service that does not set the key.
+    svc.extra_args.clear();
+    expect_llama_cpp(&mut svc).ctx_checkpoints = None;
+    assert!(rendered_checkpoint_caps(&svc).is_empty());
+}
+
 /// A llama-cpp service whose architecture the estimator refuses is placed from
 /// the operator's own `mode` + `reserve_gb`, which goes down the command path.
 /// That path produces a `Packed` for the device allocation alone, with no

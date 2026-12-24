@@ -44,6 +44,7 @@ pub(crate) fn merge_llama_cpp(
         kv_unified: inherit!(kv_unified),
         cache_idle_slots: inherit!(cache_idle_slots),
         cache_ram_mb: inherit!(cache_ram_mb),
+        ctx_checkpoints: inherit!(ctx_checkpoints),
         metrics: inherit!(metrics),
         slots: inherit!(slots),
         batch_size: inherit!(batch_size),

@@ -94,6 +94,7 @@ pub fn estimator_inputs(svc: &ServiceConfig) -> Option<EstimatorInputs<'_>> {
         // over `cache_ram_mb` because the launch command omits the config
         // value when the flag is present.
         cache_ram_mb: cache_ram_from_extra_args(&svc.extra_args).or(lc.cache_ram_mb),
+        ctx_checkpoints: ctx_checkpoints_from_extra_args(&svc.extra_args).or(lc.ctx_checkpoints),
     })
 }
 
@@ -120,6 +121,17 @@ fn cache_type(service: &str, key: &str, configured: Option<&str>) -> Option<Gguf
 /// Names llama.cpp accepts for the prompt-cache cap. `--` arguments have
 /// underscores normalised to dashes, so `--cache_ram` is valid too.
 const CACHE_RAM_FLAGS: &[&str] = &["--cache-ram", "-cram", "--cache_ram"];
+
+/// Every spelling of the context-checkpoint cap in either fork. Mainline also
+/// calls it `--swa-checkpoints` and `-ctxcp`; ik's short form is `-ctx-ckpt`.
+const CTX_CHECKPOINTS_FLAGS: &[&str] = &[
+    "--ctx-checkpoints",
+    "--ctx_checkpoints",
+    "--swa-checkpoints",
+    "--swa_checkpoints",
+    "-ctxcp",
+    "-ctx-ckpt",
+];
 
 /// The value an operator passed for one of `names` in `extra_args`.
 ///
@@ -151,6 +163,15 @@ pub fn extra_arg_value<'a>(extra_args: &'a [String], names: &[&str]) -> Option<&
 /// service that runs with the cache switched off.
 pub fn cache_ram_from_extra_args(extra_args: &[String]) -> Option<u32> {
     extra_arg_value(extra_args, CACHE_RAM_FLAGS).and_then(|v| v.parse().ok())
+}
+
+/// Find a `--ctx-checkpoints` value an operator passed through `extra_args`, by
+/// any of its names. Both forks read a negative cap as checkpoints off.
+pub fn ctx_checkpoints_from_extra_args(extra_args: &[String]) -> Option<u32> {
+    let cap: i32 = extra_arg_value(extra_args, CTX_CHECKPOINTS_FLAGS)?
+        .parse()
+        .ok()?;
+    Some(cap.max(0).unsigned_abs())
 }
 
 /// `-kvu` / `--kv-unified` (a bare flag) or `-no-kvu` / `--no-kv-unified`
@@ -212,6 +233,36 @@ extra_args = {args}
                     .ik_assignment_options_supported
             );
         }
+    }
+
+    #[test]
+    fn ctx_checkpoints_reads_the_last_alias_over_the_config_key() {
+        let resolved = |lines: &str| {
+            let source = format!(
+                r#"
+[[service]]
+name = "demo"
+template = "llama-cpp"
+model = "/fake.gguf"
+port = 11435
+{lines}
+"#
+            );
+            let (config, _) = load_config_from_str(&source, Path::new("/config.toml")).unwrap();
+            estimator_inputs(&config.services[0])
+                .unwrap()
+                .ctx_checkpoints
+        };
+        assert_eq!(resolved(""), Some(32));
+        assert_eq!(resolved("ctx_checkpoints = 4"), Some(4));
+        assert_eq!(resolved(r#"runtime = { kind = "ik-llama" }"#), None);
+        for flag in CTX_CHECKPOINTS_FLAGS {
+            let args = format!(
+                "ctx_checkpoints = 4\nextra_args = [\"--ctx-checkpoints\", \"9\", \"{flag}\", \"2\"]"
+            );
+            assert_eq!(resolved(&args), Some(2), "{flag}");
+        }
+        assert_eq!(resolved(r#"extra_args = ["-ctxcp", "-1"]"#), Some(0));
     }
 
     #[test]

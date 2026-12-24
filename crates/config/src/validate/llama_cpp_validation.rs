@@ -165,6 +165,10 @@ pub(crate) fn validate_llama_cpp(
         })?),
     };
 
+    let ctx_checkpoints = lc.ctx_checkpoints.or_else(|| {
+        (runtime.fork() == Runtime::Mainline).then_some(RawLlamaCppService::DEFAULT_CTX_CHECKPOINTS)
+    });
+
     Ok(LlamaCppConfig {
         runtime,
         model,
@@ -184,6 +188,7 @@ pub(crate) fn validate_llama_cpp(
         kv_unified: lc.kv_unified,
         cache_idle_slots: lc.cache_idle_slots,
         cache_ram_mb: lc.cache_ram_mb,
+        ctx_checkpoints,
         metrics: lc.metrics,
         slots: lc.slots,
         batch_size: lc.batch_size,
@@ -278,6 +283,30 @@ lifecycle = "persistent"
         assert_eq!(lc.metrics, Some(true));
         assert_eq!(lc.slots, Some(true));
     }
+
+    #[test]
+    fn ctx_checkpoints_default_applies_to_mainline_only() {
+        let resolved = |lines: &str| {
+            let cfg = parse_and_merge(&format!(
+                r#"
+[[service]]
+name = "demo"
+template = "llama-cpp"
+model = "/m/x.gguf"
+port = 11435
+{lines}
+"#
+            ));
+            let ec = validate(&cfg).unwrap();
+            ec.services[0].llama_cpp().unwrap().ctx_checkpoints
+        };
+        let ik = r#"runtime = { kind = "ik-llama" }"#;
+        assert_eq!(resolved(""), Some(32));
+        assert_eq!(resolved("ctx_checkpoints = 0"), Some(0));
+        assert_eq!(resolved(ik), None);
+        assert_eq!(resolved(&format!("{ik}\nctx_checkpoints = 4")), Some(4));
+    }
+
     #[test]
     fn n_cpu_moe_is_rejected_as_unknown_field() {
         // `n_cpu_moe` is not a config key; deny_unknown_fields surfaces it

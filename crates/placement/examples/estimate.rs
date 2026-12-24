@@ -180,6 +180,7 @@ fn main() {
         flash_attn: args.flash_attn,
         kv_unified: args.kv_unified,
         cache_ram_mb: args.cache_ram_mb,
+        ctx_checkpoints: None,
     };
 
     let estimate = match estimator::estimate_from_path(&LocalFs, &inputs) {

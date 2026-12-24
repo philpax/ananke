@@ -453,6 +453,7 @@ impl Case {
             flash_attn: Some(self.flash_attn),
             kv_unified: Some(self.kv_unified),
             cache_ram_mb: None,
+            ctx_checkpoints: None,
         }
     }
 }

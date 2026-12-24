@@ -16,7 +16,7 @@ use smol_str::SmolStr;
 
 use crate::{
     merge::resolve_inheritance,
-    parse::{EstimationConfig, RawConfig, SamplingConfig, parse_toml},
+    parse::{EstimationConfig, RawConfig, RawLlamaCppService, SamplingConfig, parse_toml},
     validate::{
         AllocationMode, AutoRestartSettings, CommandConfig, ContainerConfig, ContainerIpc,
         ContainerMount, ContainerNetwork, ContainerRuntime, DEFAULT_SERVICE_PRIORITY,
@@ -190,6 +190,7 @@ fn llama_cpp_fixture() -> LlamaCppConfig {
         kv_unified: None,
         cache_idle_slots: None,
         cache_ram_mb: None,
+        ctx_checkpoints: Some(RawLlamaCppService::DEFAULT_CTX_CHECKPOINTS),
         metrics: None,
         slots: None,
         batch_size: None,
