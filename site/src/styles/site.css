@@ -51,6 +51,9 @@
   --sl-text-h4: var(--sl-text-lg);
   --sl-text-h5: var(--sl-text-base);
   --sl-line-height: 1.65;
+
+  /* `--syntax-number` is a chart colour, below 4.5:1 on a light code block. */
+  --code-number: light-dark(var(--status-warn), var(--syntax-number));
 }
 
 /* Corners are square everywhere, and Starlight has no variable for them. */

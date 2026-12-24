@@ -42,7 +42,8 @@ export default defineConfig({
         themes: [codeTheme],
         styleOverrides: codeStyles,
         defaultProps: { frame: "none" },
-        // The checker cannot read variables, and the web UI tests its tokens.
+        // The checker cannot read variables, so nothing enforces a minimum here.
+        // The web UI tests some of these tokens, and the chart ones only at 3:1.
         minSyntaxHighlightingColorContrast: 0,
       },
       // Starlight adds heading links and the like only below its own content

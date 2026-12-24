@@ -10,6 +10,8 @@ export const codeTheme: CodeTheme = {
   name: "ananke",
   type: "dark",
   tokenColors: [
+    // The colour of everything that no scope below matches.
+    { settings: { foreground: "var(--text-body)" } },
     {
       scope: ["comment", "punctuation.definition.comment"],
       settings: { foreground: "var(--text-muted)" },
@@ -24,7 +26,7 @@ export const codeTheme: CodeTheme = {
     },
     {
       scope: ["constant.numeric"],
-      settings: { foreground: "var(--syntax-number)" },
+      settings: { foreground: "var(--code-number)" },
     },
     {
       scope: [
