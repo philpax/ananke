@@ -5,12 +5,11 @@
 // service's row offers a stop as a shortcut, while its page stays the place
 // to manage it.
 
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import {
-  useCreateReservation,
   useDeviceName,
   useDevices,
   useLifecycle,
@@ -28,19 +27,15 @@ import { MemoryBar } from "../ui/data/MemoryBar.tsx";
 import { DeviceLabel } from "../ui/device/DeviceLabel.tsx";
 import { EmptyState } from "../ui/feedback/EmptyState.tsx";
 import { Message } from "../ui/feedback/Message.tsx";
-import { TextInput } from "../ui/form/TextInput.tsx";
 import { PageHeader } from "../ui/layout/PageHeader.tsx";
 import { Panel } from "../ui/layout/Panel.tsx";
 import { stateLabelKey, stateTone } from "../ui/status/stateTone.ts";
 import { toneText } from "../ui/tone.ts";
+import { NewReservation } from "./NewReservation.tsx";
 import {
-  EMPTY_FORM,
   deviceBudgets,
   deviceEntries,
-  formRequest,
   type DeviceBudget,
-  type FormProblem,
-  type ReservationForm,
 } from "./reservations.ts";
 
 export function ReservationsView() {
@@ -318,127 +313,5 @@ function ServiceRow({
         )}
       </div>
     </li>
-  );
-}
-
-function NewReservation({
-  budgets,
-  onClose,
-  onPlaced,
-}: {
-  readonly budgets: readonly DeviceBudget[];
-  readonly onClose: () => void;
-  readonly onPlaced: (id: number, text: string) => void;
-}) {
-  const { t } = useTranslation();
-  const create = useCreateReservation();
-  const [form, setForm] = useState<ReservationForm>(EMPTY_FORM);
-  const [problem, setProblem] = useState<FormProblem | null>(null);
-  const problemId = useId();
-  const hasProblem = (device: string) =>
-    problem !== null &&
-    (problem.kind === "no_devices" || problem.device === device);
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const parsed = formRequest(form, budgets);
-    if (!parsed.ok) {
-      setProblem(parsed.problem);
-      return;
-    }
-    setProblem(null);
-    // Answer straight away: the evicted services show as stopping in the
-    // live list rather than holding the button for their shutdown.
-    create.mutate(
-      { ...parsed.request, wait: false },
-      {
-        onSuccess: ({ reservation, evicted }) => {
-          const name = reservationName(reservation.id, reservation.label, t);
-          onPlaced(
-            reservation.id,
-            evicted.length === 0
-              ? t("reservations.placed", { name })
-              : t("reservations.placedEvicting", {
-                  name,
-                  services: evicted.join(", "),
-                }),
-          );
-        },
-      },
-    );
-  };
-
-  return (
-    <Panel heading={t("reservations.newTitle")}>
-      <form onSubmit={submit} className="flex flex-col gap-4">
-        <label className="flex min-w-0 flex-col gap-1 text-sm text-body">
-          {t("reservations.label")}
-          <TextInput
-            autoFocus
-            // Leaves room for the panel's heading when the form opens above
-            // what is in view.
-            className="scroll-mt-24"
-            value={form.label}
-            maxLength={200}
-            placeholder={t("reservations.labelPlaceholder")}
-            onChange={(e) => setForm({ ...form, label: e.target.value })}
-          />
-        </label>
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1 text-sm text-body">
-            {t("reservations.amounts")}
-          </legend>
-          {budgets.map((b) => (
-            <label
-              key={b.id}
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
-            >
-              <span className="w-16 font-mono text-ink">{b.id}</span>
-              <TextInput
-                className="w-28"
-                value={form.amounts[b.id] ?? ""}
-                inputMode="decimal"
-                mono
-                placeholder="GiB"
-                aria-label={t("reservations.amountFor", { device: b.id })}
-                aria-invalid={hasProblem(b.id)}
-                aria-describedby={hasProblem(b.id) ? problemId : undefined}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    amounts: { ...form.amounts, [b.id]: e.target.value },
-                  })
-                }
-              />
-              <span className="text-xs text-muted">
-                {t("reservations.amountHint", {
-                  bytes: formatBytes(b.unpledged),
-                })}
-              </span>
-            </label>
-          ))}
-        </fieldset>
-        <p className="text-xs text-muted">{t("reservations.evictionNote")}</p>
-        {problem && (
-          <div id={problemId}>
-            <Message
-              kind="error"
-              text={t(`reservations.problem.${problem.kind}`, problem)}
-            />
-          </div>
-        )}
-        {create.error && <Message kind="error" text={create.error.message} />}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="submit" tone="primary" disabled={create.isPending}>
-            {create.isPending
-              ? t("reservations.placing")
-              : t("reservations.place")}
-          </Button>
-          <Button tone="quiet" onClick={onClose} disabled={create.isPending}>
-            {t("common.cancel")}
-          </Button>
-        </div>
-      </form>
-    </Panel>
   );
 }
