@@ -64,6 +64,9 @@ async function loadPage(
     filePath: `../${source}`,
     digest: context.generateDigest(contents),
     rendered,
+    // Astro resolves only the images listed here. Without the list, an image
+    // renders with no `src`, and a missing file goes unnoticed.
+    assetImports: rendered.metadata?.imagePaths ?? [],
   });
 }
 
