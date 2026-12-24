@@ -1,0 +1,85 @@
+/*
+ * Starlight in the web UI's colours and type. The tokens and the mono font are
+ * the web UI's own files, so a change to them reaches the site. Starlight picks
+ * the theme with `data-theme` on <html>, which the tokens already follow, and
+ * each token holds a value for both themes, so one mapping covers both.
+ */
+
+@import "@fontsource-variable/work-sans";
+@import "../../../frontend/src/assets/fonts/iosevka.css";
+@import "../../../frontend/src/styles/tokens.css";
+
+:root {
+  --sl-font: "Work Sans Variable";
+  --sl-font-mono: "Iosevka Extended";
+
+  /* Starlight's grey ramp runs from strongest text to faintest surface. */
+  --sl-color-white: var(--text);
+  --sl-color-gray-1: var(--text);
+  --sl-color-gray-2: var(--text-body);
+  --sl-color-gray-3: var(--text-muted);
+  --sl-color-gray-4: var(--text-faint);
+  --sl-color-gray-5: var(--line);
+  --sl-color-gray-6: var(--tone-raised);
+  --sl-color-gray-7: var(--tone-sunken);
+  --sl-color-black: var(--tone-surface);
+
+  --sl-color-accent-low: var(--tone-selected);
+  --sl-color-accent: var(--accent-strong);
+  --sl-color-accent-high: var(--accent-text);
+
+  --sl-color-text-accent: var(--accent);
+  --sl-color-text-invert: var(--tone-surface);
+  --sl-color-bg: var(--tone-canvas);
+  --sl-color-bg-nav: var(--tone-nav);
+  --sl-color-bg-sidebar: var(--tone-list);
+  --sl-color-bg-inline-code: var(--tone-raised);
+  --sl-color-bg-accent: var(--accent-strong);
+  --sl-color-hairline-light: var(--line);
+  --sl-color-hairline: var(--line-subtle);
+  --sl-color-hairline-shade: var(--line);
+
+  /* Surfaces are flat. */
+  --sl-shadow-sm: none;
+  --sl-shadow-md: none;
+  --sl-shadow-lg: none;
+
+  /* The web UI's headings are close to the size of its text. */
+  --sl-text-h1: var(--sl-text-3xl);
+  --sl-text-h2: var(--sl-text-2xl);
+  --sl-text-h3: var(--sl-text-xl);
+  --sl-text-h4: var(--sl-text-lg);
+  --sl-text-h5: var(--sl-text-base);
+  --sl-line-height: 1.65;
+}
+
+/* Corners are square everywhere, and Starlight has no variable for them. */
+*,
+::before,
+::after {
+  border-radius: 0 !important;
+}
+
+/* Slashed zero, so 0 and O never get confused in ids and hashes. */
+code,
+kbd,
+pre,
+samp {
+  font-feature-settings: "zero" 1;
+}
+
+.site-title {
+  color: var(--accent);
+  font-family: var(--__sl-font-mono);
+  font-weight: 700;
+}
+.site-title img {
+  height: 1.75rem;
+}
+
+/* The page you are on, marked the way the web UI marks a selected row. */
+.sidebar-content a[aria-current="page"],
+.sidebar-content a[aria-current="page"]:is(:hover, :focus) {
+  background: var(--tone-selected);
+  color: var(--accent-text);
+}
