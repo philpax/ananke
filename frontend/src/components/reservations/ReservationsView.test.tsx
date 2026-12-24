@@ -260,6 +260,16 @@ describe("ReservationsView", () => {
       await clickOn(3, 0);
       expect(sent("DELETE")).toBe(3);
     });
+
+    it("focuses the next one while the window is in the background", async () => {
+      const view = await renderView(without());
+      act(() => remove(1).focus());
+      // The window takes the focus away but the button stays active.
+      fireEvent.blur(remove(1));
+      expect(document.activeElement).toBe(remove(1));
+      await setReservations(view, without(1));
+      expect(remove(2)).toHaveFocus();
+    });
   });
 
   it("does not open the form again while Enter is held down", async () => {

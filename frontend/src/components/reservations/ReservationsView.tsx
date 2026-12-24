@@ -238,8 +238,9 @@ function ManualList({
     shownRows.current = after;
     const gone = focusedRow.current;
     if (gone === null || after.includes(gone)) return;
-    focusedRow.current = null;
     const next = nearestRow(before, after, gone);
+    // `onFocus` waits until the window is in the foreground.
+    focusedRow.current = next ?? null;
     if (next === undefined) listRef.current?.focus();
     else
       listRef.current?.querySelectorAll("button")[after.indexOf(next)]?.focus();
@@ -316,7 +317,11 @@ function ManualRow({
           }}
           onKeyDown={ignoreHeldEnter}
           onFocus={onFocus}
-          onBlur={onBlur}
+          onBlur={(e) => {
+            // The window going to the background fires this too, but leaves
+            // the button active.
+            if (document.activeElement !== e.currentTarget) onBlur();
+          }}
           aria-label={t("reservations.removeNamed", { name })}
         >
           {t("reservations.remove")}
