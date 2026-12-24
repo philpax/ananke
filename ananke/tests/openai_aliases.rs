@@ -247,7 +247,7 @@ async fn errors_name_what_the_client_asked_for() {
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
         assert_eq!(body["error"]["code"], "service_disabled", "{path}");
         let message = body["error"]["message"].as_str().unwrap();
-        assert!(message.contains("`fast`"), "{path}: {message}");
+        assert!(message.contains("model `fast`"), "{path}: {message}");
     }
     assert!(listed_ids(&h).await.is_empty(), "as for the service itself");
     h.cleanup().await;
@@ -357,6 +357,6 @@ async fn native_endpoints_accept_an_alias() {
     let (status, body) = post(&h, "/tokenize", json!({"model": "remote"})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let message = body["error"]["message"].as_str().unwrap();
-    assert!(message.contains("`remote`"), "{message}");
+    assert!(message.contains("model `remote`"), "{message}");
     h.cleanup().await;
 }

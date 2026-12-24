@@ -13,7 +13,7 @@ use ananke_api::{
     },
     shared::errors::ApiError,
 };
-use ananke_proxy::InflightGuard;
+use ananke_proxy::{InflightGuard, errors::Subject};
 use ananke_tracking::progress::ProgressCell;
 use axum::{
     Json,
@@ -34,12 +34,15 @@ use crate::{
     api::openai::{
         errors, filters,
         metrics::{MetricsBody, MetricsRecorder, RequestMetricsRecorder},
+        route::{self, Route},
         stall::{self, StallDisarm},
         stream_options,
     },
     config::{ModelTarget, ServiceConfig},
     daemon::app_state::AppState,
-    supervise::{EnsureFailure, EnsureOutcome, await_ensure, state::ServiceState},
+    supervise::{
+        EnsureOutcome, await_ensure, provision::ensure_failure_to_api_code, state::ServiceState,
+    },
 };
 
 pin_project_lite::pin_project! {
@@ -244,20 +247,14 @@ async fn forward_json_post(
     // From here on, `model` is the name the client used, which errors and
     // metrics report, and `svc.name` is the service behind it.
     let eff = state.config.effective();
-    let Some(ModelTarget {
+    let Route { target, handle } = match route::resolve(&eff, &state.registry, path, &model) {
+        Ok(route) => route,
+        Err(error) => return error.into_response(),
+    };
+    let ModelTarget {
         service: svc,
         alias,
-    }) = eff.resolve_model(&model)
-    else {
-        warn!(model = %model, endpoint = path, "request rejected: model not found in effective config");
-        return errors::not_found_model(&model);
-    };
-    // Looked up by the resolved name: after a reload, the registry can still
-    // hold a removed service whose name has become an alias of another.
-    let Some(handle) = state.registry.get(&svc.name) else {
-        warn!(model = %model, service = %svc.name, endpoint = path, "request rejected: service not found in registry");
-        return errors::not_found_model(&model);
-    };
+    } = target;
     if alias.is_some() {
         info!(model = %model, service = %svc.name, endpoint = path, "request names an alias");
         // The filters and the upstream see the name they would see if the
@@ -267,30 +264,9 @@ async fn forward_json_post(
 
     // Ensure the service is running (coalescing concurrent first-requests).
     let max_request_duration = Duration::from_millis(svc.max_request_duration_ms);
-    match await_ensure(&handle, max_request_duration).await {
-        EnsureOutcome::Ready { .. } => {}
-        EnsureOutcome::Failed(EnsureFailure::InsufficientCapacity(msg)) => {
-            warn!(model = %model, endpoint = path, reason = %msg, "request rejected: insufficient_capacity");
-            return errors::insufficient_capacity(&model, &msg);
-        }
-        EnsureOutcome::Failed(EnsureFailure::ServiceDisabled(msg)) => {
-            warn!(model = %model, endpoint = path, reason = %msg, "request rejected: service_disabled");
-            return errors::service_disabled(&model, &msg);
-        }
-        EnsureOutcome::Failed(EnsureFailure::StartQueueFull) => {
-            warn!(model = %model, endpoint = path, "request rejected: start_queue_full");
-            return errors::start_queue_full(&model);
-        }
-        EnsureOutcome::Failed(EnsureFailure::StartFailed(msg)) => {
-            warn!(model = %model, endpoint = path, reason = %msg, "request rejected: start_failed");
-            return errors::start_failed(&model, &msg);
-        }
-        EnsureOutcome::Failed(EnsureFailure::Blocked { busy_peers }) => {
-            warn!(model = %model, endpoint = path, ?busy_peers, "request rejected: service_blocked");
-            return errors::service_blocked(&model, &busy_peers);
-        } // Every `EnsureFailure` is exhausted above; `errors::*` helpers
-          // each project to the same `ApiErrorCode` so the wire body is
-          // consistent with the per-service proxy's hyper data plane.
+    if let EnsureOutcome::Failed(failure) = await_ensure(&handle, max_request_duration).await {
+        let error = ensure_failure_to_api_code(Subject::Model(model.as_str().into()), failure);
+        return route::rejected(path, &model, &svc.name, error).into_response();
     }
 
     // Apply filters, then the alias's fields, so that an alias can override a
@@ -342,7 +318,7 @@ async fn forward_json_post(
     let counter = state.inflight.counter(&svc.name);
     let guard = InflightGuard::new(counter);
     let Some(port) = state.config.child_port(&svc.name) else {
-        warn!(model = %model, "the service stopped before the request reached it");
+        warn!(model = %model, service = %svc.name, "the service stopped before the request reached it");
         return errors::start_failed(&model, "upstream unavailable");
     };
 
@@ -421,7 +397,7 @@ async fn forward_json_post(
             if let Some(s) = stall.as_mut() {
                 s.disarm();
             }
-            warn!(error = %e, model = %model, "upstream request failed");
+            warn!(error = %e, model = %model, service = %svc.name, "upstream request failed");
             return errors::start_failed(&model, "upstream unavailable");
         }
     };
