@@ -98,6 +98,16 @@
       "user_disabled": "by operator",
       "auto_restart_loop": "restart loop"
     },
+    "failureKinds": {
+      "plan_failed": "could not be planned",
+      "launch_failed": "could not be launched",
+      "exited_early": "exited while starting",
+      "health_timeout": "health check timed out",
+      "oom": "out of memory",
+      "crashed": "crashed",
+      "exit_unconfirmed": "exit not confirmed",
+      "auto_restart_loop": "restart loop"
+    },
     "placement": {
       "policy": "Policy",
       "policies": {
@@ -417,7 +427,15 @@
     "portFixed": ":{{port}} (fixed)",
     "portFromPool": ":{{port}} (from pool)",
     "workdir": "Working directory",
-    "shutdownCommand": "Shutdown command"
+    "shutdownCommand": "Shutdown command",
+    "lastError": "Last error: {{kind}}",
+    "disabledByFailedStarts": "Disabled after failed starts",
+    "disabledByRestarts": "Disabled after repeated auto-restarts",
+    "failedAt": "{{ago}} · {{time}}",
+    "enableToRetry": "It stays disabled until you enable it.",
+    "recentFailures": "Recent failures",
+    "earlierFailures": "Earlier failures",
+    "recentRestarts": "Recent auto-restarts"
   },
   "logs": {
     "streamFilter": "Stream",

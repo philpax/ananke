@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import type { DisableReason, ServiceStateKind } from "../../../api/client.ts";
+import type {
+  DisableReason,
+  FailureKind,
+  ServiceStateKind,
+} from "../../../api/client.ts";
+import en from "../../../locales/en/translation.json";
 import type { Tone } from "../tone.ts";
 import {
+  failureLabelKey,
   needsAttention,
   reasonLabelKey,
   stateLabelKey,
@@ -49,8 +55,26 @@ describe("needsAttention", () => {
 });
 
 describe("label keys", () => {
-  it("name the state and the reason", () => {
+  it("name the state, the reason, and the failure", () => {
     expect(stateLabelKey("running")).toBe("services.states.running");
     expect(reasonLabelKey("oom")).toBe("services.disabledReasons.oom");
+    expect(failureLabelKey("oom")).toBe("services.failureKinds.oom");
+  });
+
+  it("cover every kind of failure", () => {
+    // A `Record`, so that a new kind is a compile error here.
+    const kinds: Readonly<Record<FailureKind, true>> = {
+      plan_failed: true,
+      launch_failed: true,
+      exited_early: true,
+      health_timeout: true,
+      oom: true,
+      crashed: true,
+      exit_unconfirmed: true,
+      auto_restart_loop: true,
+    };
+    expect(Object.keys(en.services.failureKinds).sort()).toEqual(
+      Object.keys(kinds).sort(),
+    );
   });
 });

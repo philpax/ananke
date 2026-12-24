@@ -2,7 +2,11 @@
 // the reason it was disabled: an operator's choice is neutral, anything
 // the daemon decided after a fault is danger.
 
-import type { DisableReason, ServiceStateKind } from "../../../api/client.ts";
+import type {
+  DisableReason,
+  FailureKind,
+  ServiceStateKind,
+} from "../../../api/client.ts";
 import type { Tone } from "../tone.ts";
 
 export function stateTone(
@@ -65,4 +69,9 @@ export function stateLabelKey(state: ServiceStateKind): string {
 /// The `services.disabledReasons.*` key for a disable reason.
 export function reasonLabelKey(reason: DisableReason): string {
   return `services.disabledReasons.${reason}`;
+}
+
+/// The `services.failureKinds.*` key for a kind of failure.
+export function failureLabelKey(kind: FailureKind): string {
+  return `services.failureKinds.${kind}`;
 }
