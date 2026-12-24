@@ -76,6 +76,16 @@ impl AppState {
         }
     }
 
+    /// What the loop that brings persistent services back needs.
+    pub fn persistent_watch_deps(&self) -> crate::supervise::PersistentWatchDeps {
+        crate::supervise::PersistentWatchDeps {
+            config: self.config.clone(),
+            registry: self.registry.clone(),
+            allocations: self.allocations.clone(),
+            events: self.events.clone(),
+        }
+    }
+
     /// Assemble a `ProvisioningDeps` from this state and the daemon-wide
     /// shutdown channel. Every field already lives on `AppState`; this
     /// constructor keeps the call sites in `daemon::run` and the test

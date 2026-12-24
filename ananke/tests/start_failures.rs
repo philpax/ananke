@@ -14,8 +14,7 @@ use std::{path::PathBuf, sync::atomic::Ordering, time::Duration};
 use ananke::{
     config::{Lifecycle, ServiceConfig},
     supervise::{
-        EnsureFailure, EnsureOutcome, EnsureSource, PersistentWatchDeps, SupervisorHandle,
-        await_ensure,
+        EnsureFailure, EnsureOutcome, EnsureSource, SupervisorHandle, await_ensure,
         drain::DrainReason,
         persistent_watcher,
         state::{DisableReason, ServiceState},
@@ -561,7 +560,10 @@ async fn the_background_waits_after_an_unconfirmed_exit_too() {
     *h.state.snapshot.write() = gpu::snapshot_with_used(0);
     h.container_engine.stop_answering_waits();
     let (_stop, stopped) = tokio::sync::watch::channel(false);
-    let watcher = tokio::spawn(persistent_watcher::run_loop(watch_deps(&h), stopped));
+    let watcher = tokio::spawn(persistent_watcher::run_loop(
+        h.state.persistent_watch_deps(),
+        stopped,
+    ));
     sleep(5 * MINUTE).await;
     let starts = h.container_engine.snapshot().len();
     assert!((5..=10).contains(&starts), "{starts} starts in 5 minutes");
@@ -582,7 +584,10 @@ async fn the_background_does_not_wait_after_an_enable() {
     wait_until("the failure", || handle.peek_state() == BY_LAUNCH).await;
 
     let (_stop, stopped) = tokio::sync::watch::channel(false);
-    let watcher = tokio::spawn(persistent_watcher::run_loop(watch_deps(&h), stopped));
+    let watcher = tokio::spawn(persistent_watcher::run_loop(
+        h.state.persistent_watch_deps(),
+        stopped,
+    ));
     handle.enable().await;
     let enabled = Instant::now();
     wait_until("the next attempt", || handle.peek().pid.is_some()).await;
@@ -607,7 +612,10 @@ async fn the_background_does_not_wait_after_a_healthy_start() {
     handle.begin_drain(DrainReason::Eviction).await;
 
     let (_stop, stopped) = tokio::sync::watch::channel(false);
-    let watcher = tokio::spawn(persistent_watcher::run_loop(watch_deps(&h), stopped));
+    let watcher = tokio::spawn(persistent_watcher::run_loop(
+        h.state.persistent_watch_deps(),
+        stopped,
+    ));
     let evicted = Instant::now();
     wait_until("the next start", || handle.peek().pid.is_some()).await;
     assert!(evicted.elapsed() < Duration::from_secs(10));
@@ -619,14 +627,6 @@ async fn the_background_does_not_wait_after_a_healthy_start() {
     assert_eq!(handle.peek_state(), BY_TIMEOUT);
     watcher.abort();
     h.cleanup().await;
-}
-
-fn watch_deps(h: &TestHarness) -> PersistentWatchDeps {
-    PersistentWatchDeps {
-        config: h.state.config.clone(),
-        registry: h.state.registry.clone(),
-        events: h.state.events.clone(),
-    }
 }
 
 /// A crash is reported like a failed start, but it does not use up the starts.
@@ -725,7 +725,10 @@ async fn a_persistent_service_spaces_out_its_retries() {
     let h = harness(svc).await;
     let handle = h.supervisors[0].clone();
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let watcher = tokio::spawn(persistent_watcher::run_loop(watch_deps(&h), stopped));
+    let watcher = tokio::spawn(persistent_watcher::run_loop(
+        h.state.persistent_watch_deps(),
+        stopped,
+    ));
 
     let mut failed_at = Vec::new();
     let mut started_at = Vec::new();

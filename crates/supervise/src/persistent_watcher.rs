@@ -13,11 +13,17 @@
 //! lower priority. Of two that do not fit together, the one that is up
 //! stays up.
 //!
-//! It keeps out of the way of on-demand services. While one is loaded, and for
-//! `daemon.persistent_return_delay` after the last one has unloaded, nothing is
-//! brought back: whoever was using that model may well return to it, and should
-//! not find its memory taken. Only this loop waits. The start at boot or on a
-//! config reload, a request, and an operator's start do not go through it.
+//! It keeps out of the way of on-demand services. While one holds memory, and
+//! for `daemon.persistent_return_delay` after the last one has given it up,
+//! nothing is brought back: whoever was using that model may well return to it,
+//! and should not find its memory taken. A start holds its memory from the moment
+//! it claims it, which can be minutes before it is loaded, if a service that it
+//! displaces has requests to finish.
+//!
+//! Only this loop waits. The start at boot or on a config reload, a request, and
+//! an operator's start do not go through it. Nor does it call off a start of its
+//! own that is evicting when an on-demand service comes along: that would leave
+//! the evicted service stopped for nothing.
 //!
 //! The tick is deliberately slower than the supervisor command
 //! channel is fast, so we don't meaningfully load the registry.
@@ -25,11 +31,17 @@
 //! Starting/Running, so racing it against a user-driven
 //! `/v1/chat/completions` causes no harm.
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
 
+use ananke_allocator::AllocationTable;
 use ananke_api::events::Event;
 use ananke_config::{EffectiveConfig, Lifecycle, manager::ConfigManager};
 use ananke_events::EventBus;
+use parking_lot::Mutex;
 use smol_str::SmolStr;
 use tokio::{
     sync::{broadcast::error::RecvError, watch},
@@ -48,6 +60,7 @@ const TICK: Duration = Duration::from_secs(5);
 pub struct PersistentWatchDeps {
     pub config: Arc<ConfigManager>,
     pub registry: SupervisorRegistry,
+    pub allocations: Arc<Mutex<AllocationTable>>,
     pub events: EventBus,
 }
 
@@ -55,6 +68,8 @@ pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<b
     let mut events = deps.events.subscribe();
     let mut lifecycles = Lifecycles::default();
     lifecycles.learn(&deps.config.effective());
+    // The on-demand services that have pledged memory, to tell when one stops.
+    let mut pledged = on_demand_pledges(&deps, &lifecycles);
     // When an on-demand service last gave up its memory. `None` until one has,
     // so that nothing waits after the daemon starts.
     let mut last_unload: Option<Instant> = None;
@@ -86,10 +101,24 @@ pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<b
                         lifecycles.learn(&deps.config.effective());
                         false
                     }
+                    // The pledge of a start that is still making room, which has
+                    // no state of its own. An event without one can also be about
+                    // a service that had none, which gives nothing up.
+                    Ok(Event::AllocationChanged { service, reservations, .. })
+                        if lifecycles.is_on_demand(&service) =>
+                    {
+                        if reservations.is_empty() {
+                            pledged.remove(&service)
+                        } else {
+                            pledged.insert(service);
+                            false
+                        }
+                    }
                     Ok(event) => is_on_demand_unload(&event, &lifecycles),
                     // Waiting for too long does less harm than not waiting.
                     Err(RecvError::Lagged(_)) => {
                         lifecycles.learn(&deps.config.effective());
+                        pledged = on_demand_pledges(&deps, &lifecycles);
                         true
                     }
                     Err(RecvError::Closed) => return,
@@ -100,7 +129,7 @@ pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<b
             }
             _ = tick.tick() => {
                 let effective = deps.config.effective();
-                if any_on_demand_active(&deps.registry, &lifecycles) {
+                if any_on_demand_holds_memory(&deps, &lifecycles) {
                     continue;
                 }
                 let delay = Duration::from_millis(effective.daemon.persistent_return_delay_ms);
@@ -142,11 +171,25 @@ fn is_on_demand_unload(event: &Event, lifecycles: &Lifecycles) -> bool {
     }
 }
 
-fn any_on_demand_active(registry: &SupervisorRegistry, lifecycles: &Lifecycles) -> bool {
-    registry
-        .all()
-        .into_iter()
-        .any(|(name, handle)| handle.peek_state().is_active() && lifecycles.is_on_demand(&name))
+/// Whether an on-demand service is loaded, or has claimed the memory to be. The
+/// state alone does not tell: one that has reserved nothing is loaded without a
+/// pledge, and one that is making room is idle with one.
+fn any_on_demand_holds_memory(deps: &PersistentWatchDeps, lifecycles: &Lifecycles) -> bool {
+    let table = deps.allocations.lock();
+    deps.registry.all().into_iter().any(|(name, handle)| {
+        lifecycles.is_on_demand(&name)
+            && (handle.peek_state().is_active() || table.contains_key(&name))
+    })
+}
+
+/// The on-demand services with a pledge. The table also has the manual
+/// reservations, which belong to no service.
+fn on_demand_pledges(deps: &PersistentWatchDeps, lifecycles: &Lifecycles) -> BTreeSet<SmolStr> {
+    let table = deps.allocations.lock();
+    let names = table
+        .keys()
+        .filter(|name| deps.registry.get(name).is_some() && lifecycles.is_on_demand(name));
+    names.cloned().collect()
 }
 
 fn re_ensure_persistent(registry: &SupervisorRegistry, effective: &EffectiveConfig) {

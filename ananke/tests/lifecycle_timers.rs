@@ -14,8 +14,8 @@ use ananke::{
     config::{DeviceSlot, EffectiveConfig, Lifecycle, ServiceConfig},
     reservations,
     supervise::{
-        EnsureOutcome, PersistentWatchDeps, SupervisorHandle, await_ensure, drain::DrainReason,
-        persistent_watcher, state::ServiceState,
+        EnsureOutcome, SupervisorHandle, await_ensure, drain::DrainReason, persistent_watcher,
+        state::ServiceState,
     },
 };
 use ananke_api::reservations::CreateReservationRequest;
@@ -61,11 +61,7 @@ async fn harness(services: Vec<ServiceConfig>) -> (TestHarness, Vec<Arc<Supervis
     };
     let h = build_harness_with_snapshot(services, snapshot).await;
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let deps = PersistentWatchDeps {
-        config: h.state.config.clone(),
-        registry: h.state.registry.clone(),
-        events: h.state.events.clone(),
-    };
+    let deps = h.state.persistent_watch_deps();
     tokio::spawn(async move {
         // Held here, so that the watcher runs for as long as the test does.
         let _stop = stop;
@@ -229,6 +225,94 @@ async fn a_start_that_displaced_it_and_failed_counts_too() {
 
     assert!(!resident.peek_state().is_active());
     assert_about(until_loaded(resident, true).await, 5 * MINUTE);
+    h.cleanup().await;
+}
+
+/// Four services for which there is no room together: `visitor` is on-demand, and
+/// outranks the others, which are persistent. `busy` answers a request until the
+/// returned guard is dropped, so `visitor` is a long time making room.
+async fn visitor_making_room() -> (TestHarness, Vec<Arc<SupervisorHandle>>, InflightGuard) {
+    let sized = |name: &str, gib: u64, priority: u8| {
+        let mut svc = service(name);
+        svc.placement_override = [(DeviceSlot::Cpu, gib * 1024)].into();
+        svc.priority = priority;
+        svc.lifecycle = Lifecycle::Persistent;
+        svc.max_request_duration_ms = 600_000;
+        svc.drain_timeout_ms = 0;
+        svc
+    };
+    let mut visitor = sized("visitor", 11, 70);
+    visitor.lifecycle = Lifecycle::OnDemand;
+    visitor.idle_timeout_ms = Some(600_000);
+    let services = vec![
+        sized("low", 3, 40),
+        sized("busy", 6, 50),
+        sized("small", 3, 60),
+        visitor,
+    ];
+    let (h, handles) = harness(services).await;
+    for resident in &handles[..3] {
+        let running = || resident.peek_state() == ServiceState::Running;
+        wait_until("the residents", running).await;
+    }
+    let answering = InflightGuard::new(h.state.inflight.counter(&"busy".into()));
+    (h, handles, answering)
+}
+
+fn asked_for(handle: &Arc<SupervisorHandle>) -> tokio::task::JoinHandle<EnsureOutcome> {
+    let handle = handle.clone();
+    tokio::spawn(async move { await_ensure(&handle, 10 * MINUTE).await })
+}
+
+/// An on-demand start holds its memory while the services it displaces stop, and
+/// is no less in use than a loaded one. The watcher used to bring back those that
+/// had stopped, and to evict one of them again for another.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_that_is_making_room_keeps_them_away() {
+    let (h, handles, answering) = visitor_making_room().await;
+    let [low, busy, small, visitor] = [0, 1, 2, 3].map(|i| &handles[i]);
+    let spawned = h.process_spawner.children().len();
+    let asked = asked_for(visitor);
+    until_loaded(low, false).await;
+    until_loaded(small, false).await;
+    sleep(2 * MINUTE).await;
+    assert!(busy.peek_state().is_active(), "it is still answering");
+    assert_eq!(visitor.peek_state(), ServiceState::Idle);
+    assert_eq!(h.process_spawner.children().len(), spawned);
+
+    drop(answering);
+    assert!(matches!(asked.await.unwrap(), EnsureOutcome::Ready { .. }));
+    until_loaded(visitor, false).await;
+    assert_eq!(h.process_spawner.children().len(), spawned + 1);
+    assert_about(until_loaded(small, true).await, 5 * MINUTE);
+    h.cleanup().await;
+}
+
+/// It gives its memory up without ever having been loaded, because a manual
+/// reservation takes it. Whoever asked for it may well ask again.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_that_loses_its_memory_while_making_room_counts_too() {
+    let (h, handles, answering) = visitor_making_room().await;
+    let [small, visitor] = [2, 3].map(|i| &handles[i]);
+    let asked = asked_for(visitor);
+    until_loaded(small, false).await;
+    let wanted = CreateReservationRequest {
+        devices: [("cpu".to_string(), 12 << 30)].into(),
+        label: None,
+        wait: Some(false),
+    };
+    let created = reservations::create(&h.state, wanted).await.unwrap();
+    assert_eq!(created.evicted, ["visitor"]);
+    drop(answering);
+    assert!(matches!(asked.await.unwrap(), EnsureOutcome::Failed(_)));
+
+    // Removing the reservation returns nothing to a service that has stopped,
+    // and does not start the wait over.
+    sleep(MINUTE).await;
+    reservations::remove(&h.state, created.reservation.id)
+        .await
+        .unwrap();
+    assert_about(until_loaded(small, true).await, 4 * MINUTE);
     h.cleanup().await;
 }
 

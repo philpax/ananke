@@ -16,9 +16,8 @@ use std::{
 use ananke::{
     config::{DeviceSlot, EffectiveConfig, Lifecycle, ServiceConfig},
     supervise::{
-        EnsureFailure, EnsureOutcome, EnsureResponse, EnsureSource, PersistentWatchDeps,
-        StartOutcome, SupervisorHandle, await_ensure, drain::DrainReason, persistent_watcher,
-        state::ServiceState,
+        EnsureFailure, EnsureOutcome, EnsureResponse, EnsureSource, StartOutcome, SupervisorHandle,
+        await_ensure, drain::DrainReason, persistent_watcher, state::ServiceState,
     },
 };
 use ananke_api::events::Event;
@@ -283,11 +282,7 @@ async fn a_start_whose_port_is_taken_evicts_nobody() {
     let h = harness_with_a_taken_port(Lifecycle::Persistent, 40).await;
     let (_shutdown, stopped) = tokio::sync::watch::channel(false);
     let watcher = tokio::spawn(persistent_watcher::run_loop(
-        PersistentWatchDeps {
-            config: h.state.config.clone(),
-            registry: h.state.registry.clone(),
-            events: h.state.events.clone(),
-        },
+        h.state.persistent_watch_deps(),
         stopped,
     ));
 
@@ -364,11 +359,7 @@ async fn history(h: &TestHarness, name: &str) -> Vec<String> {
 
 /// Run the background watcher until the test ends.
 fn watch(h: &TestHarness) -> tokio::sync::watch::Sender<bool> {
-    let deps = PersistentWatchDeps {
-        config: h.state.config.clone(),
-        registry: h.state.registry.clone(),
-        events: h.state.events.clone(),
-    };
+    let deps = h.state.persistent_watch_deps();
     let (stop, stopped) = tokio::sync::watch::channel(false);
     tokio::spawn(persistent_watcher::run_loop(deps, stopped));
     stop
