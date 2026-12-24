@@ -14,7 +14,7 @@ use std::{
 
 use ananke::{
     api::{management::router, openai},
-    config::{EffectiveConfig, Lifecycle, manager::ConfigManager},
+    config::{Lifecycle, manager::ConfigManager},
     supervise::{
         DisableResult, EnableResult, EnsureSource, ServiceIdentity, SupervisorInit,
         provision::apply_migrations,
@@ -23,12 +23,10 @@ use ananke::{
         state::{DisableReason, ServiceState},
     },
 };
-use ananke_api::events::Event;
 use ananke_devices::Allocation;
 use ananke_system::{FakeProcessState, Fs, InMemoryFs};
 use axum::{body::to_bytes, http::StatusCode};
-use common::{build_harness, minimal_llama_service, wait_until};
-use smol_str::SmolStr;
+use common::{build_harness, minimal_llama_service, reload, wait_until};
 use tower::util::ServiceExt;
 
 async fn post(app: &axum::Router, uri: &str) -> String {
@@ -75,7 +73,7 @@ async fn save_config(h: &common::TestHarness, toml: String) {
     h.state.config.apply(toml, hash).await.unwrap();
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn disable_and_enable_write_and_clear_the_stored_mark() {
     let h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
     let app = router(h.state.clone());
@@ -94,7 +92,7 @@ async fn disable_and_enable_write_and_clear_the_stored_mark() {
     h.cleanup().await;
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn enable_clears_a_stale_mark_on_a_service_that_is_not_disabled() {
     let h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
     let app = router(h.state.clone());
@@ -114,51 +112,31 @@ async fn enable_clears_a_stale_mark_on_a_service_that_is_not_disabled() {
     h.cleanup().await;
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn stored_disable_keeps_a_provisioned_persistent_service_from_starting() {
-    let alpha = minimal_llama_service("alpha", 0);
-    let h = build_harness(vec![alpha.clone()]).await;
+    let h = build_harness(vec![minimal_llama_service("alpha", 0)]).await;
+    let alpha = h.state.config.effective().services[0].clone();
 
     // An earlier run disabled `beta`; this daemon has not provisioned it.
     let beta_id = h.state.db.upsert_service("beta", 0).await.unwrap();
     h.state.db.mark_service_disabled(beta_id, 0).await.unwrap();
 
-    let mut beta = minimal_llama_service("beta", 0);
+    let mut beta = minimal_llama_service("beta", common::free_port());
     beta.lifecycle = Lifecycle::Persistent;
     beta.private_port = alpha.private_port;
-    beta.port = common::free_port();
-    let old = h.state.config.effective();
-    let new = EffectiveConfig {
-        daemon: old.daemon.clone(),
-        services: vec![alpha.clone(), beta.clone()],
-    };
-    drop(old);
-    h.state.config.swap_effective_for_test(new);
-    h.state.events.publish(Event::ConfigReloaded {
-        at_ms: 0,
-        changed_services: vec![SmolStr::new("beta")],
-    });
-
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    let handle = loop {
-        if let Some(handle) = h.state.registry.get("beta") {
-            break handle;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "reconciler never provisioned beta"
-        );
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    };
-    // Registered only once the restored disable has been acked.
+    reload(&h, vec![alpha, beta], &["beta"]);
+    wait_until("beta provisioned", || {
+        h.state.registry.get("beta").is_some()
+    })
+    .await;
     assert_eq!(
-        handle.peek_state(),
+        h.state.registry.get("beta").unwrap().peek_state(),
         ServiceState::Disabled {
             reason: DisableReason::UserDisabled
         }
     );
     // Give a wrongly-sent persistent ensure time to spawn a child.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
     assert!(
         h.process_spawner.children().is_empty(),
         "a disabled persistent service was started: {:?}",
@@ -204,7 +182,7 @@ async fn a_rename_by_reload_keeps_the_disable() {
 /// The old name of a renamed service can go to a different one while
 /// `migrate_from` stays in the config. Each boot then sees rows under both
 /// names, and must not take them for the two halves of a rename.
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn reusing_a_renamed_services_old_name_keeps_the_disables_apart() {
     let h = build_harness(vec![]).await;
     let db = &h.state.db;
@@ -244,7 +222,7 @@ async fn reusing_a_renamed_services_old_name_keeps_the_disables_apart() {
     h.cleanup().await;
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn disabling_a_running_service_stores_the_mark() {
     let h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
     let req = axum::http::Request::builder()
@@ -384,7 +362,7 @@ async fn a_disable_that_cannot_be_stored_changes_nothing() {
 
 /// Once the supervisor task is gone nothing can be stored, so enable and
 /// disable must not report success.
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_stopped_supervisor_does_not_report_success() {
     let h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
     let handle = h.supervisors[0].clone();
