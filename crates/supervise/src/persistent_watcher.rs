@@ -98,8 +98,10 @@ pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<b
             // An unload that is already published counts before the tick that
             // would otherwise act on it.
             biased;
-            _ = shutdown.changed() => {
-                if *shutdown.borrow() { return; }
+            stop = shutdown.changed() => {
+                // An error means that nobody is left to give the signal. It comes
+                // at once every time, so going on would be a busy loop.
+                if stop.is_err() || *shutdown.borrow() { return; }
             }
             event = events.recv() => {
                 // Events rather than what a tick sees, which would miss a run that

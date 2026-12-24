@@ -595,3 +595,20 @@ async fn removing_a_persistent_service_does_not_count() {
         h.cleanup().await;
     }
 }
+
+/// Whoever holds the other end of the shutdown signal can go away without giving
+/// it. The loop used to spin on that, and never came to its events or its ticks.
+/// On a thread of its own, it cannot keep this test from noticing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_watcher_ends_with_whoever_would_stop_it() {
+    let h = common::build_harness(resident_and_visitor()).await;
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let watcher = persistent_watcher::run_loop(h.state.persistent_watch_deps(), stopped);
+    let watcher = tokio::spawn(watcher);
+    drop(stop);
+    tokio::time::timeout(Duration::from_secs(5), watcher)
+        .await
+        .expect("the watcher still runs")
+        .unwrap();
+    h.cleanup().await;
+}
