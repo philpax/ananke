@@ -1,22 +1,42 @@
-//! [`RunLoop`]'s eviction planner: picking victims to drain when the packer
-//! can't lay a service down against the current allocation table, and the
-//! "yield to an active non-persistent peer" rule that keeps the persistent
-//! watcher from sniping a peer mid-load.
+//! [`RunLoop`]'s eviction: picking victims when the packer can't lay a service
+//! down against the current allocation table, claiming the memory they will
+//! leave, and the "yield to an active non-persistent peer" rule that keeps the
+//! persistent watcher from sniping a peer mid-load.
+//!
+//! Planning and draining are separate steps. A plan is made against a copy of
+//! the table and drains nobody; [`RunLoop::claim_memory`] checks it again and
+//! pledges the memory under one hold of the table lock; only then do the
+//! victims drain. The claim takes over its victims' pledges, so what they
+//! release is spoken for, by a victim's own next start or anyone else's. The
+//! table asks for the larger of a claim and its victims, not for both, so a
+//! start that fits beside either need not wait; see [`hand_over`].
+//!
+//! Pledges are all that passes from a victim to a claim. A victim using more
+//! than it pledged can therefore cause a start to be refused, for want of free
+//! memory, that would fit after the drain.
+//!
+//! A start with a claim is still `Idle`, and waits in place for its victims.
+//! No start may drain one: the two could each be waiting for the other, and
+//! neither reads its mailbox while it waits.
 
-use std::time::Duration;
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use ananke_allocator::{
     AllocationTable,
-    eviction::{EvictionCandidate, plan_eviction, plan_fixed_eviction, revalidate_eviction},
+    eviction::{EvictionCandidate, after_eviction, hand_over, plan_eviction, plan_fixed_eviction},
 };
-use ananke_config::validate::{DEFAULT_SERVICE_PRIORITY, Lifecycle};
+use ananke_config::{
+    DeviceSlot,
+    validate::{DEFAULT_SERVICE_PRIORITY, Lifecycle, ServiceConfig},
+};
+use ananke_devices::DeviceSnapshot;
 use smol_str::SmolStr;
 use tracing::{info, warn};
 
 use crate::{
     RunLoop, SupervisorDeps,
     ensure::{ReservationFailure, RetryPackFailure},
-    handle::EnsureSource,
+    handle::{DrainNotice, EnsureSource, SupervisorHandle},
     state::ServiceState,
 };
 
@@ -59,10 +79,9 @@ pub fn eviction_candidates(
                 ananke_config::AllocationMode::Dynamic { .. }
             )
         });
-        let settled = matches!(
-            handle.peek_state(),
-            ServiceState::Idle | ServiceState::Running
-        );
+        // An `Idle` service with a pledge is a start making room for itself,
+        // which is no more idle than one that is loading.
+        let settled = handle.peek_state() == ServiceState::Running;
         candidates.push(EvictionCandidate {
             name: handle.name.clone(),
             priority,
@@ -82,12 +101,141 @@ pub fn eviction_candidates(
     candidates
 }
 
+/// Memory pledged to a start whose victims have not stopped yet.
+pub(crate) struct Claim {
+    /// The devices as they will be once the victims are gone.
+    pub(crate) view: DeviceSnapshot,
+    /// The victims, each marked as leaving until it has stopped.
+    pub(crate) leaving: Vec<(Arc<SupervisorHandle>, DrainNotice)>,
+}
+
 impl RunLoop {
+    /// Pledge `want` in the allocation table if it fits once `victims` are
+    /// gone, on the devices as `snapshot` shows them. `None` means the plan no
+    /// longer holds: the memory went to someone else, or a victim can no
+    /// longer be evicted.
+    ///
+    /// The checks and the insert share one hold of the lock, so of two starts
+    /// with the same plan only one can have the memory.
+    pub(crate) fn claim_memory(
+        &self,
+        want: &BTreeMap<DeviceSlot, u64>,
+        snapshot: &DeviceSnapshot,
+        victims: &[SmolStr],
+    ) -> Option<Claim> {
+        let name = &self.init.identity.name;
+        let svc = self.current_svc();
+        let mut table = self.deps.allocations.lock();
+        let candidates = eviction_candidates(name, &self.deps, &table, Duration::ZERO);
+        let mut leaving = Vec::new();
+        for victim in victims.iter().filter(|victim| table.contains_key(*victim)) {
+            let candidate = candidates.iter().find(|c| c.name == *victim)?;
+            if !self.may_evict(candidate, &svc) {
+                return None;
+            }
+            let handle = self.deps.registry.get(victim)?;
+            let notice = handle.announce_drain();
+            leaving.push((handle, notice));
+        }
+        let (view, remaining) = after_eviction(snapshot, &table, victims);
+        ananke_allocator::can_fit(want, &view, &remaining, Some(name)).ok()?;
+        let covered = hand_over(&mut table, victims, name, want);
+        for (victim, _) in &leaving {
+            if let Some(covered) = covered.get(&victim.name) {
+                victim.note_handed_over(covered);
+            }
+        }
+        Some(Claim { view, leaving })
+    }
+
+    /// Whether this start may drain `candidate`; see the module docs for why
+    /// rank alone does not decide it.
+    fn may_evict(&self, candidate: &EvictionCandidate, svc: &ServiceConfig) -> bool {
+        candidate.is_evictable_by(svc.priority, svc.lifecycle)
+            && !self.is_making_room(&candidate.name)
+    }
+
+    /// Whether `name`, which has a pledge, is a start waiting for its victims.
+    fn is_making_room(&self, name: &SmolStr) -> bool {
+        self.deps
+            .registry
+            .get(name)
+            .is_some_and(|handle| handle.peek_state() == ServiceState::Idle)
+    }
+
+    /// Whom this start could evict once the evictions under way are over: a
+    /// start that is making room can be stopped by then, and whatever is
+    /// leaving is gone. `None` if nobody is making room whom it may wait for.
+    ///
+    /// Such a wait has no time limit, so it is only worth it if a plan with
+    /// these candidates succeeds.
+    fn evictable_later(
+        &self,
+        candidates: &[EvictionCandidate],
+        svc: &ServiceConfig,
+    ) -> Option<Vec<EvictionCandidate>> {
+        let waits_for =
+            |c: &EvictionCandidate| c.priority <= svc.priority && self.is_making_room(&c.name);
+        candidates.iter().find(|c| waits_for(c))?;
+        let later = candidates.iter().filter_map(|c| {
+            let mut later = c.clone();
+            if self.is_leaving(&c.name) {
+                later.idle = true;
+                later.lifecycle = Lifecycle::OnDemand;
+            } else if waits_for(c) {
+                later.idle = true;
+            } else if !self.may_evict(c, svc) {
+                return None;
+            }
+            Some(later)
+        });
+        Some(later.collect())
+    }
+
+    /// Whether a start placed by the packer could fit once the evictions under
+    /// way are over.
+    fn eviction_helps(
+        &mut self,
+        snap: &DeviceSnapshot,
+        table: &AllocationTable,
+        candidates: &[EvictionCandidate],
+        svc: &ServiceConfig,
+    ) -> bool {
+        self.evictable_later(candidates, svc).is_some_and(|later| {
+            plan_eviction(snap, table, &later, svc, |s, t| self.try_pack(s, t)).is_ok()
+        })
+    }
+
+    /// Work out a reservation that fits `snap` and `table` as they are.
+    fn try_pack(
+        &mut self,
+        snap: &DeviceSnapshot,
+        table: &AllocationTable,
+    ) -> Result<BTreeMap<DeviceSlot, u64>, ReservationFailure> {
+        let want = self.compute_reservation_map(snap, table)?;
+        ananke_allocator::can_fit(&want, snap, table, Some(&self.init.identity.name)).map_err(
+            |err| {
+                ReservationFailure::PackFailed(
+                    ananke_allocator::placement::PackError::WeightsDoNotFit {
+                        shortfalls: vec![ananke_allocator::placement::DeviceShortfall {
+                            device: ananke_devices::DeviceId::from_slot(&err.slot),
+                            requested_bytes: err.needed_bytes,
+                            available_bytes: err.available_bytes,
+                        }],
+                    },
+                )
+            },
+        )?;
+        Ok(want)
+    }
+
     /// Pack failed against the current allocation table. Walk evictable peers
     /// in least-recently-used order (oldest activity first), adding one at
     /// a time until a strict pack succeeds with bounded reclaim credit. The
     /// minimum number of LRU-first peers we need to drain, no more — a busy
     /// service whose cold peers already cover the demand never gets touched.
+    /// Returns the reservation and the victims it depends on, none of which
+    /// has been told to leave yet.
     ///
     /// Choosing LRU over "single biggest victim" is deliberate: among idle
     /// peers the disruption cost is near-zero (no one is using them), so
@@ -113,12 +261,13 @@ impl RunLoop {
         RetryPackFailure,
     > {
         let candidates = self.collect_eviction_candidates().await;
-        let my_priority = self.current_svc().priority;
-        let my_lifecycle = self.current_svc().lifecycle;
+        let svc = self.current_svc();
+        let my_priority = svc.priority;
 
         let ranked: Vec<_> = candidates
             .iter()
-            .filter(|candidate| candidate.is_evictable_by(my_priority, my_lifecycle))
+            .filter(|candidate| self.may_evict(candidate, &svc))
+            .cloned()
             .collect();
 
         if ranked.is_empty() {
@@ -130,9 +279,12 @@ impl RunLoop {
             //     can skip expensive retries while they're all still busy).
             //   - all peers are higher priority, or there are none → hard
             //     reject with the pack reason.
+            // A start that is making room is busy only if waiting can help.
+            let eviction_helps = self.eviction_helps(snap, table, &candidates, &svc);
             let busy_peers: Vec<smol_str::SmolStr> = candidates
                 .iter()
                 .filter(|c| !c.idle && c.priority <= my_priority)
+                .filter(|c| eviction_helps || !self.is_making_room(&c.name))
                 .map(|c| c.name.clone())
                 .collect();
             let _ = self.packed_for_spawn.take();
@@ -159,33 +311,25 @@ impl RunLoop {
             return Err(RetryPackFailure::NotPossible(reason));
         }
 
-        let svc = self.current_svc();
-        let plan = plan_eviction(
-            snap,
-            table,
-            &candidates,
-            &svc,
-            |post_snapshot, remaining| {
-                let want = self.compute_reservation_map(post_snapshot, remaining)?;
-                ananke_allocator::can_fit(&want, post_snapshot, remaining, Some(&svc.name))
-                    .map_err(|err| {
-                        ReservationFailure::PackFailed(
-                            ananke_allocator::placement::PackError::WeightsDoNotFit {
-                                shortfalls: vec![ananke_allocator::placement::DeviceShortfall {
-                                    device: ananke_devices::DeviceId::from_slot(&err.slot),
-                                    requested_bytes: err.needed_bytes,
-                                    available_bytes: err.available_bytes,
-                                }],
-                            },
-                        )
-                    })?;
-                Ok::<_, ReservationFailure>(want)
-            },
-        );
+        let plan = plan_eviction(snap, table, &ranked, &svc, |s, t| self.try_pack(s, t));
         let (want, victims) = match plan {
             Ok(plan) => plan,
             Err(err) => {
+                let eviction_helps = self.eviction_helps(snap, table, &candidates, &svc);
                 let _ = self.packed_for_spawn.take();
+                if eviction_helps {
+                    // Any other peer that stands in the way is watched along
+                    // with the start that is making room, or the wait would
+                    // seem to be for the eviction alone.
+                    let busy_peers: Vec<_> = candidates
+                        .iter()
+                        .filter(|c| !c.idle && c.priority <= my_priority)
+                        .filter(|c| !self.may_evict(c, &svc))
+                        .map(|c| c.name.clone())
+                        .collect();
+                    info!(service = %svc.name, ?busy_peers, "waiting for a start that is making room");
+                    return Err(RetryPackFailure::WaitForBusy { busy_peers });
+                }
                 let reason = err.message();
                 warn!(service = %svc.name, %reason, "eviction cannot provide enough capacity");
                 return Err(RetryPackFailure::NotPossible(reason));
@@ -199,18 +343,12 @@ impl RunLoop {
             evictable_considered = ranked.len(),
             "eviction planned (LRU-first minimum victim set)"
         );
-        for victim in &victims {
-            if let Some(handle) = self.deps.registry.get(victim) {
-                handle
-                    .begin_drain(crate::drain::DrainReason::Eviction)
-                    .await;
-            }
-        }
         Ok((want, victims))
     }
 
-    /// Try to make room by draining lower-priority services, then re-check
-    /// `can_fit`. `Ok(())` means the caller can proceed to reserve;
+    /// Pick services to drain so that a reservation of fixed shape fits.
+    /// `Ok` carries them, none told to leave yet, and the devices they were
+    /// picked against;
     /// `Err(RetryPackFailure::WaitForBusy)` means eviction couldn't pick a
     /// victim right now but a busy same-or-lower-priority peer exists, so
     /// the caller should queue and retry; `Err(RetryPackFailure::NotPossible)`
@@ -220,7 +358,7 @@ impl RunLoop {
         want: &std::collections::BTreeMap<ananke_config::DeviceSlot, u64>,
         nofit: &ananke_allocator::NoFit,
         source: EnsureSource,
-    ) -> Result<(), RetryPackFailure> {
+    ) -> Result<(Vec<SmolStr>, DeviceSnapshot), RetryPackFailure> {
         // Matching the check in `handle_idle_ensure` and
         // `retry_queued_ensure`: a background-watcher-driven persistent
         // ensure yields when a non-persistent peer is actively loading or
@@ -240,6 +378,7 @@ impl RunLoop {
         let snapshot = self.deps.snapshot.read().clone();
         let svc = self.current_svc();
         let mut ranked = candidates.clone();
+        ranked.retain(|candidate| self.may_evict(candidate, &svc));
         ranked.sort_by(|a, b| {
             b.idle
                 .cmp(&a.idle)
@@ -248,7 +387,7 @@ impl RunLoop {
         });
         let plan = plan_fixed_eviction(&snapshot, &reservations_now, &ranked, &svc, want);
         let to_evict = match plan {
-            Ok(victims) if victims.is_empty() => return Ok(()),
+            Ok(victims) if victims.is_empty() => return Ok((victims, snapshot)),
             Ok(victims) => victims,
             Err(_) => Vec::new(),
         };
@@ -257,9 +396,15 @@ impl RunLoop {
             // Same distinction as `retry_pack_with_eviction`: is there a busy
             // peer we could evict once it idles, or are we genuinely stuck?
             let my_priority = self.current_svc().priority;
+            let eviction_helps = self
+                .evictable_later(&candidates, &svc)
+                .is_some_and(|later| {
+                    plan_fixed_eviction(&snapshot, &reservations_now, &later, &svc, want).is_ok()
+                });
             let busy_peers: Vec<smol_str::SmolStr> = candidates
                 .iter()
                 .filter(|c| !c.idle && c.priority <= my_priority)
+                .filter(|c| eviction_helps || !self.is_making_room(&c.name))
                 .map(|c| c.name.clone())
                 .collect();
             let _ = self.packed_for_spawn.take();
@@ -291,31 +436,7 @@ impl RunLoop {
             victims = ?to_evict,
             "eviction planned (fit feasible after drain)"
         );
-        for victim in &to_evict {
-            if let Some(handle) = self.deps.registry.get(victim) {
-                handle
-                    .begin_drain(crate::drain::DrainReason::Eviction)
-                    .await;
-            }
-        }
-
-        // Drain acknowledgements can remove victim rows before the device snapshot refreshes.
-        // Keep credit tied to the original snapshot, but recheck competing pledges.
-        let current_table = self.deps.allocations.lock().clone();
-        if let Err(again) = revalidate_eviction(
-            &snapshot,
-            &reservations_now,
-            &current_table,
-            &to_evict,
-            want,
-            Some(&self.init.identity.name),
-        ) {
-            let _ = self.packed_for_spawn.take();
-            return Err(RetryPackFailure::NotPossible(format!(
-                "eviction insufficient: {again}"
-            )));
-        }
-        Ok(())
+        Ok((to_evict, snapshot))
     }
 
     /// Enumerate every other service that currently holds a VRAM reservation
@@ -377,18 +498,44 @@ impl RunLoop {
 
     /// True if a named peer is currently "still busy" for the purpose of
     /// the queued-ensure retry precheck. A peer counts as busy when it
-    /// has in-flight work OR is in `Starting` (loading, not yet eligible
-    /// for eviction). Without the `Starting`-aware branch the 250 ms tick
+    /// has in-flight work, is making room for its own start, or is in
+    /// `Starting` (loading, not yet eligible for eviction) unless this
+    /// service outranks it. Without the state-aware branches the 250 ms tick
     /// would re-run the full estimator + packer every tick while a peer
     /// loads, because `inflight == 0` during startup.
     pub(crate) fn peer_still_busy_for_precheck(&self, name: &smol_str::SmolStr) -> bool {
         if self.deps.inflight.current(name) > 0 {
             return true;
         }
+        match self.deps.registry.get(name).map(|h| h.peek_state()) {
+            Some(ServiceState::Starting) => !self.outranks(name),
+            Some(ServiceState::Idle) => self.has_claim(name),
+            _ => false,
+        }
+    }
+
+    /// Whether `name` has pledged memory and waits for its victims to leave
+    /// it. Takes the table lock, unlike [`Self::is_making_room`].
+    pub(crate) fn has_claim(&self, name: &SmolStr) -> bool {
+        self.is_making_room(name) && self.deps.allocations.lock().contains_key(name)
+    }
+
+    /// Whether `name` has been told to stop and has not finished.
+    pub(crate) fn is_leaving(&self, name: &SmolStr) -> bool {
         self.deps
             .registry
-            .get(name.as_str())
-            .map(|h| matches!(h.peek_state(), ServiceState::Starting))
-            .unwrap_or(false)
+            .get(name)
+            .is_some_and(|handle| handle.is_draining())
+    }
+
+    /// Whether this service has a strictly higher priority than `peer`.
+    fn outranks(&self, peer: &SmolStr) -> bool {
+        let effective = self.deps.config.effective();
+        let peer_priority = effective
+            .services
+            .iter()
+            .find(|svc| svc.name == *peer)
+            .map_or(DEFAULT_SERVICE_PRIORITY, |svc| svc.priority);
+        self.current_svc().priority > peer_priority
     }
 }
