@@ -31,7 +31,7 @@
 //! correction rather than threading placement into the estimator.
 //!
 //! Every constant below comes from `tuning.json` and carries its evidence in
-//! its own doc comment. `docs/memory-model.md` is the model these functions
+//! its own doc comment. `docs/explanation/memory-model.md` describes the model they
 //! implement, and `calibration/README.md` is how to re-derive it.
 
 use ananke_gguf::{Architecture, GgufSummary, keys};

@@ -1,82 +1,51 @@
 # The memory model
 
-What ananke predicts a llama.cpp service will hold, and how each term was arrived at. The code is `crates/estimate/`; this is the model those functions implement.
+Before ananke starts a GGUF model, it predicts how much memory llama-server will take on each GPU and on the host. The prediction becomes the service's reservation, which decides where the model goes and [what has to be evicted](eviction.md) for it. This page explains what the prediction consists of. The code is in [`crates/estimate`](../../crates/estimate/).
 
-The tuned constants themselves live in `crates/tuning/tuning.json`, each with its own evidence attached. [`calibration/README.md`](../calibration/README.md) is how to re-derive them.
+Some of it is arithmetic: the file says exactly how big the weights are. The rest is modelled, with constants fitted to measurements of real llama-server processes. [The calibration guide](../../calibration/README.md) describes how those are made, and how to measure a new architecture.
 
-## The compute buffer
+## On the GPU
 
-Per-device graph memory, beyond weights and KV. One fitted linear model covers every architecture: `crates/estimate/src/compute_model.rs` evaluates it, its design columns dimensionally normalised so architectures of different width share coefficients, and `tuning.json`'s `compute_model` section carries one coefficient set per (runtime, split, architecture, variant). `compute_buffer::per_device_for` adds the head card's extra on top and the unfused-attention score matrix where flash attention is off.
+- **Weights.** The size of the tensors, read from the file. llama.cpp keeps the token embeddings in host memory, so they do not count here.
+- **KV cache.** What the model remembers of a conversation. It grows with `context`, and `cache_type_k` and `cache_type_v` make it smaller. The formula depends on the architecture: sliding-window models keep less for some layers, and recurrent ones have a state of fixed size.
+- **Compute buffer.** Working memory for the calculation itself. One fitted model covers every architecture, with its own coefficients for each combination of runtime, split mode, and architecture. An architecture that nobody has measured uses pooled ones. The first GPU holds a little more than the others. Without `flash_attn`, there is also a table of attention scores to make room for.
+- **Vision projector**, if the service has an `mmproj`.
+- **Speculative decoding**, [below](#speculative-decoding).
+- **A margin of one layer** on each GPU, because llama.cpp cannot always split a model exactly where ananke planned.
 
-Adding an architecture therefore does not mean writing a curve. Measure it into the dataset and re-run the campaign's `fit`; the coefficients follow. [`calibration/README.md`](../calibration/README.md) is that loop. An architecture nobody has measured falls to the pooled default, which is what the `coverage` gate is for.
+## On the host
 
-Two things worth knowing before measuring one:
+A service uses host memory even if the whole model is on the GPU:
 
-- Read the residual as `used - gpu_weights - kv_total`, where `gpu_weights` excludes the token-embedding table — llama.cpp keeps it on the CPU. A residual that trends with context means `kv_per_token` is wrong, not the compute model.
-- Most architectures' compute buffers are near-independent of `--ubatch-size`, but a minority scale with it: a sparse-attention indexer scores every one of the `ubatch` query tokens against the whole context, so its residual goes as `ubatch x context`. Sweep a second ubatch before trusting an extrapolation.
+- **Buffers for the GPU to read.** llama.cpp keeps the inputs of each batch in host memory that is pinned, which means that it cannot be swapped out. They grow with the batch size and the context.
+- **The process.** The CUDA runtime, the tokenizer, and other bookkeeping, at a few hundred MiB. It grows with the number of layers and of visible GPUs, and is larger for mixture-of-experts models.
+- **The prompt cache.** llama-server keeps the state of earlier conversations, so that it can continue them quickly. `cache_ram_mb` limits it, and is 8 GiB by default. Nothing is allocated at first, but ananke reserves the whole limit, because the cache fills up with use. There are smaller allowances for requests that run in parallel and for the checkpoints llama-server keeps.
+- **Weights and KV cache for layers that are not on the GPU.** With [expert offload](../how-to/moe-offload.md), this is most of the model.
 
-## Host-side memory
+mainline llama.cpp and ik_llama.cpp size several of these differently, so each has its own rules and constants.
 
-The curve above is VRAM. The host side is modelled separately in `crates/estimate/src/host_buffer.rs`, and the two are not interchangeable: the `Cpu` slot must never be charged `Estimate::buffers.compute_mb`, which describes a device and was never measured against a host backend.
+## Speculative decoding
 
-What llama-server actually holds in host RAM, beyond weights and the CPU's KV share:
+With `spec_type = "draft-mtp"`, llama.cpp predicts several tokens at once with an extra part of the model. What that costs depends on where the part is:
 
-- **The pinned graph arena.** ggml pins every graph *input* tensor to the CPU backend, and when a GPU is present that backend's buffer type is swapped for the device's host buffer type — `cudaMallocHost`, page-locked and unswappable. llama.cpp logs it as `CUDA_Host compute buffer size`, not `CPU`. Three measured components, all scaling with the batch: the KQ mask at `n_kv × min(context, ubatch) × (fa ? 2 : 4)`, a second window-sized mask on an interleaved-SWA model (sized `n_swa + n_tokens`, not the window alone), and two `n_embd × n_tokens` f32 hidden-state inputs. That last term is easy to miss and *dominates at short contexts* — the token embeddings stay on the CPU backend, so the embedding lookup and the split-boundary copy both land here.
-- **The process baseline.** CUDA runtime host allocations, tokenizer, sampler state, graph metadata. Measured at `112 MiB + 3.4 MiB × n_layer` against *serving* processes (an idle one reads ~26 MiB lower) across three models; the layer count predicts it better than the hidden size does.
-- **The prompt cache.** `-cram`, default 8192 MiB of serialized evicted prompts. ananke passes the flag explicitly so the reservation and the runtime's cap are the same number.
+- **Inside the model file**, as in Qwen 3.6. The weights are loaded either way. It adds a second, small KV cache that is always `f16`, whatever the cache types are, and a compute buffer.
+- **In a file of its own**, set with `draft_model`, as for Gemma 4. It uses the main model's KV cache, so it adds only its weights and a compute buffer.
 
-The two runtimes size the arena by **different rules**, so calibrate each:
+ananke does not model speculative decoding in ik_llama.cpp. A service that uses it there takes more memory than it reserves, so leave room with `gpu_headroom_mb`.
 
-| | mainline | ik_llama |
-|---|---|---|
-| mask width | `ctx / parallel`, padded | `ctx` — `-np` does not divide it |
-| SWA second mask | window-sized (`n_swa + n_tokens`) | full context |
-| MLA | half-width mask (`deepseek4`; `deepseek2` unmeasured) | — |
-| sparse-attention indexer | one extra mask (`glm-dsa`) | two extra, keyed on `-dsa` |
-| hidden-state buffers | two `n_embd x n_tokens` f32 | one |
-| extra GPU, layer-split | +24 MiB | none |
-| CPU-resident MoE ops | — | 81-161 KiB/token, only below `n_tokens x n_used >= 32 x n_expert` |
+With `parallel` above 1, the context is shared between that many requests unless `kv_unified` is set, so each gets `context / parallel` tokens.
 
-Same model and flags at ctx 32768 / ub 512: mainline 18 MiB, ik 37 MiB.
+## Learning from each run
 
-Calibrate along **two** axes, not one. The obvious sweep is context × batch; the one that is easy to forget is **how much of the model is on the GPU**, and a `-ngl 99`-only sweep measures the regime where the host side matters least. The arena turns out to be offload-independent (18.01 MiB at `-ngl 99`, `-ngl 18`, and `-ngl 0` alike) and the host side grows through the CPU's KV share instead — but that is a finding, not an assumption to start from. A service with no GPU visible at all is different again: nothing is pinned, and the CPU compute buffer swells to hold the op intermediates a GPU run offloads to the device (measured 88 MiB against 18).
+Even a good model is off for some services, so ananke compares each prediction with what the service really used at its peak. It keeps one correction for VRAM and one for host memory, and applies them after three runs. A correction can lower a reservation by a fifth or raise it by half, and no more. If one stays far from the prediction, ananke logs a warning about estimator drift.
 
-Sweep *real* hybrids, not a small model pushed to the CPU with `-ngl`. Expert offload (`--n-cpu-moe`) is a different mechanism, and a mixture of experts has a much larger process baseline than its layer count suggests — a 41-layer MoE was measured holding more than a 65-layer dense model, which is why the baseline carries a flat MoE allowance. Note that Laguna and other ik_llama-only architectures cannot be measured with a mainline build at all; keep the fork constant across a sweep or the fork's own differences will be read as model differences.
+The corrections are lost when the daemon restarts. They do not apply to a service with a `placement_override` or an `allocation`, because there is no prediction to correct.
 
-**Measure both forks before trusting a host model.** Qwen3.6-35B-A3B under `--n-cpu-moe 40`, one GPU, no `--no-mmap` on either:
+Measuring host memory takes some care. llama.cpp maps the model file into memory, so tools such as `top` count the whole file, although the kernel can drop those pages at any time. ananke counts only what the process has really allocated. ik_llama.cpp sometimes reads the weights into memory of its own instead of mapping them, and nothing in the settings says so. ananke recognises this from the measurement.
 
-| runtime | load log | owned (anon+shmem) | mapped (`RssFile`) |
-|---|---|---|---|
-| mainline | `CPU_Mapped model buffer size = 24771` | 465 MiB | 24935 MiB |
-| ik_llama | `CPU buffer size` | 23759 MiB | 164 MiB |
+## When the prediction is wrong
 
-Nothing in the configuration distinguishes those runs, yet the same bytes land in different counters. The divergence is specific to the expert-offload path — at `-ngl 0` the same ik build maps normally, and honours `--no-mmap` when given it — so it cannot be predicted from flags at all. That is why `RollingBase::host_peak` decides from the measured `RssFile` rather than from `mmap`/`-rtr`: inferring from flags takes ik's 62.3 GiB owned against a 6.6 GiB base, a ratio of 9 clamped to 1.5, and over-reserves a host slot tens of GiB wide by half. Mainline's `RssFile` came to the host weight total plus ~150-230 MiB of shared libraries in every configuration tried, which is what makes it a usable discriminator.
-
-**Aim for reachability, not closeness.** Where a term cannot be predicted well — the process baseline varies 400-546 MiB across three MoEs that all have 256 experts, with layer count running the wrong way — pick the constant so that every known model lands inside the rolling correction's `[0.8, 1.5]` clamp of reality. That band is the whole distance the correction can travel, so a "closer" constant that pushes one model outside it is strictly worse: no amount of observation can bring that service back.
-
-The arena's *shape* is read from llama.cpp's graph construction; the baseline is a fit. Calibrate the baseline against a process that has **served a request** — measuring at idle understates it by ~26 MiB of first-use scratch. Recent builds also print a `memory breakdown` table splitting each device into model / context / compute, which is easier to read than the individual buffer lines. To re-check either:
-
-```bash
-# One run per (context, ubatch) point. Read the arena from the load log —
-# note -lv 5, without which recent builds omit the buffer lines entirely:
-llama-server -m <model> -c <ctx> -ub <ub> -ngl 99 -fa on -lv 5 2>&1 \
-  | grep "CUDA_Host compute buffer size"
-# and the host footprint from /proc once it is serving:
-grep -E "^(RssAnon|RssShmem|RssFile|VmRSS):" /proc/<pid>/status
-```
-
-**Read `RssAnon + RssShmem`, not `RssAnon`.** `cudaMallocHost` is accounted as *shmem*: growing the arena from 18 MiB to 72 MiB moves `RssShmem` by exactly that and leaves `RssAnon` flat. And **not `VmRSS`** — `RssFile` is the mapped GGUF, which llama.cpp maps with `MAP_POPULATE` and then unmaps only outside the host-resident tensor span, so a hybrid run leaves nearly the whole file resident as clean, reclaimable pages. That is what `crates/supervise/src/rolling.rs` compares against a weights-excluded base.
-
-Two gotchas. `ik_llama`'s `-rtr` forces `--no-mmap`, so a repacked model's weights are anonymous and *do* appear in the owned figure. And the prompt cache allocates nothing at load — `-cram 0` and `-cram 4096` measure identically on a fresh server — so it is reserved but deliberately kept out of the rolling correction's base, or every observation would read as a large over-reservation.
-
-## Multi-token prediction (MTP / NextN) overhead
-
-When a service sets `spec_type = "draft-mtp"`, llama.cpp enables multi-token-prediction speculative decoding. For models that ship an embedded MTP head (`{arch}.nextn_predict_layers > 0` — e.g. Qwen 3.6's `qwen35` and `qwen35moe`), this needs *no separate draft model*: llama.cpp creates a second context against the same target model whose KV cache covers only the trailing `nextn_predict_layers` block(s) — the dense-attention MTP head — using the draft cache types (f16 by default, independent of `--cache-type-*`). No extra weights load, because the nextn-layer tensors are resident regardless.
-
-`crates/estimate/src/mtp.rs` models this as `nextn × head_count_kv × (key_length + value_length) × 2 (f16) × context` for the KV term, plus a roughly constant `MTP_COMPUTE_MIB` compute buffer. The estimator computes it once in `estimate_with_summary` (architecture-independent — it reads the metadata directly), stores it on `Estimate::mtp.bytes`, and the packer reserves it as a single lump on the primary GPU (`Packer::seed_mtp_overhead`). The compute constant is calibrated against llama.cpp's own `[spec] estimated memory usage of MTP context is N MiB` log line; re-derive it the same way (run `llama-server … --spec-type draft-mtp`, read the figure, subtract the modelled KV) if a new MTP arch lands with a materially different curve.
-
-Some families ship the MTP head as a **separate draft GGUF** instead of embedding it (e.g. Gemma 4's `gemma4-assistant`, a 4-block model loaded via `-md`). Set `draft_model = "…/mtp-head.gguf"` alongside `spec_type = "draft-mtp"`; the validator requires `spec_type` whenever `draft_model` is set, and the estimator reads the draft file in `estimate_with_summary` and passes its summary to `mtp_overhead_bytes`. The draft's attention layers *share the target model's KV cache* (the load log shows `llama_kv_cache: layer 3: sharing with layer 59`), so there is no context-scaling KV term — the overhead is just the draft's GPU-resident weights (everything but the CPU-side `token_embd.weight`) plus a small `DRAFT_MODEL_COMPUTE_MIB` buffer. That constant is calibrated against the production 2×3090 Gemma 4 run: the estimator landed within ~10 MiB of the measured 40858 MiB peak. Because the cache keys on the `model` and `mmproj` paths but not the draft path, `draft_model` is folded into `EstimatorInputs::config_fingerprint` so swapping the draft GGUF invalidates a stale estimate.
-
-The above is mainline's MTP. The estimator does not model ik_llama's: it sets speculation only from `spec_type = "draft-mtp"`, and ik takes `mtp:n_max=4,p_min=0.5`, so an ik service running MTP is reserved as though it were not. One ik-specific behaviour is modelled — `drop_mtp_head_blocks` subtracts an embedded head's trailing blocks, which ik does not load. ik added separate-draft MTP for DeepSeek 4 in [ik_llama#2216](https://github.com/ikawrakow/ik_llama.cpp/pull/2216) on 2026-08-01; measure one before running it.
-
-MTP composes with `parallel > 1` and `mmproj` — both are supported by current llama.cpp, including image inference, so there is deliberately no validator rejection of those combinations. Note that `parallel > 1` with a non-unified KV splits the `-c` budget across slots, so each request's effective context is `context / parallel`; raise `context` if every slot needs the full window.
+- Set `context`. Without it, ananke assumes 4096 tokens, but llama-server chooses its own size.
+- To leave more room on the GPUs, raise [`devices.gpu_headroom_mb`](../reference/services.md#devices).
+- To replace only the compute buffer, set [`estimation.compute_buffer_mb`](../reference/llama-cpp.md#estimation).
+- To replace the whole prediction, set `devices.placement_override`.

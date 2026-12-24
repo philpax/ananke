@@ -2,6 +2,11 @@
 //! generation-stall, and spec-collapse signals and returning a human-readable
 //! detail string when one should fire. The actual restart/disable action
 //! lives in [`crate::auto_restart`].
+//!
+//! Two rules hold for every watchdog. It may not fire on a healthy service:
+//! its thresholds are checked against recorded traffic that contains both the
+//! failure and normal operation. And it judges the current run only, so what an
+//! earlier process did never counts against a fresh one.
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 use std::time::Duration;

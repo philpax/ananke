@@ -15,7 +15,7 @@ This is where those constants come from: measurements of real `llama-server` pro
 | `crates/measure/` | the harness, and the `probe` diagnostic for what a single sample cannot separate |
 | `crates/calibrate/` | the campaign driver, the derivers, and the reports that say whether to ship |
 
-The tools are Rust crates, not scripts: `ananke-measure` runs a cell, `ananke-calibrate` plans the campaign and derives the constants. This page is the workflow. The memory model those constants belong to is [`../docs/memory-model.md`](../docs/memory-model.md).
+The tools are Rust crates, not scripts: `ananke-measure` runs a cell, `ananke-calibrate` plans the campaign and derives the constants. This page is the workflow. The memory model those constants belong to is [`../docs/explanation/memory-model.md`](../docs/explanation/memory-model.md).
 
 ## The whole loop
 
@@ -151,6 +151,22 @@ One NDJSON object per measurement, in `data/measurements.ndjson`, with the load 
 - **Check the CPU governor.** `powersave` on `acpi-cpufreq` halves CPU-bound throughput; it is recorded in `hardware` for exactly this reason.
 
 See `docs/plan.md` for the complete specification: every constant this campaign derives, the cells that determine it, the analysis protocol, and an explicit list of what it does not establish.
+
+## Checking a model by hand
+
+- **The compute buffer is what is left over**: `used - gpu_weights - kv_total`, where `gpu_weights` leaves out the token embeddings, which llama.cpp keeps on the CPU. If it grows with the context, `kv_per_token` is wrong, not the compute model.
+- **Sweep a second `--ubatch-size`.** Most compute buffers barely depend on it, but a sparse-attention indexer scores every token of the batch against the whole context.
+- **Sweep real hybrids.** `-ngl 99` measures the case where the host matters least, and `--n-cpu-moe` is not the same as a small `-ngl`. With no GPU visible, nothing is pinned, and the CPU compute buffer grows to hold what a GPU would.
+- **Keep the fork constant across a sweep**, or its differences read as differences between models. With expert offload, mainline maps the weights (`RssFile`) and ik_llama can read them into anonymous memory, on the same flags. `-rtr` also forces `--no-mmap`.
+- **Serve a request before reading the host baseline.** An idle process reads about 26 MiB low.
+- **Aim for a constant that every model can reach, not the closest one.** The rolling correction can move a prediction by 0.8 to 1.5 times. A constant that is closer on average but leaves one model outside that band is worse, because no observation can bring it back.
+
+The arena is in the load log, with `-lv 5`, and the host footprint is in `/proc` while the server runs:
+
+```sh
+llama-server -m <model> -c <ctx> -ub <ub> -ngl 99 -fa on -lv 5 2>&1 | grep "CUDA_Host compute buffer size"
+grep -E "^(RssAnon|RssShmem|RssFile):" /proc/<pid>/status
+```
 
 ## Architectures this campaign cannot calibrate
 

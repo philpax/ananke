@@ -1,127 +1,63 @@
 # Auto-restart
 
-ananke supervises long-lived inference servers. A crashed child is handled by the crash path: the process exits, the supervisor notices, and the service is respawned. The auto-restart triggers handle the remaining cases, where the process stays alive but stops serving correctly.
+A model server that crashes is easy to handle: the process ends, and ananke starts it again when it is next needed. It is harder when the process stays alive but stops working. ananke has watchdogs for that. They are on by default, and [Auto-restart settings](../reference/auto-restart.md) configures them.
 
-This document describes each trigger, the failure class it detects, and the guardrails that bound restart frequency. The field-by-field configuration reference is in [configuration.md](configuration.md#auto-restart). The incidents that led to each trigger are listed in the [appendix](#appendix-incident-history).
+## What can go wrong
 
-## Failure classes
+A server that is still running can fail in three ways:
 
-A degraded inference server fails in one of three ways:
+1. **Requests fail.** Each one gets an HTTP 5xx status.
+2. **Requests hang.** The server accepts them and never answers, so there is no status to look at.
+3. **Requests return garbage.** The status is 200 and the tokens arrive at normal speed, but they mean nothing.
 
-1. **Requests error.** Every request returns HTTP 5xx. Detectable from status codes.
-2. **Requests hang.** The server accepts work but never produces tokens. No status codes are recorded, because no request completes.
-3. **Requests return garbage.** Tokens flow, HTTP returns 200, and the output is incorrect. Status codes, completion, and throughput all look normal.
+No single check finds all three, so there is a watchdog for each kind of evidence.
 
-Each trigger covers part of this space.
+| Watchdog | Finds | Needs | Runs on |
+| --- | --- | --- | --- |
+| `error_rate` | Failing requests | HTTP status codes | Every service |
+| `ttft_stall` | Hanging streaming requests | A streaming response | Every service |
+| `generation_stall` | Hanging requests of any kind | llama.cpp's `/metrics` counters | `llama-cpp` services, and `command` services that turn it on |
+| `spec_collapse` | Garbage | llama.cpp's draft counts | `llama-cpp` services with `spec_type` |
 
-## Triggers
+A `command` service that runs something other than llama.cpp therefore has no watchdog for hanging requests that do not stream, which end only when `max_request_duration` runs out, or for garbage.
 
-When any trigger fires, the service drains (SIGTERM with a grace period, then SIGKILL) and returns to `Idle`. The normal ensure path respawns it: on the next request for an on-demand service, or within a few seconds for a persistent one.
+## The watchdogs
 
-### error_rate
+**`error_rate`** acts when half of the recent requests failed. It needs at least 20 requests, because two failures out of two say little. Statuses of 4xx do not count unless you ask for them, as they usually mean that the client made a mistake. It counts only requests to `/v1/chat/completions` and `/v1/completions`.
 
-Polls the per-request metrics recorded by the proxy. Fires when the error ratio in the recent window reaches `max_error_rate` and the window contains at least `min_requests` requests.
+**`ttft_stall`** acts when streaming requests are waiting and the whole service has sent nothing for 5 minutes. A request that queues behind another does not set it off, because the other one is producing output. It watches requests that come through the OpenAI API, not those sent to the service's own port.
 
-Detects failure class 1. The `min_requests` floor exists because a ratio over few requests is not meaningful; two failures out of two requests should not restart a service. By default only 5xx statuses count, since a 4xx normally indicates a client error. `error_statuses = "4xx+5xx"` counts both.
+**`generation_stall`** acts when requests are in flight and llama.cpp's own counts of processed and generated tokens have not moved for 5 minutes. This also covers requests that do not stream, where ananke sees nothing until the whole answer is ready.
 
-Limitation: only requests that complete with an error status are visible to it.
+**`spec_collapse`** uses speculative decoding as a test of correctness. A small draft model proposes tokens, and the main model accepts those it agrees with. A healthy pair agrees often. If the main model's state is corrupted, it rejects everything, while still producing tokens at full speed.
 
-### ttft_stall
+The watchdog acts when a run that used to accept draft tokens accepts none out of at least 200 in the last 2 minutes. It requires earlier acceptance because some workloads never accept any: a strict grammar can reject every draft. It looks for none at all rather than few, because a low rate can be normal for difficult text. It counts tokens and not requests, because garbage tends to come in long answers that arrive slowly.
 
-Watches in-flight streaming requests at the proxy. Fires when no streaming request service-wide has produced a response frame for the timeout (5 minutes by default). A request queued behind a healthy generation does not trip it, because the healthy generation's frames count as service-wide progress.
+llama.cpp normally reports these counts only at the end of a stream, and a client that gives up never gets there. So ananke sets `timings_per_token` on streaming requests to these services, which adds a few hundred bytes to each chunk. A client can send its own value for that field to avoid this.
 
-Detects failure class 2 for streaming traffic. The timeout is deliberately long: healthy prefill produces a first token within seconds, so minutes without any frame indicates a hang rather than load.
+## Periodic restarts
 
-Limitation: non-streaming requests produce no observable frames until the full response body arrives, so it cannot watch them.
+`periodic` is not a watchdog. It restarts a service that has run for a given time, for servers that are known to get worse with age. It is off by default. By default it waits for the next request and restarts then, so that it also works on a service that is never idle. It can also wait for a quiet moment, or restart at once.
 
-### generation_stall
+## Limits
 
-Polls the child's Prometheus `/metrics` progress counters (prompt and predicted tokens). Fires when the counters stay flat for the timeout while at least one request is in flight. On llama-cpp services the daemon passes `--metrics` automatically while this trigger is enabled.
+Restarting a service unloads a model, so ananke avoids doing it by mistake or in a loop.
 
-Detects failure class 2 for non-streaming traffic. Healthy prefill and decode both advance the counters every batch, so flat counters with requests in flight indicate a hang. An idle service never trips it.
+- A service has to run for 5 minutes before `error_rate`, `generation_stall`, or `spec_collapse` can restart it.
+- A watchdog looks only at the current run, so a fresh process is not blamed for the last one's failures.
+- After 3 watchdog restarts in 30 minutes, the next one disables the service instead, with the reason `auto_restart_loop`. Restarting is evidently not the cure. Enabling the service again resets the count. Periodic restarts do not count.
 
-Limitation: it measures progress, not correctness. A process generating incorrect output at normal speed advances the counters normally.
+## What a restart does
 
-### spec_collapse
+The service stops as it does for an [eviction](eviction.md#what-eviction-does-to-requests), except that after a stall ananke waits only 5 seconds for requests, which are not going to finish. An on-demand service then starts again with the next request, and a persistent one within a few seconds.
 
-Reads the speculative-decoding fields that llama.cpp reports in each response's `timings` object: `draft_n` (tokens proposed by the draft) and `draft_n_accepted` (tokens accepted by the target). The proxy records both per request. Fires when the run has accepted draft tokens at some point and the window then contains drafting requests whose `draft_n` sums to at least `min_draft_tokens` with `draft_n_accepted` summing to zero. Only services with `spec_type` configured run this trigger; other services produce no draft counts, and an explicit per-service enable without `spec_type` is rejected at validation.
+Every restart is logged, sent as an [`auto_restarted` event](../reference/api.md#events), and stored. The service's page in the web dashboard and `anankectl show` list the recent ones, up to 50 for each service. The one that disables a service is logged and stored too, but sends a `state_changed` event instead. The Prometheus counter `ananke_auto_restarts_total` counts them all.
 
-Detects failure class 3. Draft acceptance is usable as a correctness signal because the draft and target score the same context: a working pairing accepts a substantial fraction of drafted tokens on nearly every request, while a target with corrupted inference state (degenerate or NaN logits) rejects every draft token on every request.
+## Where the watchdogs come from
 
-The trip condition is a zero sum rather than a low-acceptance threshold. Individual short generations can accept nothing, so a "low acceptance" threshold would need tuning and could fire on difficult prompts. A zero sum across `min_draft_tokens` drafted tokens does not occur during normal operation of a workload that accepts at all. The floor counts drafted tokens rather than requests: the failure produces long generations that arrive slowly — a request-count floor can never fill its window on that traffic — while each such generation drafts thousands of tokens, so a token floor is typically reached by a single one.
+Each one was added after a failure that the others missed:
 
-The prior-acceptance requirement exists because some workloads never accept: grammar-constrained speculative decoding can reject every draft token on a healthy target, since drafts that violate the grammar fail verification. For such a workload, zero is the baseline rather than a failure, and the trigger stays quiet. The requirement also bounds the cost of any residual false positive to a single restart: a fresh run must demonstrate acceptance before the trigger can arm again, so this trigger alone cannot drive a healthy service to the flap cap.
-
-The window is keyed on request completion time (`timestamp_ms + duration_ms`), not start time. Rows are recorded at completion, and the failure produces long garbage generations; a start-keyed window would age those requests out of the window before they were ever recorded.
-
-Aborted requests need one more provision. llama.cpp normally attaches `timings` only to the final chunk of a stream, and a client that gives up on a garbage generation never receives that chunk — so the daemon injects `timings_per_token` into streamed requests to spec-decoding services, making every chunk carry the cumulative draft counts. The proxy records the last values seen when the stream ends, normally or not. Without this, the exact traffic a wedge produces — long generations cut off by client timeouts — would leave no evidence for the trigger to read.
-
-This injection is visible to clients: every chunk of such a stream carries a `timings` object rather than only the last one, which adds a few hundred bytes per token to the response. A request that sets `timings_per_token` itself keeps its own value, so a client that wants the smaller frames can opt out per request — at the cost of that request being invisible to the trigger if it is aborted. Services without `spec_type`, and non-streaming requests, are untouched.
-
-The trigger is passive: it reads metrics from real traffic and sends no probe requests. A synthetic probe (checking a response for degenerate logprobs) would extend coverage to non-speculative services, but would also reset the idle timeout and consume GPU time. Since this failure class only causes damage while traffic is flowing, and the passive signal is present whenever traffic flows, no probe is implemented.
-
-### periodic
-
-A time-based restart, disabled by default. `interval` sets the maximum run age. Three modes control timing once the interval elapses: `immediate` drains at once, `on-idle` waits until no requests are in flight, and `on-request` (the default) marks the run stale and restarts on the next request, which then blocks on the fresh process.
-
-This trigger detects nothing; it bounds run age for services where slow state degradation is expected. Periodic restarts do not count toward the flap cap.
-
-## Engine coverage
-
-ananke proxies more than llama-server, and the triggers differ in what they assume about the upstream. Three observe only HTTP traffic at the proxy and work with any server; two read llama.cpp-specific surfaces and are gated to services that provide them.
-
-| Trigger | Requires from the upstream | Applies to |
-|---|---|---|
-| `error_rate` | HTTP status codes | any proxied service |
-| `ttft_stall` | a streaming (SSE) response | any proxied service, streaming requests only |
-| `generation_stall` | llama.cpp-compatible Prometheus `/metrics` counters | `llama-cpp` services automatically; `command` services by explicit opt-in |
-| `spec_collapse` | llama.cpp `timings.draft_n` / `draft_n_accepted` response fields | `llama-cpp` services with `spec_type` only |
-| `periodic` | nothing | any service |
-
-The boundaries in detail:
-
-- A `command` service wrapping a non-llama.cpp server (vLLM, TabbyAPI, anything OpenAI-compatible) gets `error_rate`, `ttft_stall`, and `periodic`. That covers failure classes 1 and 2-for-streaming; class 2 for non-streaming traffic and class 3 have no detector on such a service.
-- `generation_stall` on a `command` service is an explicit opt-in for wrapped servers that expose llama.cpp-compatible counters. If the endpoint is missing or unrecognisable, the trigger logs one warning and never fires.
-- `spec_collapse` cannot be enabled outside a `llama-cpp` service with `spec_type`; validation rejects the attempt, since no other configuration produces draft counts. This includes a `command` service wrapping llama-server with speculative decoding — the daemon doesn't manage that server's argv, so it can't establish the preconditions the trigger relies on.
-- The statistical triggers (`error_rate`, `spec_collapse`) are fed by per-request metrics, which the proxy records for `/v1/chat/completions` and `/v1/completions` only. Traffic on other endpoints (embeddings, for example) is forwarded without recording and never feeds them.
-- `ttft_stall` is armed on the OpenAI multiplexer path. Requests sent directly to a service's own proxy port are metered for `error_rate` but not stall-watched.
-
-## Guardrails
-
-Three limits apply to the watchdog triggers:
-
-- **min_uptime** (default 5 minutes). A fresh run must reach this age before the error-rate, generation-stall, or spec-collapse watchdogs may fire. In addition, every watchdog query is scoped to the current run's `run_id`, so a respawned process starts with empty metrics.
-- **max_restarts within flap_window** (default 3 within 30 minutes). Repeated watchdog restarts indicate a fault that restarting does not fix. At the cap, the service is disabled with reason `auto_restart_loop` instead of restarted, and stays disabled until an operator re-enables it. Re-enabling resets the restart budget.
-- **A volume floor on the statistical triggers.** Error-rate has `min_requests`; spec-collapse has `min_draft_tokens`, for the reason given above. Either way, a small amount of traffic is not read as a trend.
-
-The stall triggers use a shortened drain wait. Their premise is that in-flight requests will never complete, so waiting the full `max_request_duration` before SIGTERM would only delay the respawn.
-
-## Observability
-
-Each firing is:
-
-- logged by the daemon (`auto-restart: watchdog firing`, with trigger and detail),
-- published as an `auto_restarted` event, shown in the web UI's events view, and
-- persisted to the daemon's store, capped at the newest 50 entries per service.
-
-Persistence exists because the daemon's event history is in memory, bounded, and lost on restart. The stored history is served in the service detail response (`GET /api/services/{name}`, field `recent_restarts`) and shown on the web UI's service page and in `anankectl show <service>`.
-
-The firing that trips the flap cap is recorded and logged like any other, but broadcasts a state change to `disabled` rather than an `auto_restarted` event, since nothing is restarted.
-
-The Prometheus counter `ananke_auto_restarts_total{service,trigger}` is kept in a separate monotonic tally rather than counted from the stored history, which is capped per service. Counting evictable rows would let a per-trigger count fall, and a falling counter reads to Prometheus as a process restart — turning an eviction into a phantom restart spike on the dashboard.
-
-## Design constraints
-
-Two requirements apply to any new trigger:
-
-1. **No false positives on recorded traffic.** Thresholds are calibrated against captured traffic containing both the target failure and healthy operation. A trigger that can restart a healthy service under load is not accepted.
-2. **Run-scoped evidence.** A trigger evaluates the current process only. Metrics from earlier runs, including the run whose failure caused the current respawn, must not count against a fresh process.
-
-## Appendix: incident history
-
-Each watchdog was added in response to a production incident that the existing triggers did not detect.
-
-- **error_rate**: a gemma-4-31b-it-qat service ran for ~8.5 hours, then wedged its grammar stack and returned HTTP 500 on every request while the process stayed alive. The default thresholds were validated against the captured traffic: the watchdog fires about one minute into the wedge and does not fire during the healthy hours.
-- **ttft_stall**: a recurring zero-token wedge in the same service. Streaming requests were accepted but no frame was ever emitted, so no request completed and no status code was recorded.
-- **generation_stall** (2026-07-11): the same zero-token wedge class reached through non-streaming requests (llama.cpp SWA bug #22450 era), which the TTFT watchdog cannot observe.
-- **spec_collapse** (2026-07-24): one hour into healthy MTP traffic on gemma-4-31b-it-qat, client cancellations racing llama-server's `n_past` rollback path corrupted the shared inference state. Every subsequent decode produced NaN logits; the model emitted the token `<unused49>` for every position of every response at a normal ~36 tok/s with HTTP 200 throughout. Draft acceptance was 60–100% per request before the corruption and exactly zero on every request after it, for 45+ minutes. In the healthy phases of the captured traffic, no window of ten drafting requests ever summed to zero accepted tokens, which is the basis for the zero-sum trip condition. The same incident motivated persisting firings: the generation-stall watchdog had restarted the earlier wedged run at 14:37, and this went unnoticed for two hours because the event was only broadcast on the WebSocket.
+- **`error_rate`**: a Gemma 4 31B service ran for about 8.5 hours, then answered every request with HTTP 500 because its grammar state was stuck. Replayed against that traffic, the defaults act about a minute into the failure, and never during the healthy hours.
+- **`ttft_stall`**: the same service sometimes accepted streaming requests and never sent a token.
+- **`generation_stall`**: the same kind of hang, in July 2026, with requests that did not stream.
+- **`spec_collapse`**: also in July 2026, cancelled requests corrupted llama-server's state after an hour. Every answer was then one token repeated, at a normal 36 tokens per second, for more than 45 minutes. Draft acceptance had been 60 to 100% on each request, and fell to exactly zero.
