@@ -31,8 +31,7 @@ pub struct RawAllocation {
     /// > `min_reserve_gb`. Accepted as `max_vram_gb` for pre-rename configs.
     #[serde(alias = "max_vram_gb")]
     pub max_reserve_gb: Option<f32>,
-    /// `dynamic` only. Balloon resolver grace period: minimum runtime a borrower
-    /// must accumulate before it may be fast-killed.
+    /// `dynamic` only. Accepted, but not used yet.
     #[config_schema(duration, default = crate::docs::DEFAULT_MIN_BORROWER_RUNTIME_MS)]
     pub min_borrower_runtime: Option<String>,
 }
@@ -83,12 +82,12 @@ pub struct DaemonConfig {
     /// honours `openai_api.listen`).
     #[serde(default)]
     pub allow_external_services: bool,
-    /// Inclusive lower bound of the loopback port range handed to llama-server
-    /// children for their private listener.
+    /// Inclusive lower bound of the loopback port range that services' private
+    /// ports come from.
     #[config_schema(default = crate::docs::DEFAULT_PRIVATE_PORT_START)]
     pub private_port_start: Option<u16>,
-    /// Inclusive upper bound of the private-listener port range. Override when
-    /// another process occupies the default window.
+    /// Inclusive upper bound of that range. Move the range when another process uses
+    /// ports in it.
     #[config_schema(default = crate::docs::DEFAULT_PRIVATE_PORT_END)]
     pub private_port_end: Option<u16>,
     /// Default llama-server executable for every llama-cpp service. Overridable
@@ -109,7 +108,9 @@ fn default_shutdown_timeout() -> String {
 #[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DevicesConfig {
-    /// Only probe these GPUs.
+    /// GPU ids that the length of `tensor_split_weights` is checked against. This
+    /// does not limit where services are placed: `devices.gpu_allow` on a service
+    /// does.
     #[serde(default)]
     #[config_schema(doc_default = "all visible GPUs")]
     pub gpu_ids: Option<Vec<u32>>,

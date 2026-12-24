@@ -130,7 +130,7 @@ pub struct RawServiceDevices {
     /// Placement policy (see below).
     pub placement: Option<PlacementPolicy>,
     /// Restrict the service to these GPU ids.
-    #[config_schema(doc_default = "all `[devices]` GPUs")]
+    #[config_schema(doc_default = "all GPUs")]
     pub gpu_allow: Option<Vec<u32>>,
     /// Hand-pin VRAM (MiB) per device slot. Keys: `"cpu"` or `"gpu:N"`. Overrides
     /// the estimator's per-slot distribution. Must be non-empty if present; zero
@@ -159,15 +159,16 @@ pub struct RawServiceDevices {
 #[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawHealth {
-    /// HTTP path to probe for readiness. Set to `""` (empty string) to disable the
-    /// health check entirely - the service transitions to Running immediately after
-    /// spawn, with no readiness probe.
+    /// HTTP path that has to answer with a 2xx status before the service counts as
+    /// running. An empty string disables the check, and the service counts as
+    /// running as soon as it is spawned.
     #[config_schema(default = "/v1/models")]
     pub http: Option<String>,
-    /// Per-probe timeout before a health check fails.
+    /// How long a service may take to pass its first probe. When this runs out, the
+    /// service is stopped and disabled with the reason `health_timeout`.
     #[config_schema(duration, default = crate::docs::DEFAULT_HEALTH_TIMEOUT_MS)]
     pub timeout: Option<String>,
-    /// Cadence between health probes.
+    /// Time between probes. Each probe waits up to 2 seconds for an answer.
     #[config_schema(duration, default = crate::docs::DEFAULT_HEALTH_PROBE_INTERVAL_MS)]
     pub probe_interval: Option<String>,
 }

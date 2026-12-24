@@ -30,9 +30,9 @@ pub struct RawLlamaCppService {
     /// Path to an optional vision projector GGUF. Services with an `mmproj` render
     /// a purple `vision` badge.
     pub mmproj: Option<PathBuf>,
-    /// Context window size. If unset, a warning is logged and the estimator
-    /// defaults to 4096 tokens.
-    #[config_schema(default = 4096, doc_default = "`4096` (estimator default)")]
+    /// Context window in tokens (`-c`). Always set it: when it is unset, the
+    /// estimate assumes 4096 tokens, but llama-server picks its own size.
+    #[config_schema(default = 4096, doc_default = "none (estimated as `4096`)")]
     pub context: Option<u32>,
     /// Number of layers to offload to GPU. Negative or unset offloads all layers.
     /// Must be `0` under `placement = "cpu-only"`.

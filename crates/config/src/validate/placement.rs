@@ -120,9 +120,9 @@ pub struct HealthSettings {
     /// HTTP path to probe for readiness. `None` means no health check —
     /// the service transitions to Running immediately after spawn.
     pub http_path: Option<String>,
-    /// How long a probe may take before it counts as failed.
+    /// How long a starting service has to pass its first probe.
     pub timeout_ms: u64,
-    /// How often the probe runs while the service is up.
+    /// How often the probe runs while the service is starting.
     pub probe_interval_ms: u64,
 }
 

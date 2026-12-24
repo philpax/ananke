@@ -41,8 +41,8 @@ llama_server = "/opt/llama-build/llama-server" # Default binary for every llama-
 | `shutdown_timeout` | duration string | `120s` | Max time to wait for services to drain on daemon shutdown. |
 | `allow_external_management` | bool | `false` | Must be `true` when `management_listen` is non-loopback. The management API is unauthenticated, so only set this on a trusted network. |
 | `allow_external_services` | bool | `false` | Bind per-service reverse proxies on `0.0.0.0` instead of `127.0.0.1`. Controls only the per-service proxies, not the OpenAI multiplexer (which honours `openai_api.listen`). |
-| `private_port_start` | u16 | `40000` | Inclusive lower bound of the loopback port range handed to llama-server children for their private listener. |
-| `private_port_end` | u16 | `59999` | Inclusive upper bound of the private-listener port range. Override when another process occupies the default window. |
+| `private_port_start` | u16 | `40000` | Inclusive lower bound of the loopback port range that services' private ports come from. |
+| `private_port_end` | u16 | `59999` | Inclusive upper bound of that range. Move the range when another process uses ports in it. |
 | `llama_server` | path | `llama-server` (from `$PATH`) | Default llama-server executable for every llama-cpp service. Overridable per-service. |
 
 ## OpenAI API Settings
@@ -106,7 +106,7 @@ reserved_gb = 8
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `gpu_ids` | array of u32 | all visible GPUs | Only probe these GPUs. |
+| `gpu_ids` | array of u32 | all visible GPUs | GPU ids that the length of `tensor_split_weights` is checked against. This does not limit where services are placed: `devices.gpu_allow` on a service does. |
 | `gpu_reserved_mb` | map string → u64 | empty | Per-GPU VRAM reserve (MiB), keyed by GPU id string. |
 | `default_gpu_reserved_mb` | u64 | `0` | VRAM (MiB) kept free on every GPU that lacks a `gpu_reserved_mb` entry. The memory the driver reserves for itself is already excluded from a GPU's capacity, so this does not need to allow for it. |
 | `cpu` | table | none | Host RAM settings. |
@@ -190,7 +190,7 @@ placement_override = { "gpu:0" = 22000, "gpu:1" = 22000 } # Hand-pin per-slot VR
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `placement` | string | `"gpu-only"` | Placement policy (see below). |
-| `gpu_allow` | array of u32 | all `[devices]` GPUs | Restrict the service to these GPU ids. |
+| `gpu_allow` | array of u32 | all GPUs | Restrict the service to these GPU ids. |
 | `placement_override` | map string → u64 | none | Hand-pin VRAM (MiB) per device slot. Keys: `"cpu"` or `"gpu:N"`. Overrides the estimator's per-slot distribution. Must be non-empty if present; zero values and `cpu` keys under `gpu-only` are rejected. |
 | `gpu_headroom_mb` | u64 | `0` | Extra per-GPU VRAM (MiB) to keep free when placing *this* service, added on top of the global `[devices]` reserve. Lets a single model be packed more conservatively without bypassing the estimator. |
 | `split` | string | `"layer"` | Multi-GPU split mode for llama.cpp services: `"layer"`, `"row"`, `"tensor"`. Maps to llama.cpp's `--split-mode`. See [Multi-GPU split modes](#multi-gpu-split-modes) for constraints. |
@@ -251,9 +251,9 @@ When `[service.health]` is absent, the default `http` is `/v1/models`. Disabling
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `http` | string | `/v1/models` | HTTP path to probe for readiness. Set to `""` (empty string) to disable the health check entirely - the service transitions to Running immediately after spawn, with no readiness probe. |
-| `timeout` | duration string | `3m` | Per-probe timeout before a health check fails. |
-| `probe_interval` | duration string | `5s` | Cadence between health probes. |
+| `http` | string | `/v1/models` | HTTP path that has to answer with a 2xx status before the service counts as running. An empty string disables the check, and the service counts as running as soon as it is spawned. |
+| `timeout` | duration string | `3m` | How long a service may take to pass its first probe. When this runs out, the service is stopped and disabled with the reason `health_timeout`. |
+| `probe_interval` | duration string | `5s` | Time between probes. Each probe waits up to 2 seconds for an answer. |
 
 ### Resource Allocation
 
@@ -285,7 +285,7 @@ min_borrower_runtime = "60s" # dynamic: balloon resolver grace period
 | `reserve_gb` | f32 | none | `static` only. Memory to reserve, in GiB — host RAM for a cpu-only service, VRAM otherwise. Required for `static`. Accepted as `vram_gb` for pre-rename configs. |
 | `min_reserve_gb` | f32 | none | `dynamic` only. Minimum reservation in GiB. Required for `dynamic`. Accepted as `min_vram_gb` for pre-rename configs. |
 | `max_reserve_gb` | f32 | none | `dynamic` only. Maximum reservation in GiB. Required for `dynamic`; must be > `min_reserve_gb`. Accepted as `max_vram_gb` for pre-rename configs. |
-| `min_borrower_runtime` | duration string | `1m` | `dynamic` only. Balloon resolver grace period: minimum runtime a borrower must accumulate before it may be fast-killed. |
+| `min_borrower_runtime` | duration string | `1m` | `dynamic` only. Accepted, but not used yet. |
 
 ### Request Filters
 
@@ -541,7 +541,7 @@ llama_server = "/opt/llama-cuda/llama-server"
 | `runtime` | table | mainline llama.cpp | Serving runtime, tagged by `kind`: `{ kind = "ik-llama", mla = 1, dsa = true, attn_max_batch = 512, runtime_repack = false }` selects the ik_llama.cpp fork and its options (`-mla`, `-dsa -fidx`, `-amb`, `-rtr`). Absent means mainline. `dsa` requires f16 KV. Point `llama_server` at a matching binary. ik services use ik's `--spec-type` dialect (`"mtp:n_max=4,p_min=0.5"`). |
 | `model` | path | *required* | Path to the GGUF model file. |
 | `mmproj` | path | none | Path to an optional vision projector GGUF. Services with an `mmproj` render a purple `vision` badge. |
-| `context` | u32 | `4096` (estimator default) | Context window size. If unset, a warning is logged and the estimator defaults to 4096 tokens. |
+| `context` | u32 | none (estimated as `4096`) | Context window in tokens (`-c`). Always set it: when it is unset, the estimate assumes 4096 tokens, but llama-server picks its own size. |
 | `n_gpu_layers` | i32 | all layers | Number of layers to offload to GPU. Negative or unset offloads all layers. Must be `0` under `placement = "cpu-only"`. |
 | `expert_offload` | u32 or string | `off` | MoE expert-offload policy (see [MoE Expert Offload](#moe-expert-offload)). |
 | `flash_attn` | bool | `false` | Enable flash attention. Required for quantised KV cache types (`cache_type_k`/`cache_type_v` other than `f16`) on mainline llama.cpp; ik_llama handles quantised caches without this flag. |

@@ -10,7 +10,7 @@ The daemon listens on two HTTP sockets:
   `/api/config`, `/api/devices`, `/api/metrics`, `/api/events/history`,
   `/api/info`, `/api/live`, and `/api/openapi.json`.
 
-Both addresses are configurable via `[daemon]` in the TOML config.
+The addresses are `openai_api.listen` and `daemon.management_listen` in the config.
 
 ### Security
 

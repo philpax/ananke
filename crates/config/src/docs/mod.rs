@@ -22,7 +22,7 @@ pub const DEFAULT_OPENAI_MAX_BODY_BYTES: usize = DEFAULT_OPENAI_MAX_BODY_MB as u
 /// Default cadence for the health-probe loop (5 seconds).
 pub const DEFAULT_HEALTH_PROBE_INTERVAL_MS: u64 = 5_000;
 
-/// Default per-probe timeout for health checks (3 minutes).
+/// Default time a service has to pass its first health check (3 minutes).
 pub const DEFAULT_HEALTH_TIMEOUT_MS: u64 = 180_000;
 
 /// Default tail grace before SIGTERM after in-flight requests end (30 seconds).

@@ -9,8 +9,8 @@ Each service is in exactly one state at any time. The state machine drives lifec
 | `running` | 2 | Process is alive and healthy. |
 | `draining` | 3 | Graceful shutdown in progress; in-flight requests completing. |
 | `stopped` | 4 | Process exited cleanly (drain complete or stopped). |
-| `evicted` | 5 | Evicted to free VRAM for a higher-priority service. |
-| `failed` | 6 | Process crashed; retrying with exponential backoff. |
+| `evicted` | 5 | Not used at present: a service that is evicted returns to `idle`. |
+| `failed` | 6 | The process failed to start, or exited by itself. Returns to `idle` after 2 seconds, and rejects requests until then. |
 | `disabled` | 7 | Administratively disabled; will not start until enabled. |
 | `unknown` | 8 | No supervisor handle exists (used in Prometheus only). |
 
@@ -32,27 +32,25 @@ A `disabled` service says why in `disabled_reason`, which the service list, the 
 
 | Reason | Description |
 | --- | --- |
-| `launch_failed` | The process failed to launch 3 times (retry cap exceeded). |
+| `launch_failed` | Not used at present: a service that fails to launch returns to `idle`, however often it fails. |
 | `health_timeout` | The health check didn't pass within the timeout. |
 | `oom` | The process was killed by the OOM killer. |
 | `user_disabled` | An operator disabled the service via the management API. |
-| `auto_restart_loop` | Auto-restart fired more times than its flap cap allowed within the flap window; the service launched but kept degrading in service (as opposed to `launch_failed`, where it never launched), so it is disabled rather than restarted again. |
+| `auto_restart_loop` | The watchdogs restarted the service `max_restarts` times within `flap_window`, and another restart was due. |
 
 ### Transitions
 
 - `idle → starting`: spawn requested (first request or persistent watcher).
 - `starting → running`: health check passed.
-- `starting → failed`: launch failed (retry 0–2).
+- `starting → failed`: the process failed to launch, or exited before the health check passed.
 - `starting → disabled`: health check timed out → `health_timeout`, or the process was OOM-killed twice → `oom`.
 - `starting → idle`: stopped or evicted before the health check passed, or OOM-killed once.
 - `starting → stopped`: the daemon shut down, or a config reload removed the service, before the health check passed.
 - `running → draining`: drain requested (stop, evict, or shutdown).
-- `running → stopped`: process exited.
+- `running → idle`: the idle timeout ran out.
+- `running → failed`: the process exited by itself.
 - `running → disabled`: the auto-restart flap cap was tripped → `auto_restart_loop`.
 - `draining → idle`: drain complete.
-- `draining → stopped`: process exited during drain.
-- `stopped → starting`: re-spawn requested.
-- `failed → failed`: retry backoff elapsed (increments retry_count).
-- `failed → disabled`: retry cap (3) exceeded → `launch_failed`.
+- `failed → idle`: 2 seconds have passed.
 - `disabled → idle`: user enable.
 - `* → disabled`: user disable.

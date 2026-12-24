@@ -24,5 +24,5 @@ Each service exposes a per-service reverse proxy on its configured `port`. This 
 - **Activity pinging**: WebSocket sessions ping the activity stamp every
   5 seconds so the supervisor's idle-eviction loop doesn't terminate a
   quietly-active session.
-- **`allow_external_services`**: when enabled in config, the proxy also
-  serves external services that aren't managed by ananke's supervisor.
+- **`daemon.allow_external_services`**: when enabled in config, the proxy
+  listens on every interface instead of only on loopback.

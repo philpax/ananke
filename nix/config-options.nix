@@ -25,8 +25,8 @@ let
     shutdown_timeout = optional string "Max time to wait for services to drain on daemon shutdown.";
     allow_external_management = optional types.bool "Must be `true` when `management_listen` is non-loopback. The management API is unauthenticated, so only set this on a trusted network.";
     allow_external_services = optional types.bool "Bind per-service reverse proxies on `0.0.0.0` instead of `127.0.0.1`. Controls only the per-service proxies, not the OpenAI multiplexer (which honours `openai_api.listen`).";
-    private_port_start = optional types.ints.u16 "Inclusive lower bound of the loopback port range handed to llama-server children for their private listener.";
-    private_port_end = optional types.ints.u16 "Inclusive upper bound of the private-listener port range. Override when another process occupies the default window.";
+    private_port_start = optional types.ints.u16 "Inclusive lower bound of the loopback port range that services' private ports come from.";
+    private_port_end = optional types.ints.u16 "Inclusive upper bound of that range. Move the range when another process uses ports in it.";
     llama_server = optional string "Default llama-server executable for every llama-cpp service. Overridable per-service.";
   };
   DefaultsConfig = table {
@@ -36,7 +36,7 @@ let
     auto_restart = optional RawAutoRestart "Default auto-restart policy, for services without an `auto_restart` block of their own.";
   };
   DevicesConfig = table {
-    gpu_ids = optional (types.listOf types.ints.u32) "Only probe these GPUs.";
+    gpu_ids = optional (types.listOf types.ints.u32) "GPU ids that the length of `tensor_split_weights` is checked against. This does not limit where services are placed: `devices.gpu_allow` on a service does.";
     gpu_reserved_mb = optional (types.attrsOf types.ints.unsigned) "Per-GPU VRAM reserve (MiB), keyed by GPU id string.";
     default_gpu_reserved_mb = optional types.ints.unsigned "VRAM (MiB) kept free on every GPU that lacks a `gpu_reserved_mb` entry. The memory the driver reserves for itself is already excluded from a GPU's capacity, so this does not need to allow for it.";
     cpu = optional CpuConfig "Host RAM settings.";
@@ -60,7 +60,7 @@ let
     min_vram_gb = optional types.number "Alias of `min_reserve_gb`.";
     max_reserve_gb = optional types.number "`dynamic` only. Maximum reservation in GiB. Required for `dynamic`; must be > `min_reserve_gb`. Accepted as `max_vram_gb` for pre-rename configs.";
     max_vram_gb = optional types.number "Alias of `max_reserve_gb`.";
-    min_borrower_runtime = optional string "`dynamic` only. Balloon resolver grace period: minimum runtime a borrower must accumulate before it may be fast-killed.";
+    min_borrower_runtime = optional string "`dynamic` only. Accepted, but not used yet.";
   };
   RawAutoRestart = table {
     error_rate = optional (types.either types.bool RawErrorRateSettings) "Error-rate watchdog. `false` disables it; a table enables it and overrides individual thresholds.";
@@ -110,9 +110,9 @@ let
     poll_interval = optional string "How often the child's `/metrics` endpoint is polled.";
   };
   RawHealth = table {
-    http = optional string "HTTP path to probe for readiness. Set to `\"\"` (empty string) to disable the health check entirely - the service transitions to Running immediately after spawn, with no readiness probe.";
-    timeout = optional string "Per-probe timeout before a health check fails.";
-    probe_interval = optional string "Cadence between health probes.";
+    http = optional string "HTTP path that has to answer with a 2xx status before the service counts as running. An empty string disables the check, and the service counts as running as soon as it is spawned.";
+    timeout = optional string "How long a service may take to pass its first probe. When this runs out, the service is stopped and disabled with the reason `health_timeout`.";
+    probe_interval = optional string "Time between probes. Each probe waits up to 2 seconds for an answer.";
   };
   RawOpenAiProxy = table {
     upstream_model = optional string "Model name the upstream server was started with (e.g. via `--served-model-name`). ananke rewrites the JSON `model` field to this value before forwarding.";
@@ -163,7 +163,7 @@ let
     runtime = optional RawRuntime "Serving runtime, tagged by `kind`: `{ kind = \"ik-llama\", mla = 1, dsa = true, attn_max_batch = 512, runtime_repack = false }` selects the ik_llama.cpp fork and its options (`-mla`, `-dsa -fidx`, `-amb`, `-rtr`). Absent means mainline. `dsa` requires f16 KV. Point `llama_server` at a matching binary. ik services use ik's `--spec-type` dialect (`\"mtp:n_max=4,p_min=0.5\"`).";
     model = optional string "Path to the GGUF model file.";
     mmproj = optional string "Path to an optional vision projector GGUF. Services with an `mmproj` render a purple `vision` badge.";
-    context = optional types.ints.u32 "Context window size. If unset, a warning is logged and the estimator defaults to 4096 tokens.";
+    context = optional types.ints.u32 "Context window in tokens (`-c`). Always set it: when it is unset, the estimate assumes 4096 tokens, but llama-server picks its own size.";
     n_gpu_layers = optional types.ints.s32 "Number of layers to offload to GPU. Negative or unset offloads all layers. Must be `0` under `placement = \"cpu-only\"`.";
     expert_offload = optional (types.oneOf [ types.ints.u32 string ]) "MoE expert-offload policy (see MoE Expert Offload).";
     flash_attn = optional types.bool "Enable flash attention. Required for quantised KV cache types (`cache_type_k`/`cache_type_v` other than `f16`) on mainline llama.cpp; ik_llama handles quantised caches without this flag.";
