@@ -64,8 +64,9 @@ pub fn plan_evictions(
     candidates: &[EvictionCandidate],
     last_used_age_ms: impl Fn(&str) -> Option<u128>,
 ) -> Result<Vec<SmolStr>, ReservationPlanFailure> {
+    let book = pledge_book_view(snapshot);
     let fits = |victims: &[SmolStr]| {
-        ananke_allocator::can_fit_after_eviction(want, snapshot, table, None, victims)
+        ananke_allocator::can_fit_after_eviction(want, &book, table, None, victims)
     };
     let holds = |c: &EvictionCandidate, slot: &DeviceSlot| {
         table
@@ -116,6 +117,21 @@ pub fn plan_evictions(
     Ok(victims)
 }
 
+/// `snapshot` with every device reported empty, so a capacity check against
+/// it reads `total - pledged`. Observed free memory would count the job a
+/// reservation is placed around against that same reservation, and evict
+/// services for memory the job already has.
+fn pledge_book_view(snapshot: &DeviceSnapshot) -> DeviceSnapshot {
+    let mut view = snapshot.clone();
+    for gpu in &mut view.gpus {
+        gpu.free_bytes = gpu.total_bytes;
+    }
+    if let Some(cpu) = &mut view.cpu {
+        cpu.available_bytes = cpu.total_bytes;
+    }
+    view
+}
+
 #[cfg(test)]
 mod tests {
     use ananke_placement::devices::GpuSnapshot;
@@ -130,6 +146,7 @@ mod tests {
                 id: 0,
                 name: "test".into(),
                 total_bytes: total_gib * GIB_MB * 1024 * 1024,
+                driver_reserved_bytes: 0,
                 free_bytes: total_gib * GIB_MB * 1024 * 1024,
             }],
             cpu: None,
@@ -169,6 +186,19 @@ mod tests {
             None
         });
         assert_eq!(plan, Ok(vec![]));
+    }
+
+    #[test]
+    fn memory_used_outside_ananke_does_not_count_against_a_reservation() {
+        // The job the reservation is for already fills the 18 GiB that `a`
+        // leaves, so the device reports nothing free.
+        let t = table(&[("a", 6)]);
+        let mut snap = snapshot(24);
+        snap.gpus[0].free_bytes = 0;
+        let plan = plan_evictions(&want(18), &snap, &t, &[cand("a", 50, true)], |_| None);
+        assert_eq!(plan, Ok(vec![]));
+        let plan = plan_evictions(&want(20), &snap, &t, &[cand("a", 50, true)], |_| None);
+        assert_eq!(plan, Ok(vec![SmolStr::new("a")]));
     }
 
     #[test]
@@ -276,12 +306,14 @@ mod tests {
                     id: 0,
                     name: "a".into(),
                     total_bytes: 24 * GIB_MB * 1024 * 1024,
+                    driver_reserved_bytes: 0,
                     free_bytes: 0,
                 },
                 GpuSnapshot {
                     id: 1,
                     name: "b".into(),
                     total_bytes: 24 * GIB_MB * 1024 * 1024,
+                    driver_reserved_bytes: 0,
                     free_bytes: 0,
                 },
             ],

@@ -76,7 +76,7 @@ jobs:
       - name: Docs check (configuration)
         env:
           ANANKE_SKIP_FRONTEND_BUILD: "1"
-        run: cargo xtask gen-config-docs --check
+        run: cargo xtask gen-config --check
 
       - name: Docs check (api)
         env:
@@ -88,7 +88,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -104,6 +104,26 @@ jobs:
           ANANKE_SKIP_FRONTEND_BUILD: "1"
         run: cargo xtask gen-api-types --check
 
+  nix:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v23
+
+      - name: Flake check
+        run: nix flake check
+
+      - name: Build package
+        run: nix build .#packages.x86_64-linux.default --no-link
+
+      # The daemon has to accept the file that the module renders.
+      - name: Sample config
+        run: |
+          rendered=$(nix build .#checks.x86_64-linux.sample-config --print-out-paths --no-link)
+          nix develop --command cargo run -p ananke-supervise --example validate-config -- "$rendered"
+
   frontend:
     runs-on: ubuntu-22.04
     steps:
@@ -112,7 +132,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -156,7 +176,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 

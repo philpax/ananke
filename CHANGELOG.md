@@ -18,6 +18,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - The `/api/events` WebSocket is removed, along with its `overflow` event and `?service=` filter. Read events through the `/api/live` WebSocket instead: subscribe to `{"kind": "events"}` for the newest 1000 events, pushed again as each one arrives, or fetch the same body from `GET /api/events/history`. Every other live resource updates on the same events.
 - A service's `lifecycle` is reported as `on_demand` on the management API (`GET /api/services`, `GET /api/services/{name}`, and the live `services` and `service` resources), the way a config file spells it, instead of `ondemand`. A client that compares against `"ondemand"` needs updating; `persistent` is unchanged.
 - `GET /api/services/{name}` no longer includes `recent_logs`. Building it read the service's whole retained log on every request and on every live update to the service, and the lines it carried went stale between log writes. Fetch `GET /api/services/{name}/logs?limit=N` for the newest lines instead.
+- `[devices.cpu] enabled` is removed, and a config that sets it is rejected. It never had an effect: a service opts in to host RAM with `devices.placement = "cpu-only"` or `"hybrid"`. Delete the key.
 
 ### Added
 
@@ -59,6 +60,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - `GET /api/config` reports `path`, the file the daemon reads its config from.
 - The service detail reports the placement constraints a service runs under (`placement`: policy, allowed GPUs, split mode and tensor-split weights, GPU headroom, and allocation mode), a command service's settings (`command`: upstream model, shutdown command, whether the private port is fixed, and working directory), and the configured `n_gpu_layers`, `context`, and resolved prompt-cache cap under `serving`. The list and detail report `openai_compat` and `description`.
 - The service list and detail report why a disabled service is disabled, as `disabled_reason` (`launch_failed`, `health_timeout`, `oom`, `user_disabled`, or `auto_restart_loop`), and `state_changed` events carry it. `anankectl services` shows it beside the state, `anankectl status` counts the services disabled after a fault, and the web UI colours those services as failed and counts them on the Services tab.
+- A Nix flake. `nixosModules.default` provides `services.ananke`, which runs the daemon as a system service with its config written as Nix options. `nix run github:philpax/ananke#anankectl` runs the CLI, and `nix develop` replaces `shell.nix`.
 
 ### Changed
 
@@ -89,6 +91,10 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - The chat waits for a model that is slow to start instead of reporting an error. A start request cut by a proxy or the browser while the model is still loading is reissued, a start the daemon declines (start queue full, not enough memory) is reported rather than ignored, and there is no client-side time limit.
 - A chat reply that ends without the stream's `[DONE]` marker, or with an error frame, is reported as incomplete rather than shown as finished.
 - `pid 0` is no longer registered for memory attribution. It parents init, so attributing its descendants summed the whole machine into one service.
+- `[defaults] start_queue_depth`, `[openai_api] enabled`, and `[openai_api] max_request_duration` take effect. They were documented and parsed, but nothing read them.
+- `[openai_api] allow_cors` defaults to `true`, as documented. It was off in a config without an `[openai_api]` section. Set `allow_cors = false` to keep blocking cross-origin browser access.
+- A service using `extends` can override its parent's `modality` and `tracking`. The child's value was dropped.
+- A type error or unknown key in a `[[service]]` names the service, rather than pointing at the first service in the file.
 
 ### Notes
 

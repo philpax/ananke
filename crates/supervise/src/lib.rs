@@ -56,7 +56,6 @@ use crate::handle::MirroredState;
 pub use crate::{
     context::slot_to_key,
     ensure::{EnsureFailure, EnsureOutcome, await_ensure},
-    eviction::eviction_candidates,
     handle::{
         DisableResult, EnableResult, EnsureResponse, EnsureSource, ServiceIdentity, StartFailure,
         StartFailureKind, StartOutcome, SupervisorCommand, SupervisorDeps, SupervisorHandle,

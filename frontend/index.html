@@ -14,6 +14,24 @@
           document.documentElement.style.colorScheme = t;
         }
       } catch (e) {}
+      try {
+        // The instance hue: FNV-1a over the hostname, mapped into the
+        // band that keeps every accent pair inside its contrast target.
+        // This is a copy of hashHue in src/util.ts — keep the two in
+        // step; boot.test.ts runs this script and checks they agree. The
+        // hostname is ASCII (the URL spec punycodes IDNs), so iterating
+        // code units matches hashHue's UTF-8 hashing.
+        var host = location.hostname;
+        if (host) {
+          var n = 0x811c9dc5;
+          for (var i = 0; i < host.length; i++) {
+            n ^= host.charCodeAt(i);
+            n = Math.imul(n, 0x01000193);
+          }
+          var hue = (213 + ((n >>> 0) % 159)) % 360;
+          document.documentElement.style.setProperty("--theme-h", String(hue));
+        }
+      } catch (e) {}
     </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <!-- Mono carries most of the dashboard's data, so its swap is the most

@@ -12,7 +12,6 @@ import { useConfig, useSaveConfig } from "../../api/hooks.ts";
 import { Button } from "../ui/button/Button.tsx";
 import { Message } from "../ui/feedback/Message.tsx";
 import { PageHeader } from "../ui/layout/PageHeader.tsx";
-import { Chip } from "../ui/status/Chip.tsx";
 import { CodeMirrorEditor } from "./CodeMirrorEditor.tsx";
 import {
   DiskChangeNotice,
@@ -132,14 +131,18 @@ export function ConfigEditorView() {
         }
         actions={
           <>
-            <span role="status" className="flex gap-1.5">
-              {!writable && <Chip>{t("config.readOnlyBadge")}</Chip>}
-              {dirty && <Chip tone="warn">{t("config.unsaved")}</Chip>}
+            <span role="status" className="flex gap-1.5 text-xs">
+              {!writable && (
+                <span className="text-muted">{t("config.readOnlyBadge")}</span>
+              )}
+              {dirty && (
+                <span className="text-warn">{t("config.unsaved")}</span>
+              )}
               {save.isPending && (
-                <Chip tone="accent">{t("config.saving")}</Chip>
+                <span className="text-accent">{t("config.saving")}</span>
               )}
               {state.saved && !dirty && !save.isPending && (
-                <Chip tone="ok">{t("config.saved")}</Chip>
+                <span className="text-ok">{t("config.saved")}</span>
               )}
             </span>
             {writable && (

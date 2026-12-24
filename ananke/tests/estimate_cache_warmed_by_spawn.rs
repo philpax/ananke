@@ -155,6 +155,7 @@ async fn estimate_cache_hit_with_multi_gpu_snapshot() {
         id,
         name: format!("fake-{id}"),
         total_bytes: 8 * 1024 * 1024 * 1024,
+        driver_reserved_bytes: 0,
         free_bytes: 8 * 1024 * 1024 * 1024,
     };
     let snapshot = DeviceSnapshot {

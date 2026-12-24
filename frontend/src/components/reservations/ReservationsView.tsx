@@ -11,6 +11,7 @@ import { Link } from "react-router-dom";
 
 import {
   useCreateReservation,
+  useDeviceName,
   useDevices,
   useLifecycle,
   useRemoveReservation,
@@ -24,13 +25,14 @@ import { formatBytes, formatTimestamp } from "../../util.ts";
 import { reservationName } from "../events/eventSummary.ts";
 import { Button } from "../ui/button/Button.tsx";
 import { MemoryBar } from "../ui/data/MemoryBar.tsx";
+import { DeviceLabel } from "../ui/device/DeviceLabel.tsx";
 import { EmptyState } from "../ui/feedback/EmptyState.tsx";
 import { Message } from "../ui/feedback/Message.tsx";
 import { TextInput } from "../ui/form/TextInput.tsx";
 import { PageHeader } from "../ui/layout/PageHeader.tsx";
 import { Panel } from "../ui/layout/Panel.tsx";
-import { Chip } from "../ui/status/Chip.tsx";
-import { StateChip } from "../ui/status/StateChip.tsx";
+import { stateLabelKey, stateTone } from "../ui/status/stateTone.ts";
+import { toneText } from "../ui/tone.ts";
 import {
   EMPTY_FORM,
   deviceBudgets,
@@ -180,12 +182,17 @@ function DeviceAmounts({
 }: {
   readonly devices: Readonly<Record<string, number>>;
 }) {
+  const deviceName = useDeviceName();
   return (
-    <span className="flex flex-wrap gap-1.5">
+    <span className="flex flex-wrap items-center gap-x-2 font-mono text-xs text-soft">
       {deviceEntries(devices).map(([device, bytes]) => (
-        <Chip key={device} className="font-mono">
-          {device} {formatBytes(bytes)}
-        </Chip>
+        <span
+          key={device}
+          className="inline-flex shrink-0 items-center gap-1.5"
+        >
+          <DeviceLabel device={{ id: device, name: deviceName(device) }} />
+          {formatBytes(bytes)}
+        </span>
       ))}
     </span>
   );
@@ -249,7 +256,9 @@ function ServiceRow({
           {reservation.service}
         </Link>
         <span className="flex flex-wrap items-center gap-2 text-xs text-muted">
-          <StateChip state={reservation.state} />
+          <span className={toneText({ tone: stateTone(reservation.state) })}>
+            {t(stateLabelKey(reservation.state))}
+          </span>
           {reservation.inflight_count > 0 &&
             t("reservations.inflight", { count: reservation.inflight_count })}
         </span>

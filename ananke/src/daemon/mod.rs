@@ -43,7 +43,13 @@ pub async fn run() -> Result<(), ExpectedError> {
     let probe: Option<Arc<dyn GpuProbe>> = match NvmlProbe::init() {
         Ok(p) => {
             for g in p.list() {
-                info!(gpu = g.id, name = %g.name, total_bytes = g.total_bytes, "detected GPU");
+                info!(
+                    gpu = g.id,
+                    name = %g.name,
+                    total_bytes = g.total_bytes,
+                    driver_reserved_bytes = g.driver_reserved_bytes,
+                    "detected GPU"
+                );
             }
             Some(Arc::new(p) as Arc<dyn GpuProbe>)
         }
@@ -161,38 +167,47 @@ pub async fn run() -> Result<(), ExpectedError> {
         shutdown_rx.clone(),
     );
 
-    // OpenAI listener.
-    let openai_listen: SocketAddr =
-        effective
-            .daemon
-            .openai_listen
-            .parse()
-            .map_err(|e: std::net::AddrParseError| {
-                ExpectedError::bind_failed(effective.daemon.openai_listen.clone(), e.to_string())
-            })?;
-    let openai_router = crate::api::openai::router(app_state.clone()).layer(
-        axum::extract::DefaultBodyLimit::max(effective.daemon.openai_max_body_bytes),
-    );
-    let openai_router = if effective.daemon.openai_allow_cors {
-        openai_router.layer(
-            tower_http::cors::CorsLayer::permissive()
-                .allow_headers(tower_http::cors::Any)
-                .allow_methods(tower_http::cors::Any)
-                .allow_origin(tower_http::cors::Any),
-        )
+    // OpenAI listener (skipped entirely when `[openai_api] enabled = false`).
+    let openai_server = if effective.daemon.openai_enabled {
+        let openai_listen: SocketAddr =
+            effective
+                .daemon
+                .openai_listen
+                .parse()
+                .map_err(|e: std::net::AddrParseError| {
+                    ExpectedError::bind_failed(
+                        effective.daemon.openai_listen.clone(),
+                        e.to_string(),
+                    )
+                })?;
+        let openai_router = crate::api::openai::router(app_state.clone()).layer(
+            axum::extract::DefaultBodyLimit::max(effective.daemon.openai_max_body_bytes),
+        );
+        let openai_router = if effective.daemon.openai_allow_cors {
+            openai_router.layer(
+                tower_http::cors::CorsLayer::permissive()
+                    .allow_headers(tower_http::cors::Any)
+                    .allow_methods(tower_http::cors::Any)
+                    .allow_origin(tower_http::cors::Any),
+            )
+        } else {
+            openai_router
+        };
+        let openai_listener = TcpListener::bind(openai_listen)
+            .await
+            .map_err(|e| ExpectedError::bind_failed(openai_listen.to_string(), e.to_string()))?;
+        let openai_shutdown = shutdown_rx.clone();
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(openai_listener, openai_router)
+                .with_graceful_shutdown(wait_shutdown(openai_shutdown))
+                .await;
+        });
+        info!(%openai_listen, "openai listener bound");
+        Some(handle)
     } else {
-        openai_router
+        info!("openai listener disabled by [openai_api] enabled = false");
+        None
     };
-    let openai_listener = TcpListener::bind(openai_listen)
-        .await
-        .map_err(|e| ExpectedError::bind_failed(openai_listen.to_string(), e.to_string()))?;
-    let openai_shutdown = shutdown_rx.clone();
-    let openai_server = tokio::spawn(async move {
-        let _ = axum::serve(openai_listener, openai_router)
-            .with_graceful_shutdown(wait_shutdown(openai_shutdown))
-            .await;
-    });
-    info!(%openai_listen, "openai listener bound");
 
     // Management listener.
     let mgmt_listen: SocketAddr =
@@ -269,8 +284,10 @@ pub async fn run() -> Result<(), ExpectedError> {
         t.abort();
         let _ = t.await;
     }
-    openai_server.abort();
-    let _ = openai_server.await;
+    if let Some(handle) = openai_server {
+        handle.abort();
+        let _ = handle.await;
+    }
     mgmt_server.abort();
     let _ = mgmt_server.await;
     snapshotter_join.abort();

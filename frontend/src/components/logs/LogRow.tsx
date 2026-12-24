@@ -24,20 +24,22 @@ export function LogRow({
         ? t("logs.combined")
         : t("logs.out");
   return (
-    <div className="flex gap-2 py-0.5 hover:bg-hover">
-      <span className="shrink-0 text-faint max-sm:hidden">
-        {formatTimestamp(line.timestamp_ms)}
-      </span>
-      <span className="shrink-0 text-faint">r{line.run_id}</span>
-      <span
-        className={cn(
-          "shrink-0",
-          line.stream === "stderr" ? "text-danger" : "text-faint",
-        )}
-      >
-        {stream}
-      </span>
-      <span className="min-w-0 break-all whitespace-pre-wrap text-ink">
+    <div className="py-0.5 hover:bg-hover">
+      <div className="flex gap-2">
+        <span className="shrink-0 text-faint">
+          {formatTimestamp(line.timestamp_ms)}
+        </span>
+        <span className="shrink-0 text-faint">r{line.run_id}</span>
+        <span
+          className={cn(
+            "shrink-0",
+            line.stream === "stderr" ? "text-danger" : "text-faint",
+          )}
+        >
+          {stream}
+        </span>
+      </div>
+      <span className="block min-w-0 break-all whitespace-pre-wrap text-ink">
         {search ? highlightSearch(line.line, search) : line.line}
       </span>
     </div>

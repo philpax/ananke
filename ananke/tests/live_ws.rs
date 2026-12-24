@@ -149,6 +149,7 @@ fn one_gpu(free_bytes: u64) -> DeviceSnapshot {
             id: 0,
             name: "test gpu".into(),
             total_bytes: 24 * GIB,
+            driver_reserved_bytes: 0,
             free_bytes,
         }],
         cpu: Some(CpuSnapshot {

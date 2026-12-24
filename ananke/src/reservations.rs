@@ -28,10 +28,10 @@ use crate::{
     daemon::app_state::AppState,
     supervise::{
         drain::DrainReason,
-        eviction_candidates,
         manual_reservation::{
             ReservationPlanFailure, manual_reservation_id, manual_reservation_key, plan_evictions,
         },
+        preview::eviction_candidates,
     },
 };
 
@@ -138,8 +138,8 @@ pub async fn create(
     let _serial = state.reservations.changes.lock().await;
     let snapshot = state.snapshot.read().clone();
     let table = state.allocations.lock().clone();
-    let deps = state.supervisor_deps();
-    let candidates = eviction_candidates(&deps, None);
+    // No service places a reservation, so there is no name to exclude.
+    let candidates = eviction_candidates(&SmolStr::default(), &state.supervisor_deps(), &table);
     let now = tokio::time::Instant::now();
     let victims = plan_evictions(&want, &snapshot, &table, &candidates, |name| {
         state

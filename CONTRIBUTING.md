@@ -23,7 +23,9 @@ The backend's crates, leaves first. Package names keep the `ananke-` prefix; the
 | `ananke-tuning-schema` | `crates/tuning-schema` | the type of `tuning.json`, shared by everything that reads or writes it | `serde` |
 | `ananke-tuning` | `crates/tuning` | `tuning.json` and the build script that turns it into constants | `ananke-tuning-schema` (build) |
 | `ananke-events` | `crates/events` | the daemon-wide `EventBus` with its bounded history, `ChangeSignal`, and the generic estimate cache | `ananke-api`, `ananke-time`, `tokio` |
-| `ananke-config` | `crates/config` | config defaults, the descriptor table the docs are generated from, the placement vocabulary (`SplitMode`, `DeviceSlot`), the parse → merge → validate pipeline, the config manager, and the input distillers | `ananke-api`, `ananke-errors`, `ananke-events`, `ananke-fs`, `ananke-gguf`, `ananke-time` |
+| `ananke-config-schema` | `crates/config-schema` | the `ConfigSchema` trait, which describes the config types to `gen-config` | `ananke-config-schema-macro` |
+| `ananke-config-schema-macro` | `crates/config-schema-macro` | the `#[derive(ConfigSchema)]` proc macro | `syn`, `quote`, `proc-macro2` |
+| `ananke-config` | `crates/config` | config defaults, the placement vocabulary (`SplitMode`, `DeviceSlot`), the parse → merge → validate pipeline, the config manager, and the input distillers | `ananke-api`, `ananke-config-schema`, `ananke-errors`, `ananke-events`, `ananke-fs`, `ananke-gguf`, `ananke-time` |
 | `ananke-estimate` | `crates/estimate` | the VRAM estimator and the design-column contract the fitter shares | the four above |
 | `ananke-placement` | `crates/placement` | the packer, the device snapshot types, `ServiceRegistry<T>`, `KillHandle`, `DrainReason`, and the `estimate` example | `ananke-config`, `ananke-estimate`, `ananke-gguf` |
 | `ananke-api` | `crates/api` | the DTOs that cross the wire to the frontend | — |
@@ -75,9 +77,9 @@ The one thing that does sit behind a trait is **every outside-world capability t
 
 ### Dev shell
 
-A `shell.nix` at the repo root wires up the toolchain (rustc, cargo, clippy, rustfmt, rust-analyzer, uv, Python 3.12) and — importantly — exports `LD_LIBRARY_PATH=/run/opengl-driver/lib` so `nvml-wrapper` can `dlopen` the driver. Enter with `nix-shell`. Without the shell (or an equivalent env export) on NixOS, the daemon logs "NVML init failed", falls back to CPU-only, and every GPU-bound service fails placement.
+The flake's devShell (`nix develop`) wires up the toolchain (nightly Rust, rust-analyzer, Node, uv, Python 3.12) and — importantly — exports `LD_LIBRARY_PATH=/run/opengl-driver/lib` so `nvml-wrapper` can `dlopen` the driver. Without the shell (or an equivalent env export) on NixOS, the daemon logs "NVML init failed", falls back to CPU-only, and every GPU-bound service fails placement. Inside it, `cargo fmt` is already nightly and takes no `+nightly`.
 
-This shell is for local development only. Packaging + a systemd unit live in a separate NixOS module.
+This shell is for local development only. The package and the `services.ananke` NixOS module live in `nix/`. The module's `settings` options are generated, as described under [Documentation](#documentation), and `nix flake check` evaluates the module on the host in `nix/sample.nix`.
 
 ### Task automation
 
@@ -165,7 +167,7 @@ Regenerating makes new fields *typed*; it doesn't make them *visible*. When a ba
 - Always use the Oxford comma.
 - Don't omit articles ("a", "an", "the"). Write "the file has a newer version" not "file has newer version".
 - Comments describe the present state. Reserve past-tense narration for the rare case where history explains a standing "why".
-- Keep the user-facing docs in sync with code changes. Generate the document from the code and check it in CI, rather than relying on anyone remembering. The source of truth for config defaults is the `DEFAULT_*` constants in `crates/config/src/docs/` and `crates/config/src/defaults.rs`; the source of truth for config struct fields is `ananke/src/config/parse/` and `ananke/src/config/validate/`. When you add, remove, rename, or change the default of a config field, update the descriptor table in `ananke_config::docs::all_sections()` and run `cargo xtask gen-config-docs` to regenerate `docs/configuration.md`. CI enforces this with `--check`. Likewise, changes to service states or the management/OpenAI API surface should be reflected in `docs/api.md` (run `cargo xtask gen-api-docs` to regenerate). Treat a code change that touches these areas as incomplete until the docs are updated.
+- Keep the user-facing docs in sync with code changes. Generate them from the code and check them in CI, rather than relying on anyone remembering. The parse types in `crates/config/src/parse/` are the source of truth for the config: `cargo xtask gen-config` fills in the field tables of `docs/configuration.md` and writes `nix/config-options.nix` from their doc comments, serde attributes, and `#[config_schema(...)]` defaults. A field's doc comment is what an operator reads, so write it for one. The rest of `docs/configuration.md` is edited by hand; a new config type needs a `<!-- fields: TypeName -->` marker there to say where its table goes. Likewise, changes to service states or the management/OpenAI API surface should be reflected in `docs/api.md` (run `cargo xtask gen-api-docs` to regenerate). Treat a code change that touches these areas as incomplete until the docs are updated.
 
 ### Code organization
 

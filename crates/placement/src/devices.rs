@@ -80,7 +80,10 @@ pub struct DeviceSnapshot {
 pub struct GpuSnapshot {
     pub id: u32,
     pub name: String,
+    /// Usable capacity, which excludes `driver_reserved_bytes`.
     pub total_bytes: u64,
+    /// Memory the driver withholds from every process.
+    pub driver_reserved_bytes: u64,
     pub free_bytes: u64,
 }
 
@@ -98,6 +101,7 @@ impl DeviceSnapshot {
         }
     }
 
+    /// Usable capacity: on a GPU, what remains after the driver's reservation.
     pub fn total_bytes(&self, slot: &DeviceSlot) -> Option<u64> {
         match slot {
             DeviceSlot::Cpu => self.cpu.as_ref().map(|c| c.total_bytes),
@@ -107,5 +111,18 @@ impl DeviceSnapshot {
                 .find(|g| g.id == *id)
                 .map(|g| g.total_bytes),
         }
+    }
+
+    /// The card's installed memory, including what the driver reserves.
+    ///
+    /// For ranking cards only. The driver's reservation differs by a few MiB
+    /// between otherwise identical cards, so ordering by usable capacity would
+    /// let that noise decide which one is preferred. Nothing can be placed
+    /// against this figure; use [`Self::total_bytes`] for that.
+    pub fn installed_gpu_bytes(&self, gpu: u32) -> Option<u64> {
+        self.gpus
+            .iter()
+            .find(|g| g.id == gpu)
+            .map(|g| g.total_bytes.saturating_add(g.driver_reserved_bytes))
     }
 }

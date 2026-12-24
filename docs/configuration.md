@@ -1,5 +1,7 @@
 # Configuration Guide
 
+<!-- The field tables are generated from crates/config/src/parse/ by `cargo xtask gen-config`. Edit the rest by hand. -->
+
 ananke is configured via a single TOML file discovered in this order:
 
 1. `ANANKE_CONFIG` environment variable.
@@ -30,13 +32,15 @@ llama_server = "/opt/llama-build/llama-server" # Default binary for every llama-
 > - Terminate TLS and authentication at a reverse proxy in front of ananke.
 > - Never expose these ports directly to the public internet.
 
+<!-- fields: DaemonConfig -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `management_listen` | string | `127.0.0.1:7071` | Bind address for the management API. Non-loopback requires `allow_external_management = true`. |
-| `allow_external_management` | bool | `false` | Must be `true` when `management_listen` is non-loopback. |
-| `allow_external_services` | bool | `false` | Bind per-service reverse proxies on `0.0.0.0` instead of `127.0.0.1`. Controls only the per-service proxies, not the OpenAI multiplexer (which honours `openai_api.listen`). |
 | `data_dir` | path | `$XDG_DATA_HOME/ananke` (or `~/.local/share/ananke`) | Directory for the SQLite database and runtime state. |
 | `shutdown_timeout` | duration string | `120s` | Max time to wait for services to drain on daemon shutdown. |
+| `allow_external_management` | bool | `false` | Must be `true` when `management_listen` is non-loopback. The management API is unauthenticated, so only set this on a trusted network. |
+| `allow_external_services` | bool | `false` | Bind per-service reverse proxies on `0.0.0.0` instead of `127.0.0.1`. Controls only the per-service proxies, not the OpenAI multiplexer (which honours `openai_api.listen`). |
 | `private_port_start` | u16 | `40000` | Inclusive lower bound of the loopback port range handed to llama-server children for their private listener. |
 | `private_port_end` | u16 | `59999` | Inclusive upper bound of the private-listener port range. Override when another process occupies the default window. |
 | `llama_server` | path | `llama-server` (from `$PATH`) | Default llama-server executable for every llama-cpp service. Overridable per-service. |
@@ -52,15 +56,18 @@ allow_cors = true
 max_body_mb = 64
 ```
 
+<!-- fields: OpenAiApiConfig -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `listen` | string | `127.0.0.1:7070` | Bind address for the OpenAI-compatible API. |
 | `enabled` | bool | `true` | Set to `false` to disable the OpenAI API entirely. |
-| `max_request_duration` | duration string | `10m` | Max wall-clock duration per proxied request. |
+| `max_request_duration` | duration string | `10m` | Max wall-clock duration per proxied request, for services that do not set their own. |
 | `allow_cors` | bool | `true` | Allow cross-origin requests from browsers. Set to `false` to block browser-based access. |
 | `max_body_mb` | u64 | `64` | Max request body size in MiB. Raise for large or many images (vision payloads are base64-encoded). |
 
 ## Global Defaults
+
 These values apply to all services unless overridden per-service:
 
 ```toml
@@ -70,13 +77,17 @@ priority = 50
 start_queue_depth = 10
 ```
 
+<!-- fields: DefaultsConfig -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `idle_timeout` | duration string | `10m` | Default idle timeout for on-demand services. |
 | `priority` | u8 | `50` | Default eviction priority (higher wins eviction contests). |
 | `start_queue_depth` | u32 | `10` | Default concurrency cap on pending start requests waiting for the same supervisor before they are rejected with `QueueFull`. |
+| `auto_restart` | table | none | Default [auto-restart](#auto-restart) policy, for services without an `auto_restart` block of their own. |
 
 ## Device Configuration
+
 Control which GPUs are used and how much VRAM is reserved for the system:
 
 ```toml
@@ -86,48 +97,65 @@ default_gpu_reserved_mb = 2048
 gpu_reserved_mb = { "0" = 4096 } # Per-GPU override (GPU 0: reserve 4GB)
 
 [devices.cpu]
-enabled = true
 reserved_gb = 8
 ```
 
 `default_gpu_reserved_mb` and `gpu_reserved_mb` are kept free on every GPU when the packer places a service; a per-service `gpu_headroom_mb` adds to them for one model.
 
+<!-- fields: DevicesConfig -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `gpu_ids` | array of u32 | all visible GPUs | Only probe these GPUs. |
-| `default_gpu_reserved_mb` | u64 | `0` | VRAM (MiB) kept free on every GPU that lacks a `gpu_reserved_mb` entry. |
 | `gpu_reserved_mb` | map string → u64 | empty | Per-GPU VRAM reserve (MiB), keyed by GPU id string. |
-| `cpu.enabled` | bool | `true` | Allow CPU placement for services. |
-| `cpu.reserved_gb` | u64 | `0` | Host RAM (GiB) the daemon keeps free. Bounds how much expert weight a hybrid MoE service may offload to the CPU; a placement that would exceed it is rejected. |
+| `default_gpu_reserved_mb` | u64 | `0` | VRAM (MiB) kept free on every GPU that lacks a `gpu_reserved_mb` entry. The memory the driver reserves for itself is already excluded from a GPU's capacity, so this does not need to allow for it. |
+| `cpu` | table | none | Host RAM settings. |
+
+`[devices.cpu]` fields:
+
+<!-- fields: CpuConfig -->
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `reserved_gb` | u64 | `0` | Host RAM (GiB) the daemon keeps free. Bounds how much expert weight a hybrid MoE service may offload to the CPU; a placement that would exceed it is rejected. |
 
 ## Service Configuration
+
 Services are defined as an array of `[[service]]` blocks. Each service uses one of two templates: `llama-cpp` (for GGUF models via llama.cpp) or `command` (for arbitrary binaries). Either template can run its workload in a container; see [Container Workloads](#container-workloads).
 
 ### Common Fields
 
 These fields appear at the top level of every `[[service]]` block, regardless of template:
 
+<!-- fields: RawService RawServiceCommon -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `name` | string | *required* | Unique service identifier. |
 | `template` | string | *required* | `"llama-cpp"` or `"command"`. |
+| `name` | string | *required* | Unique service identifier. |
+| `extends` | string | none | Name of a parent service to inherit from. See [Service Inheritance](#service-inheritance). |
+| `migrate_from` | string | none | Old service name to preserve database history from. See [Service Migration](#service-migration). |
 | `port` | u16 | *required* | Public-facing port for the service's reverse proxy. |
 | `lifecycle` | string | `"on_demand"` | `"on_demand"` or `"persistent"` (see [Lifecycle](#lifecycle)). |
 | `priority` | u8 | `50` (or `[defaults]` value) | Eviction priority; higher wins eviction contests. |
 | `idle_timeout` | duration string | `10m` (or `[defaults]` value) | Idle timeout for on-demand services. |
 | `description` | string | none | Human-readable description exposed through `/v1/models` and `/api/services`. |
 | `modality` | string | `"chat"` | `"chat"` or `"embedding"` (see [Embedding Services](#embedding-services)). On `llama-cpp` services, `"embedding"` also passes `--embeddings` to llama-server. Any other string is a hard config error. |
+| `filters` | table | none | Changes made to each request before forwarding (see [Request Filters](#request-filters)). |
+| `metadata` | map string → toml value | none | Arbitrary values exposed through the API (see [Metadata](#metadata)). |
+| `devices` | table | none | Which devices the service may use, and how it is split across them (see [Placement](#placement)). |
 | `extra_args` | array of string | none | Extra argv appended to the service's launch command. |
 | `extra_args_append` | array of string | none | Extra argv appended to the inherited list (use with `extends`; concatenated with parent's list). |
 | `env` | map string → string | none | Environment variables set on the spawned process. Accepts `${port}`, `${gpu_ids}`, `${reserve_mb}`, `${model}`, `${name}` placeholders. |
 | `env_inherit` | bool | `true` | Whether the child process inherits the daemon's environment (`$PATH`, `$HOME`, locale, …). Per-service `env` entries override individual inherited keys. Set `false` to start with a clean environment containing only the variables in `env` plus `CUDA_VISIBLE_DEVICES`. |
+| `health` | table | none | Readiness probe (see [Health Checks](#health-checks)). |
 | `drain_timeout` | duration string | `30s` | Tail grace after in-flight requests end, before SIGTERM; skipped when drain starts idle. |
 | `stop_grace` | duration string | `10s` | Time from SIGTERM to SIGKILL for running-service stops, evictions, idle expiry and daemon shutdown. Startup and watchdog fast-kill grace periods are unchanged. `daemon.shutdown_timeout` remains the overall daemon shutdown bound. |
 | `extended_stream_drain` | duration string | `30s` | Extra grace granted to in-flight streaming requests during drain. |
-| `max_request_duration` | duration string | `10m` | Cap on wall-clock duration of a single proxied request. |
-| `start_queue_depth` | u32 | `10` (or `[defaults]` value) | Concurrency cap on pending start requests before `QueueFull` rejection. |
-| `extends` | string | none | Name of a parent service to inherit from. See [Service Inheritance](#service-inheritance). |
-| `migrate_from` | string | none | Old service name to preserve database history from. See [Service Migration](#service-migration). |
+| `max_request_duration` | duration string | `10m` | Cap on wall-clock duration of a single proxied request. Falls back to `[openai_api] max_request_duration`. |
+| `start_queue_depth` | usize | `10` (or `[defaults]` value) | Concurrency cap on pending start requests before `QueueFull` rejection. |
+| `tracking` | table | none | How memory use is attributed to the service (see [Tracking](#tracking)). |
+| `auto_restart` | table | none | Self-healing restart policy (see [Auto-restart](#auto-restart)). A service that sets any `auto_restart` field replaces `[defaults.auto_restart]` entirely. |
 
 ### Lifecycle
 
@@ -157,12 +185,14 @@ gpu_headroom_mb = 1024    # Keep this much extra VRAM free on each GPU for this 
 placement_override = { "gpu:0" = 22000, "gpu:1" = 22000 } # Hand-pin per-slot VRAM
 ```
 
+<!-- fields: RawServiceDevices -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `placement` | string | `"gpu-only"` | Placement policy (see below). |
 | `gpu_allow` | array of u32 | all `[devices]` GPUs | Restrict the service to these GPU ids. |
-| `gpu_headroom_mb` | u64 | `0` | Extra per-GPU VRAM (MiB) to keep free when placing *this* service, added on top of the global `[devices]` reserve. Lets a single model be packed more conservatively without bypassing the estimator. |
 | `placement_override` | map string → u64 | none | Hand-pin VRAM (MiB) per device slot. Keys: `"cpu"` or `"gpu:N"`. Overrides the estimator's per-slot distribution. Must be non-empty if present; zero values and `cpu` keys under `gpu-only` are rejected. |
+| `gpu_headroom_mb` | u64 | `0` | Extra per-GPU VRAM (MiB) to keep free when placing *this* service, added on top of the global `[devices]` reserve. Lets a single model be packed more conservatively without bypassing the estimator. |
 | `split` | string | `"layer"` | Multi-GPU split mode for llama.cpp services: `"layer"`, `"row"`, `"tensor"`. Maps to llama.cpp's `--split-mode`. See [Multi-GPU split modes](#multi-gpu-split-modes) for constraints. |
 | `tensor_split_weights` | array of f32 | none | Optional per-GPU weights for the `--tensor-split` ratio in sharded (`row`/`tensor`) modes. One positive weight per allowed GPU, in ascending GPU-id order. Unset gives an equal `1,1,...` split. Use this for heterogeneous GPUs (e.g. weight by relative memory bandwidth). Weights are meaningful to four decimal places; additional precision is rounded when converting to the integer `--tensor-split` ratio. See [Multi-GPU split modes](#multi-gpu-split-modes). |
 
@@ -207,6 +237,7 @@ tensor_split_weights = [2.6, 1.0]
 The weights are normalised by their sum, so only the ratio matters. The number of weights must match the number of allowed GPUs, and weights must be positive and finite. Weights are meaningful to four decimal places; additional precision is rounded when converting to the integer `--tensor-split` ratio.
 
 ### Health Checks
+
 ```toml
 [service.health]
 http = "/health"        # HTTP path to probe for readiness
@@ -216,6 +247,8 @@ probe_interval = "5s"   # Probe cadence
 
 When `[service.health]` is absent, the default `http` is `/v1/models`. Disabling health checks is useful for services that don't expose an HTTP endpoint, or when the operator knows the service is ready as soon as it starts.
 
+<!-- fields: RawHealth -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `http` | string | `/v1/models` | HTTP path to probe for readiness. Set to `""` (empty string) to disable the health check entirely - the service transitions to Running immediately after spawn, with no readiness probe. |
@@ -223,6 +256,7 @@ When `[service.health]` is absent, the default `http` is `/v1/models`. Disabling
 | `probe_interval` | duration string | `5s` | Cadence between health probes. |
 
 ### Resource Allocation
+
 ananke oversubscribes GPU memory by dynamically managing which models are active:
 
 - **llama.cpp Services**: VRAM usage is determined by the model size and `n_gpu_layers`. ananke uses an internal GGUF-aware estimator to track usage. No allocation mode is needed.
@@ -243,9 +277,11 @@ min_borrower_runtime = "60s" # dynamic: balloon resolver grace period
 
 **Eviction**: When VRAM is exhausted, ananke uses a priority-based eviction system. Higher priority services can displace dormant on-demand services.
 
+<!-- fields: RawAllocation -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `mode` | string | *required* (command only) | `"static"` or `"dynamic"`. Required on every `command` service. Optional on a `llama-cpp` one, where it replaces the estimator entirely — the only way to place a model whose architecture ananke does not recognise. |
+| `mode` | string | *required* | `"static"` or `"dynamic"`. A `llama-cpp` service has no `allocation` block, because the estimator sizes it. |
 | `reserve_gb` | f32 | none | `static` only. Memory to reserve, in GiB — host RAM for a cpu-only service, VRAM otherwise. Required for `static`. Accepted as `vram_gb` for pre-rename configs. |
 | `min_reserve_gb` | f32 | none | `dynamic` only. Minimum reservation in GiB. Required for `dynamic`. Accepted as `min_vram_gb` for pre-rename configs. |
 | `max_reserve_gb` | f32 | none | `dynamic` only. Maximum reservation in GiB. Required for `dynamic`; must be > `min_reserve_gb`. Accepted as `max_vram_gb` for pre-rename configs. |
@@ -263,12 +299,15 @@ set_params = { max_tokens = 4096 }       # Force these JSON key/value pairs
 
 > **Note:** `openai_proxy.upstream_model` (for command services) overrides any `filters.set_params.model`, because the model rewrite happens *after* filters are applied. Filters can still strip or set other JSON keys. See [OpenAI Proxy](#openai-proxy).
 
+<!-- fields: RawFilters -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `strip_params` | array of string | none | JSON keys to remove from the request body before forwarding. |
 | `set_params` | map string → toml value | none | JSON key/value pairs to set on the request body before forwarding. |
 
 ### Metadata
+
 Arbitrary key-value pairs exposed through `/v1/models` and `/api/services`:
 
 ```toml
@@ -286,6 +325,8 @@ Per-service hints that adjust how the snapshotter attributes observed VRAM/RSS t
 [service.tracking]
 cgroup_parent = "/system.slice/ananke-comfyui.slice"
 ```
+
+<!-- fields: RawTracking -->
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -311,35 +352,43 @@ flap_window = "30m"
 
 The block is resolved as a **whole unit**: a service that sets any `auto_restart` field replaces `[defaults.auto_restart]` entirely rather than merging field-by-field. The same `[defaults.auto_restart]` block is accepted for fleet-wide defaults.
 
+<!-- fields: RawAutoRestart -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `error_rate` | table | `false` | on, with the defaults below | Error-rate watchdog. `false` disables it; a table enables it and overrides individual thresholds. |
-| `periodic` | table | `false` | off | Periodic restart. Absent or `false` disables it; a table (with an `interval`) enables it. |
-| `ttft_stall` | table | `false` | on, with the defaults below | Time-to-first-token stall watchdog. `false` disables it; a table enables it and overrides the timeout. Catches a wedged child that accepts a streaming request but never emits a frame — a failure the error-rate watchdog cannot see, because the request never completes. Restarts only when the whole service has gone silent, so it never fights healthy concurrent traffic. |
-| `generation_stall` | table | bool | on for `llama-cpp` services, off for `command` services | Generation-stall watchdog. Polls the child's `/metrics` progress counters and restarts when they stay flat while requests are in flight — the wedge `ttft_stall` cannot see, because non-streaming requests give the proxy nothing to watch. Needs the child's `--metrics` endpoint; see the generation-stall trigger section below. |
-| `spec_collapse` | table | bool | on for `llama-cpp` services, off for `command` services | Speculative-decoding collapse watchdog. Fires when a run that previously accepted draft tokens stops accepting any across a full window of drafting requests, which indicates corrupted inference state (e.g. all-NaN logits) that still returns HTTP 200 and is invisible to the other watchdogs. On by default only when `spec_type` is set; an explicit per-service enable without `spec_type` is rejected. See the spec-collapse trigger section below. |
+| `error_rate` | bool or table | on, with the defaults below | Error-rate watchdog. `false` disables it; a table enables it and overrides individual thresholds. |
+| `periodic` | bool or table | off | Periodic restart. Absent or `false` disables it; a table (with an `interval`) enables it. |
+| `ttft_stall` | bool or table | on, with the defaults below | Time-to-first-token stall watchdog. `false` disables it; a table enables it and overrides the timeout. Catches a wedged child that accepts a streaming request but never emits a frame — a failure the error-rate watchdog cannot see, because the request never completes. Restarts only when the whole service has gone silent, so it never fights healthy concurrent traffic. |
+| `generation_stall` | bool or table | on for `llama-cpp` services, off for `command` services | Generation-stall watchdog. Polls the child's `/metrics` progress counters and restarts when they stay flat while requests are in flight — the wedge `ttft_stall` cannot see, because non-streaming requests give the proxy nothing to watch. Needs the child's `--metrics` endpoint. |
+| `spec_collapse` | bool or table | on when `spec_type` is set, otherwise off | Speculative-decoding collapse watchdog. Fires when a run that previously accepted draft tokens stops accepting any across a full window of drafting requests, which indicates corrupted inference state (e.g. all-NaN logits) that still returns HTTP 200 and is invisible to the other watchdogs. On by default only when `spec_type` is set; an explicit per-service enable without `spec_type` is rejected. |
 | `min_uptime` | duration string | `5m` | Minimum uptime a fresh run must reach before an error-rate, generation-stall, or spec-collapse restart may fire — the anti-flap cooldown. |
 | `max_restarts` | u32 | `3` | Watchdog restarts (error-rate, stall, generation-stall, and spec-collapse) tolerated within `flap_window` before the service is disabled with reason `auto_restart_loop` instead of restarted again. Periodic restarts are intentional and do not count toward this cap. |
 | `flap_window` | duration string | `30m` | Sliding window over which `max_restarts` is counted. |
 
 `[service.auto_restart.error_rate]` fields:
 
+<!-- fields: RawErrorRateSettings -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `window` | duration string | `2m` | Rolling window over which the error rate is measured. Scoped to the current run, so a fresh process starts from zero. |
-| `max_error_rate` | float (0.0–1.0] | `0.5` | Fraction of requests in the window that must be errors to trigger. |
+| `max_error_rate` | f64 | `0.5` | Fraction of requests in the window that must be errors to trigger, in (0.0, 1.0]. |
 | `min_requests` | u32 | `20` | Minimum request count in the window before the ratio is trusted — stops a 2-of-2-failed service from restarting. |
 | `poll_interval` | duration string | `30s` | How often the watchdog queries the metrics store. |
-| `error_statuses` | `"5xx"` | `"4xx+5xx"` | `5xx` | Which HTTP statuses count as errors. `5xx` (server errors only) is the default because a 4xx is usually the client's fault, not the service's. `4xx+5xx` counts any status ≥ 400. |
+| `error_statuses` | string | `5xx` | Which HTTP statuses count as errors. `"5xx"` (server errors only) is the default because a 4xx is usually the client's fault, not the service's. `"4xx+5xx"` counts any status ≥ 400. |
 
 `[service.auto_restart.periodic]` fields:
 
+<!-- fields: RawPeriodicSettings -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `interval` | duration string | required | How long a run may live before a periodic restart is due, measured from when it entered `Running`. |
-| `mode` | `"immediate"` | `"on-idle"` | `"on-request"` | `on-request` | How the restart is timed once the interval elapses. `immediate` drains and respawns at once (interrupting in-flight traffic gracefully). `on-idle` waits for a quiet window with no in-flight requests, then restarts — zero disruption, but may never fire under continuous load. `on-request` marks the run stale and lets the next request drive the restart, blocking that request on the fresh process; it guarantees the restart happens even under continuous load. |
+| `interval` | duration string | *required* | How long a run may live before a periodic restart is due, measured from when it entered `Running`. |
+| `mode` | string | `on-request` | How the restart is timed once the interval elapses. `immediate` drains and respawns at once (interrupting in-flight traffic gracefully). `on-idle` waits for a quiet window with no in-flight requests, then restarts — zero disruption, but may never fire under continuous load. `on-request` marks the run stale and lets the next request drive the restart, blocking that request on the fresh process; it guarantees the restart happens even under continuous load. |
 
 `[service.auto_restart.ttft_stall]` fields:
+
+<!-- fields: RawTtftStallSettings -->
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -348,6 +397,8 @@ The block is resolved as a **whole unit**: a service that sets any `auto_restart
 The generation-stall trigger reads llama.cpp's Prometheus `/metrics` progress counters (prompt + predicted tokens); flat counters under load are the signature of a wedged child that accepts requests but never advances. On `llama-cpp` services the daemon passes `--metrics` automatically while the trigger is on; an explicit `metrics = false` suppresses the flag and disables the trigger. On `command` services it is off by default (ananke does not build the child's argv, so it cannot enable the endpoint) — opt in with `generation_stall = true` once the wrapped server exposes a llama.cpp-compatible `/metrics` on the service's private port. If the endpoint is missing or unrecognisable, the trigger logs one warning and never fires.
 
 `[service.auto_restart.generation_stall]` fields:
+
+<!-- fields: RawGenerationStallSettings -->
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -360,6 +411,8 @@ The trip condition requires a collapse, not just absence: the run must have acce
 
 `[service.auto_restart.spec_collapse]` fields:
 
+<!-- fields: RawSpecCollapseSettings -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `window` | duration string | `2m` | Rolling window over which draft acceptance is measured, keyed on request completion time and scoped to the current run. Only requests that actually drafted (`draft_n > 0` in the engine's `timings`) count; a single accepted draft token anywhere in the window vetoes the restart. |
@@ -369,7 +422,9 @@ The trip condition requires a collapse, not just absence: the run must have acce
 When a trigger fires, the service drains (SIGTERM with grace, then SIGKILL) and returns to `Idle`; the normal ensure path respawns it — on the next request for an on-demand service, or within a few seconds for a persistent one. An auto-restart emits an `auto_restarted` event on the daemon event stream (see [the API guide](api.md)) and is persisted to the daemon's store, so the recent history is visible after the fact in the service detail view (web UI and `anankectl show`) even when nothing was listening at firing time.
 
 ## Templates
+
 ### llama-cpp
+
 Used for GGUF models via llama.cpp. Only `name`, `template`, `port`, and `model` are required.
 
 ```toml
@@ -479,14 +534,16 @@ llama_server = "/opt/llama-cuda/llama-server"
 
 `CUDA_VISIBLE_DEVICES` is set on the spawned process from the picked GPU id(s) in both cases. Wrapper scripts that launch a container should forward this so the container only sees the picked GPU - for example, `podman run --device "nvidia.com/gpu=${CUDA_VISIBLE_DEVICES:-all}" ...`.
 
+<!-- fields: RawLlamaCppService -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
+| `runtime` | table | mainline llama.cpp | Serving runtime, tagged by `kind`: `{ kind = "ik-llama", mla = 1, dsa = true, attn_max_batch = 512, runtime_repack = false }` selects the ik_llama.cpp fork and its options (`-mla`, `-dsa -fidx`, `-amb`, `-rtr`). Absent means mainline. `dsa` requires f16 KV. Point `llama_server` at a matching binary. ik services use ik's `--spec-type` dialect (`"mtp:n_max=4,p_min=0.5"`). |
 | `model` | path | *required* | Path to the GGUF model file. |
 | `mmproj` | path | none | Path to an optional vision projector GGUF. Services with an `mmproj` render a purple `vision` badge. |
 | `context` | u32 | `4096` (estimator default) | Context window size. If unset, a warning is logged and the estimator defaults to 4096 tokens. |
-| `n_gpu_layers` | i32 | `-1` | Number of layers to offload to GPU. `-1` (default) offloads all layers. Must be `0` under `placement = "cpu-only"`. |
-| `expert_offload` | string or u32 | `"off"` | MoE expert-offload policy (see [MoE Expert Offload](#moe-expert-offload)). |
-| `runtime` | table | mainline llama.cpp | Serving runtime, tagged by `kind`: `{ kind = "ik-llama", mla = 1, dsa = true, attn_max_batch = 512, runtime_repack = false }` selects the ik_llama.cpp fork and its options (`-mla`, `-dsa -fidx`, `-amb`, `-rtr`). Absent means mainline. `dsa` requires f16 KV. Point `llama_server` at a matching binary. ik services use ik's `--spec-type` dialect (`"mtp:n_max=4,p_min=0.5"`). |
+| `n_gpu_layers` | i32 | all layers | Number of layers to offload to GPU. Negative or unset offloads all layers. Must be `0` under `placement = "cpu-only"`. |
+| `expert_offload` | u32 or string | `off` | MoE expert-offload policy (see [MoE Expert Offload](#moe-expert-offload)). |
 | `flash_attn` | bool | `false` | Enable flash attention. Required for quantised KV cache types (`cache_type_k`/`cache_type_v` other than `f16`) on mainline llama.cpp; ik_llama handles quantised caches without this flag. |
 | `cache_type_k` | string | `f16` | KV cache type for keys. Non-`f16` values require `flash_attn = true` (mainline only; ik_llama is exempt). |
 | `cache_type_v` | string | `f16` | KV cache type for values. Non-`f16` values require `flash_attn = true` (mainline only; ik_llama is exempt). |
@@ -498,7 +555,7 @@ llama_server = "/opt/llama-cuda/llama-server"
 | `draft_model` | path | none | Separate draft-model GGUF for speculative decoding (`-md` / `--model-draft`). Requires `spec_type` to be set. |
 | `kv_unified` | bool | `false` | Use a single unified KV cache pool shared across all parallel slots (`-kvu` / `--kv-unified`). With `parallel > 1`, idle slots lend their share to active ones; total KV footprint is unchanged. |
 | `cache_idle_slots` | bool | `true` | When `false`, pass `--no-cache-idle-slots` so idle slots' prompt-cache state is dropped (a stability mitigation). |
-| `cache_ram_mb` | int (MiB) | `8192` | Host RAM cap for llama-server's prompt cache (`-cram`), which holds serialized evicted prompts so a returning conversation skips reprocessing. Always passed through explicitly, so the packer's host reservation and the runtime's cap are the same number; `0` disables the cache and frees the reservation with it. |
+| `cache_ram_mb` | u32 | `8192` | Host RAM cap for llama-server's prompt cache (`-cram`), which holds serialized evicted prompts so a returning conversation skips reprocessing. Always passed through explicitly, so the packer's host reservation and the runtime's cap are the same number; `0` disables the cache and frees the reservation with it. |
 | `metrics` | bool | `false`, but auto-enabled while the `generation_stall` watchdog is on | Expose llama-server's Prometheus `/metrics` endpoint. The generation-stall watchdog needs it and passes `--metrics` automatically while active; an explicit `metrics = false` suppresses the flag and disables that watchdog. |
 | `slots` | bool | `false` | Expose the `/slots` introspection endpoint. Note: reveals prompt contents - avoid on network-reachable ports. |
 | `batch_size` | u32 | none | Context batch size (`-b`). |
@@ -508,13 +565,27 @@ llama_server = "/opt/llama-cuda/llama-server"
 | `numa` | string | none | NUMA thread-and-memory placement strategy (`--numa`): `"distribute"`, `"isolate"`, `"numactl"`. Unset leaves llama.cpp's default. |
 | `jinja` | bool | `false` | Use Jinja chat templates. |
 | `chat_template_file` | path | none | Path to a custom chat template file. |
-| `override_tensor` | array of string | none | Manual tensor placement rules (e.g. `[ ".ffn_(up|down)_exps.=CPU" ]`). Incompatible with sharded split modes (`row`/`tensor`). |
+| `override_tensor` | array of string | none | Manual tensor placement rules (e.g. `[ ".ffn_(up\|down)_exps.=CPU" ]`). Incompatible with sharded split modes (`row`/`tensor`). |
 | `sampling` | table | none | Sampling parameters (see [Sampling](#sampling)). |
 | `estimation` | table | none | Estimator overrides (see [Estimation Overrides](#estimation-overrides)). |
 | `llama_server` | path | daemon's `llama_server` or `$PATH` | Per-service override of the llama-server executable. Has no effect when `launcher` is set. |
-| `launcher` | array of string | none | Full argv template that replaces the default `llama-server -m <model> ...` invocation (see [Custom llama-server Binary or Wrapper](#custom-llama-server-binary-or-wrapper)). |
+| `launcher` | array of string | none | Full argv template that replaces the default `llama-server -m <model> ...` invocation (see [Custom llama-server Binary or Wrapper](#custom-llama-server-binary-or-wrapper)). Rejected alongside `[service.container]`. |
+| `container` | table | none | Run the service in a container (see [Container Workloads](#container-workloads)). |
+
+#### Serving Runtime
+
+<!-- fields: RawRuntime RawIkSettings -->
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `kind` | string | *required* | `"llama-cpp"` or `"ik-llama"`. |
+| `mla` | u32 | none | MLA kernel mode (`-mla`, 0-3). Mode 1 is recommended alongside `dsa = true`: mode 3 gains about 8% shallow prefill but collapses DSA's deep-prefill advantage. |
+| `dsa` | bool | none | Enable DSA sparse attention (`-dsa -fidx`). Requires f16 KV. |
+| `attn_max_batch` | u32 | none | Attention scratch cap in MiB (`-amb`). |
+| `runtime_repack` | bool | none | Repack quants for CPU at load (`-rtr`). Adds load time, and is unnecessary for the already-CPU-fast KS quants. |
 
 #### Estimation Overrides
+
 Override the internal GGUF-aware VRAM estimator's parameters:
 
 ```toml
@@ -523,12 +594,15 @@ compute_buffer_mb = 512
 safety_factor = 1.1
 ```
 
+<!-- fields: EstimationConfig -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `compute_buffer_mb` | u32 | none | Override the estimated compute buffer size (MiB). |
 | `safety_factor` | f32 | none | Multiplier applied to the estimated VRAM footprint. |
 
 #### Sampling
+
 Sampling parameters mapped to `llama-server` CLI flags:
 
 ```toml
@@ -540,6 +614,8 @@ min_p = 0.05
 repeat_penalty = 1.1
 ```
 
+<!-- fields: SamplingConfig -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `temperature` | f32 | none | Sampling temperature. |
@@ -549,6 +625,7 @@ repeat_penalty = 1.1
 | `repeat_penalty` | f32 | none | Repeat penalty applied to generated tokens. |
 
 ### command
+
 Used for arbitrary binaries. Only `name`, `template`, `port`, and `command` are required. To run the command inside Docker or Podman, add a `[service.container]` block rather than wrapping it in a script; see [Container Workloads](#container-workloads).
 
 ```toml
@@ -680,24 +757,30 @@ curl -s -X POST http://localhost:7070/v1/embeddings \
 
 ananke ensures the upstream container is started (cold-starting it on first request if needed), rewrites `model` to `upstream_model`, and relays the embedding vectors back unchanged. The static VRAM pledge is held only while the service is running; on-demand services drain back to idle after `idle_timeout` elapses with no traffic.
 
+<!-- fields: RawCommandService -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `command` | array of string | *required* | argv to execute. Accepts placeholders (see below). |
 | `workdir` | path | none | Working directory for the spawned process. |
 | `allocation` | table | none | Memory reservation (see [Resource Allocation](#resource-allocation)). Required for command services. |
 | `private_port` | u16 | auto-assigned | Upstream port ananke's reverse proxy should forward to. When absent, ananke picks one from the daemon's private-port pool and substitutes it into `command`/`env` via the `${port}` placeholder. Set explicitly when the external service binds a fixed port (e.g. a docker container exposing 18188 on the host). |
-| `shutdown_command` | array of string | none | Optional argv run at drain time after SIGTERM-then-SIGKILL completes. Useful for external services that don't stop via signal - e.g. a docker-run wrapper where SIGTERM reaches the host shell but the container needs an explicit `docker stop`. Accepts the same placeholder substitutions as `command`. |
+| `shutdown_command` | array of string | none | Optional argv run at drain time after SIGTERM-then-SIGKILL completes. Useful for external services that don't stop via signal - e.g. a docker-run wrapper where SIGTERM reaches the host shell but the container needs an explicit `docker stop`. Accepts the same placeholder substitutions as `command`. Rejected alongside `[service.container]`, whose runtime does its own cleanup. |
 | `openai_proxy` | table | none | Opt the service into the OpenAI-compatible multiplexer (see [OpenAI Proxy](#openai-proxy)). |
+| `container` | table | none | Run the service in a container (see [Container Workloads](#container-workloads)). |
 
 ### OpenAI Proxy
 
 A `command`-template service that already speaks the OpenAI API (vLLM, TGI, SGLang, …) can opt into ananke's `/v1/models` and `/v1/chat/completions` multiplexer by adding an `[service.openai_proxy]` block. Without the block, command services stay invisible to the OpenAI surface and are only reachable via their per-service reverse proxy - the same as before.
+
+<!-- fields: RawOpenAiProxy -->
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `upstream_model` | string | none | Model name the upstream server was started with (e.g. via `--served-model-name`). ananke rewrites the JSON `model` field to this value before forwarding. |
 
 ## Container Workloads
+
 Either template can run inside a Docker or Podman container. Add a `[service.container]` block to the service. Without the block the service runs as an ordinary host process and nothing about it changes.
 
 The block does not replace the template; it relocates it. A `llama-cpp` service still gets its placement-derived llama-server argv, and a `command` service still supplies its own. What changes is where that argv runs: as the container's command rather than as a child of the daemon.
@@ -885,33 +968,39 @@ An image whose CMD is to be replaced instead takes the executable as its first a
 
 #### Field Reference
 
+<!-- fields: RawContainerConfig -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `runtime` | string | `docker` | Container runtime to drive. One of `"docker"`, `"podman"`. |
-| `runtime_executable` | path | the runtime name | Absolute path to the runtime binary. Set this when the binary isn't on the daemon's `$PATH` (e.g. a Nix store path). The value is recorded in the launch intent, so a container stays reconcilable across a runtime change. |
+| `runtime_executable` | string | the runtime name | Absolute path to the runtime binary. Set this when the binary isn't on the daemon's `$PATH` (e.g. a Nix store path). The value is recorded in the launch intent, so a container stays reconcilable across a runtime change. |
 | `image` | string | *required* | Image reference to run, e.g. `vllm/vllm-openai:v0.26.0`. Must already be in the runtime's local store: ananke neither pulls nor builds, and a missing image fails the start with the runtime's own error. |
 | `entrypoint` | string | the image's own | Replaces the image ENTRYPOINT. Unset, the image's own applies, including for `llama-cpp` services, whose `llama_server` is a host-side path and is not used inside the container. |
-| `workdir` | path | the image's own | Working directory inside the container. |
+| `workdir` | string | the image's own | Working directory inside the container. |
 | `network` | string | `bridge` | Network mode, one of `"bridge"`, `"host"`. See [Networking](#networking) for what each resolves the service endpoint to. |
 | `container_port` | u16 | *required in bridge mode* | Port the workload binds inside the container. ananke publishes `127.0.0.1:<private_port>:<container_port>`. Rejected as meaningless under host networking. |
 | `ipc` | string | `private` | IPC namespace, one of `"private"`, `"host"`. `host` shares the host `/dev/shm`, which vLLM and other multi-worker runtimes need. |
 | `gpu_device` | string | none | CDI device template expanded once per GPU ananke's placement picked, e.g. `nvidia.com/gpu=${id}`. Must contain `${id}` exactly once. Unset means no GPU is injected; there is no `/dev/nvidia*` fallback. |
-| `env` | table | none | Explicit environment for the container, merged over the service's own `env`. Container services never inherit the daemon's environment: `env_inherit` governs host processes only. |
-| `env_passthrough` | array of string | none | Names of host environment variables forwarded into the container by name, e.g. `["HF_TOKEN"]`. Values are read from the daemon's environment at launch and never rendered into the API, previews, or logs. |
-| `labels` | table | none | User labels applied to the container. The whole `io.ananke.*` namespace is reserved for ananke's ownership labels and rejected here. |
 | `mounts` | array of table | none | Bind mounts (see [Mounts](#mounts)). |
 | `extra_publications` | array of table | none | Port publications beyond the service endpoint (see [Extra publications](#extra-publications)). Bridge mode only. |
+| `env` | map string → string | none | Explicit environment for the container, merged over the service's own `env`. Container services never inherit the daemon's environment: `env_inherit` governs host processes only. |
+| `env_passthrough` | array of string | none | Names of host environment variables forwarded into the container by name, e.g. `["HF_TOKEN"]`. Values are read from the daemon's environment at launch and never rendered into the API, previews, or logs. |
+| `labels` | map string → string | none | User labels applied to the container. The whole `io.ananke.*` namespace is reserved for ananke's ownership labels and rejected here. |
 
 ### Mounts
 
+<!-- fields: RawContainerMount -->
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `source` | path | *required* | Absolute host path. Must exist when the container is created. |
-| `target` | path | *required* | Absolute container path. Two mounts may not share a target. |
+| `source` | string | *required* | Absolute host path. Must exist when the container is created. |
+| `target` | string | *required* | Absolute container path. Two mounts may not share a target. |
 | `read_only` | bool | `false` | Mount read-only. |
 | `selinux` | string | none | SELinux relabel policy, one of `"z"`, `"Z"` (`z` is shared, `Z` is private). Omit on systems without SELinux. |
 
 ### Extra publications
+
+<!-- fields: RawPortPublication -->
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -921,6 +1010,7 @@ An image whose CMD is to be replaced instead takes the executable as its first a
 | `protocol` | string | `tcp` | One of `"tcp"`, `"udp"`. |
 
 ## Service Inheritance
+
 Services can inherit configuration from other services using `extends`. This is useful for sharing common settings across related models:
 
 ```toml
@@ -963,4 +1053,3 @@ migrate_from = "old-gemma-31b"
 port = 8200
 model = "/models/gemma-4-31B.gguf"
 ```
-

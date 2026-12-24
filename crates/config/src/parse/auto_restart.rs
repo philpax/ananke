@@ -2,6 +2,7 @@
 //! boolean-or-settings `Toggle` it is built from, and each trigger's
 //! settings table.
 
+use ananke_config_schema::{ConfigSchema, ConfigType};
 use serde::Deserialize;
 use smol_str::SmolStr;
 
@@ -9,40 +10,51 @@ use smol_str::SmolStr;
 /// service that is alive but degraded. Two independent triggers, both
 /// feeding the existing drain → respawn cycle; guardrails below bound
 /// the churn.
-#[derive(Debug, Default, Deserialize, Clone)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawAutoRestart {
-    /// Error-rate watchdog. Enabled by default (write `error_rate = false`
-    /// to opt a service out). A table tunes the thresholds.
+    /// Error-rate watchdog. `false` disables it; a table enables it and overrides
+    /// individual thresholds.
+    #[config_schema(doc_default = "on, with the defaults below")]
     pub error_rate: Option<Toggle<RawErrorRateSettings>>,
-    /// Periodic restart. Disabled by default; a table with an `interval`
-    /// enables it (write `periodic = false` to be explicit).
+    /// Periodic restart. Absent or `false` disables it; a table (with an
+    /// `interval`) enables it.
+    #[config_schema(doc_default = "off")]
     pub periodic: Option<Toggle<RawPeriodicSettings>>,
-    /// Time-to-first-token stall watchdog. Enabled by default (write
-    /// `ttft_stall = false` to opt a service out). A table tunes the timeout.
+    /// Time-to-first-token stall watchdog. `false` disables it; a table enables it
+    /// and overrides the timeout. Catches a wedged child that accepts a streaming
+    /// request but never emits a frame — a failure the error-rate watchdog cannot
+    /// see, because the request never completes. Restarts only when the whole
+    /// service has gone silent, so it never fights healthy concurrent traffic.
+    #[config_schema(doc_default = "on, with the defaults below")]
     pub ttft_stall: Option<Toggle<RawTtftStallSettings>>,
-    /// Generation-stall watchdog: polls the child's Prometheus `/metrics`
-    /// progress counters and restarts when they stay flat with requests
-    /// in flight. Enabled by default on the `llama-cpp` template (write
-    /// `generation_stall = false` to opt out); disabled by default on the
-    /// `command` template. A table tunes the timeout and poll interval.
+    /// Generation-stall watchdog. Polls the child's `/metrics` progress counters
+    /// and restarts when they stay flat while requests are in flight — the wedge
+    /// `ttft_stall` cannot see, because non-streaming requests give the proxy
+    /// nothing to watch. Needs the child's `--metrics` endpoint.
+    #[config_schema(doc_default = "on for `llama-cpp` services, off for `command` services")]
     pub generation_stall: Option<Toggle<RawGenerationStallSettings>>,
-    /// Speculative-decoding collapse watchdog: restarts when a run that
-    /// previously accepted draft tokens stops accepting any (e.g. all-NaN
-    /// logits after state corruption — a failure that still returns HTTP
-    /// 200). Enabled by default on `llama-cpp` services that configure
-    /// speculative decoding (`spec_type`); an explicit per-service enable
-    /// without `spec_type` is a validation error. A table tunes the window
-    /// and thresholds.
+    /// Speculative-decoding collapse watchdog. Fires when a run that previously
+    /// accepted draft tokens stops accepting any across a full window of drafting
+    /// requests, which indicates corrupted inference state (e.g. all-NaN logits)
+    /// that still returns HTTP 200 and is invisible to the other watchdogs. On by
+    /// default only when `spec_type` is set; an explicit per-service enable without
+    /// `spec_type` is rejected.
+    #[config_schema(doc_default = "on when `spec_type` is set, otherwise off")]
     pub spec_collapse: Option<Toggle<RawSpecCollapseSettings>>,
-    /// Minimum uptime a fresh run must reach before another auto-restart
-    /// may fire — the anti-flap cooldown.
+    /// Minimum uptime a fresh run must reach before an error-rate,
+    /// generation-stall, or spec-collapse restart may fire — the anti-flap
+    /// cooldown.
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_MIN_UPTIME_MS)]
     pub min_uptime: Option<String>,
-    /// How many auto-restarts within [`Self::flap_window`] are tolerated
-    /// before the service is disabled with `AutoRestartLoop` instead of
-    /// restarted again.
+    /// Watchdog restarts (error-rate, stall, generation-stall, and spec-collapse)
+    /// tolerated within `flap_window` before the service is disabled with reason
+    /// `auto_restart_loop` instead of restarted again. Periodic restarts are
+    /// intentional and do not count toward this cap.
+    #[config_schema(default = crate::docs::DEFAULT_AUTO_RESTART_MAX_RESTARTS)]
     pub max_restarts: Option<u32>,
-    /// Sliding window over which [`Self::max_restarts`] is counted.
+    /// Sliding window over which `max_restarts` is counted.
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_FLAP_WINDOW_MS)]
     pub flap_window: Option<String>,
 }
 
@@ -93,71 +105,105 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Toggle<T> {
     }
 }
 
+impl<T: ConfigSchema> ConfigSchema for Toggle<T> {
+    type Default = T::Default;
+    const TYPE: ConfigType = ConfigType::Toggle(&T::TYPE);
+}
+
 /// `[service.auto_restart.error_rate]` thresholds. Every field is optional
 /// and falls back to a built-in default during validation.
-#[derive(Debug, Default, Deserialize, Clone)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawErrorRateSettings {
-    /// Rolling window over which the error rate is measured.
+    /// Rolling window over which the error rate is measured. Scoped to the current
+    /// run, so a fresh process starts from zero.
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_WINDOW_MS)]
     pub window: Option<String>,
-    /// Fraction of requests in the window that must be errors to trigger
-    /// (0.0–1.0).
+    /// Fraction of requests in the window that must be errors to trigger, in (0.0,
+    /// 1.0].
+    #[config_schema(default = crate::docs::DEFAULT_AUTO_RESTART_MAX_ERROR_RATE)]
     pub max_error_rate: Option<f64>,
-    /// Minimum request count in the window before the ratio is trusted —
-    /// stops a 2-of-2-failed service from restarting.
+    /// Minimum request count in the window before the ratio is trusted — stops a
+    /// 2-of-2-failed service from restarting.
+    #[config_schema(default = crate::docs::DEFAULT_AUTO_RESTART_MIN_REQUESTS)]
     pub min_requests: Option<u32>,
     /// How often the watchdog queries the metrics store.
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_POLL_INTERVAL_MS)]
     pub poll_interval: Option<String>,
-    /// Which HTTP statuses count as errors: `"5xx"` (server errors only,
-    /// the default) or `"4xx+5xx"` (any status ≥ 400).
+    /// Which HTTP statuses count as errors. `"5xx"` (server errors only) is the
+    /// default because a 4xx is usually the client's fault, not the service's.
+    /// `"4xx+5xx"` counts any status ≥ 400.
+    #[config_schema(default = "5xx")]
     pub error_statuses: Option<SmolStr>,
 }
 
 /// `[service.auto_restart.ttft_stall]` settings. Only the timeout is tunable.
-#[derive(Debug, Default, Deserialize, Clone)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawTtftStallSettings {
-    /// How long a request may stay in-flight with no response token before
-    /// the service is restarted.
+    /// How long a streaming request may stay in-flight with no response frame
+    /// before the service is restarted. A restart fires only if the *whole service*
+    /// produced no frame in that window — a request merely queued behind a healthy
+    /// generation does not trip it. Only streaming requests are watched
+    /// (non-streaming and embeddings are bounded by `max_request_duration`
+    /// instead). Does not gate on `min_uptime`; the flap cap still applies.
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_TTFT_STALL_MS)]
     pub timeout: Option<String>,
 }
 
 /// `[service.auto_restart.generation_stall]` settings.
-#[derive(Debug, Default, Deserialize, Clone)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawGenerationStallSettings {
-    /// How long the child's progress counters may stay flat, with at least
-    /// one request in flight, before the service is restarted.
+    /// How long the child's `/metrics` progress counters may stay flat, with at
+    /// least one request in flight, before the service is restarted. Healthy
+    /// prefill and decode both advance the counters every batch, so the default is
+    /// unambiguous under load. An idle service (nothing in flight) never trips it.
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_GENERATION_STALL_MS)]
     pub timeout: Option<String>,
     /// How often the child's `/metrics` endpoint is polled.
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_GENERATION_STALL_POLL_MS)]
     pub poll_interval: Option<String>,
 }
 
 /// `[service.auto_restart.spec_collapse]` thresholds. Every field is
 /// optional and falls back to a built-in default during validation.
-#[derive(Debug, Default, Deserialize, Clone)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawSpecCollapseSettings {
-    /// Rolling window over which draft acceptance is measured.
+    /// Rolling window over which draft acceptance is measured, keyed on request
+    /// completion time and scoped to the current run. Only requests that actually
+    /// drafted (`draft_n > 0` in the engine's `timings`) count; a single accepted
+    /// draft token anywhere in the window vetoes the restart.
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_SPEC_COLLAPSE_WINDOW_MS)]
     pub window: Option<String>,
-    /// Minimum count of drafted tokens in the window before an all-zero
-    /// acceptance is trusted — stops a couple of unlucky short generations
-    /// from restarting a healthy service. Tokens rather than requests: long
-    /// generations arrive slowly but draft thousands of tokens each.
+    /// Minimum count of drafted tokens in the window before an all-zero acceptance
+    /// is trusted. Counted in tokens rather than requests so that slow-arriving
+    /// long generations — which draft thousands of tokens each — reach the floor on
+    /// their own; one short unlucky generation stays under it.
+    #[config_schema(default = crate::docs::DEFAULT_AUTO_RESTART_SPEC_COLLAPSE_MIN_DRAFT_TOKENS)]
     pub min_draft_tokens: Option<u64>,
     /// How often the watchdog queries the metrics store.
+    #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_SPEC_COLLAPSE_POLL_MS)]
     pub poll_interval: Option<String>,
 }
 
 /// `[service.auto_restart.periodic]` settings.
-#[derive(Debug, Default, Deserialize, Clone)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawPeriodicSettings {
-    /// How long a run may live before a periodic restart is due. Required
-    /// when periodic is enabled.
+    /// How long a run may live before a periodic restart is due, measured from when
+    /// it entered `Running`.
+    #[config_schema(duration, doc_default = "*required*")]
     pub interval: Option<String>,
-    /// When the interval elapses, how the restart is timed: `"immediate"`,
-    /// `"on-idle"`, or `"on-request"` (the default).
+    /// How the restart is timed once the interval elapses. `immediate` drains and
+    /// respawns at once (interrupting in-flight traffic gracefully). `on-idle`
+    /// waits for a quiet window with no in-flight requests, then restarts — zero
+    /// disruption, but may never fire under continuous load. `on-request` marks the
+    /// run stale and lets the next request drive the restart, blocking that request
+    /// on the fresh process; it guarantees the restart happens even under
+    /// continuous load.
+    #[config_schema(default = "on-request")]
     pub mode: Option<SmolStr>,
 }
 
