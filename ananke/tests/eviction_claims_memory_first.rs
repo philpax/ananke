@@ -21,8 +21,11 @@ use std::{
 
 use ananke::{
     config::{AllocationMode, DeviceSlot, ServiceConfig},
-    supervise::{EnsureOutcome, SupervisorHandle, await_ensure, state::ServiceState},
+    supervise::{
+        EnsureOutcome, SupervisorHandle, await_ensure, drain::DrainReason, state::ServiceState,
+    },
 };
+use ananke_api::events::Event;
 use ananke_proxy::InflightGuard;
 use common::{
     TestHarness, build_harness,
@@ -92,12 +95,14 @@ impl Card {
         InflightGuard::new(self.h.state.inflight.counter(&SmolStr::new(name)))
     }
 
-    /// Check that only `running` is up and pledged, and that the card was
-    /// never shared by more than fits on it.
-    async fn finish(self, running: &str) {
-        assert_eq!(self.state_of(running), ServiceState::Running);
+    /// Check that `running` and nothing else is up and pledged, and that the
+    /// card was never shared by more than fits on it.
+    async fn finish(self, running: &[&str]) {
+        for name in running {
+            assert_eq!(self.state_of(name), ServiceState::Running, "{name}");
+        }
         let pledged: BTreeSet<SmolStr> = self.h.state.allocations.lock().keys().cloned().collect();
-        assert_eq!(pledged, BTreeSet::from([SmolStr::new(running)]));
+        assert_eq!(pledged, running.iter().map(SmolStr::new).collect());
         tokio::time::sleep(Duration::from_millis(50)).await;
         let peak = self.peak.load(Ordering::Relaxed);
         assert!(
@@ -136,7 +141,7 @@ async fn a_running_victim_cannot_take_its_memory_back() {
     big.await.unwrap().unwrap();
     let refused = small_again.await.unwrap().unwrap_err();
     assert!(refused.contains("InsufficientCapacity"), "{refused}");
-    card.finish("big").await;
+    card.finish(&["big"]).await;
 }
 
 /// A fixed placement skips the packer and picks its victims separately.
@@ -162,7 +167,7 @@ async fn a_victim_of_a_fixed_placement_cannot_take_its_memory_back() {
     big.await.unwrap().unwrap();
     let refused = small_again.await.unwrap().unwrap_err();
     assert!(refused.contains("InsufficientCapacity"), "{refused}");
-    card.finish("big").await;
+    card.finish(&["big"]).await;
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -189,7 +194,7 @@ async fn a_starting_victim_cannot_take_its_memory_back() {
     big.await.unwrap().unwrap();
     let refused = small_again.await.unwrap().unwrap_err();
     assert!(refused.contains("InsufficientCapacity"), "{refused}");
-    card.finish("big").await;
+    card.finish(&["big"]).await;
 }
 
 /// Not every pledge is checked against the claim: a dynamic service's grows
@@ -226,7 +231,7 @@ async fn an_eviction_that_fails_halfway_gives_its_claim_up() {
 
     card.h.state.allocations.lock().remove("grown");
     card.start("big").await;
-    card.finish("big").await;
+    card.finish(&["big"]).await;
 }
 
 /// Both starts plan to replace the same victim, and only one can have its
@@ -250,7 +255,7 @@ async fn two_starts_that_evict_the_same_service_do_not_both_run() {
     one.await.unwrap().unwrap();
     two.await.unwrap().unwrap();
     assert_eq!(card.state_of("one"), ServiceState::Idle);
-    card.finish("two").await;
+    card.finish(&["two"]).await;
 }
 
 /// An idle service can be evicted by one it outranks. If its own next request
@@ -282,5 +287,190 @@ async fn a_victim_that_outranks_its_evictor_does_not_deadlock_with_it() {
     card.h.echo_state.unhealthy.store(false, Ordering::Relaxed);
     high_again.await.unwrap().unwrap();
     assert_eq!(card.state_of("low"), ServiceState::Idle);
-    card.finish("high").await;
+    card.finish(&["high"]).await;
+}
+
+/// An eviction needs room for whichever is larger, the start or its victims,
+/// and never for both at once. A service that fits beside either is served
+/// while the eviction is still under way, whatever its priority.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_that_fits_throughout_an_eviction_does_not_wait_for_it() {
+    for priority in [30, 40, 50, 60, 70] {
+        let card = Card::new(vec![
+            service("victim", 10, 40),
+            service("evictor", 16, 60),
+            service("small", 8, priority),
+        ])
+        .await;
+        card.start("victim").await;
+        let busy = card.keep_busy("victim");
+        let evictor = card.request("evictor").await;
+        assert_eq!(card.state_of("victim"), ServiceState::Draining);
+
+        let small = card.request("small").await;
+        let served = tokio::time::timeout(Duration::from_secs(1), small)
+            .await
+            .unwrap_or_else(|_| panic!("priority {priority} waits for the drain"));
+        assert_eq!(served.unwrap(), Ok(()), "priority {priority}");
+        assert_eq!(card.state_of("victim"), ServiceState::Draining);
+
+        drop(busy);
+        evictor.await.unwrap().unwrap();
+        card.finish(&["evictor", "small"]).await;
+    }
+}
+
+/// A victim's pledge passes to its evictor at the claim, and what it holds
+/// beyond that stays until it is gone. Both changes are announced.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_victim_hands_its_pledge_to_its_evictor() {
+    let card = Card::new(vec![service("victim", 20, 40), service("evictor", 14, 60)]).await;
+    card.start("victim").await;
+    let busy = card.keep_busy("victim");
+    let mut events = card.h.state.events.subscribe();
+    let evictor = card.request("evictor").await;
+
+    let pledged = |name: &str| card.h.state.allocations.lock()[name][&DeviceSlot::Gpu(0)] / 1024;
+    assert_eq!((pledged("victim"), pledged("evictor")), (6, 14));
+    let mut announced = BTreeMap::new();
+    while let Ok(event) = events.try_recv() {
+        if let Event::AllocationChanged {
+            service,
+            reservations,
+            ..
+        } = event
+        {
+            announced.insert(service.to_string(), reservations["gpu:0"] / GIB);
+        }
+    }
+    let expected = [("victim", 6), ("evictor", 14)].map(|(name, gib)| (name.to_string(), gib));
+    assert_eq!(announced, BTreeMap::from(expected));
+
+    drop(busy);
+    evictor.await.unwrap().unwrap();
+    card.finish(&["evictor"]).await;
+}
+
+/// Evictions that overlap do not finish together. `late` fits beside both
+/// victims, and beside both evictors, but not beside the first evictor and the
+/// second victim, which is what is on the card in between.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_that_fits_only_before_and_after_two_evictions_waits() {
+    for (priority, outranks) in [(30, false), (70, true)] {
+        let card = Card::new(vec![
+            service("victim-1", 4, 40),
+            service("victim-2", 10, 40),
+            service("evictor-1", 14, 60),
+            service("evictor-2", 2, 60),
+            service("late", 8, priority),
+        ])
+        .await;
+        card.start("victim-1").await;
+        card.start("victim-2").await;
+        let busy_1 = card.keep_busy("victim-1");
+        let busy_2 = card.keep_busy("victim-2");
+        let evictor_1 = card.request("evictor-1").await;
+        assert_eq!(card.state_of("victim-2"), ServiceState::Running);
+        let evictor_2 = card.request("evictor-2").await;
+        assert_eq!(card.state_of("victim-2"), ServiceState::Draining);
+
+        let late = card.request("late").await;
+        drop(busy_1);
+        evictor_1.await.unwrap().unwrap();
+        assert_ne!(card.state_of("late"), ServiceState::Running);
+        drop(busy_2);
+        evictor_2.await.unwrap().unwrap();
+        if outranks {
+            late.await.unwrap().unwrap();
+        } else {
+            let refused = late.await.unwrap().unwrap_err();
+            assert!(refused.contains("InsufficientCapacity"), "{refused}");
+            card.start("late").await;
+        }
+        card.finish(&["evictor-1", "evictor-2", "late"]).await;
+    }
+}
+
+/// The same with one eviction, beside a service that is stopping for another
+/// reason: its memory is not the evictor's to count on.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_unrelated_drain_does_not_make_room_during_an_eviction() {
+    let card = Card::new(vec![
+        service("victim", 4, 40),
+        service("stopping", 10, 40),
+        service("evictor", 14, 60),
+        service("late", 10, 30),
+    ])
+    .await;
+    card.start("victim").await;
+    card.start("stopping").await;
+    let busy_victim = card.keep_busy("victim");
+    let busy_stopping = card.keep_busy("stopping");
+    let evictor = card.request("evictor").await;
+    let stopping = card.handle("stopping");
+    let stop = tokio::spawn(async move { stopping.begin_drain(DrainReason::UserKilled).await });
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert_eq!(card.state_of("stopping"), ServiceState::Draining);
+
+    let refused = card.request("late").await.await.unwrap().unwrap_err();
+    assert!(refused.contains("InsufficientCapacity"), "{refused}");
+    drop(busy_victim);
+    evictor.await.unwrap().unwrap();
+    drop(busy_stopping);
+    stop.await.unwrap();
+    card.start("late").await;
+    card.finish(&["evictor", "late"]).await;
+}
+
+/// A drain can outlast the queue's grace many times over, and the start that
+/// asked for it is not what the grace is there to give up on.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn waiting_for_a_start_that_is_making_room_costs_no_grace() {
+    let card = Card::new(vec![
+        service("victim", 10, 40),
+        service("evictor", 16, 60),
+        service("next", 12, 60),
+    ])
+    .await;
+    card.start("victim").await;
+    let busy = card.keep_busy("victim");
+    let evictor = card.request("evictor").await;
+    let next = card.request("next").await;
+
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(!next.is_finished(), "gave up during the drain");
+    drop(busy);
+    evictor.await.unwrap().unwrap();
+    next.await.unwrap().unwrap();
+    card.finish(&["next"]).await;
+}
+
+/// The same for a queued start's own eviction. If that fails, the next look
+/// at the card says why; there is no busy peer to blame.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_queued_start_whose_own_eviction_fails_is_told_why() {
+    let mut peer = service("peer", 14, 60);
+    peer.stop_grace_ms = 30_000;
+    let card = Card::new(vec![peer, service("queued", 14, 60)]).await;
+    card.h.process_spawner.set_ignore_sigterm(true);
+    card.start("peer").await;
+    card.h.process_spawner.set_ignore_sigterm(false);
+    let busy = card.keep_busy("peer");
+    let queued = card.request("queued").await;
+    drop(busy);
+    wait_until("the queued start to evict its peer", || {
+        card.state_of("peer") == ServiceState::Draining
+    })
+    .await;
+    card.h.state.allocations.lock().insert(
+        "grown".into(),
+        BTreeMap::from([(DeviceSlot::Gpu(0), 14 * 1024)]),
+    );
+
+    let refused = queued.await.unwrap().unwrap_err();
+    assert!(!refused.contains("Blocked"), "{refused}");
+    assert!(refused.contains("weights do not fit"), "{refused}");
+    card.h.state.allocations.lock().remove("grown");
+    card.start("queued").await;
+    card.finish(&["queued"]).await;
 }

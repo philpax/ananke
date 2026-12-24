@@ -32,11 +32,10 @@ const OVERCOMMIT_MARGIN_BYTES: u64 = 512 * 1024 * 1024;
 /// The pledges that will still stand once every drain in progress has
 /// finished: those of services not on their way out.
 ///
-/// A service that is leaving stays in the table until its process is gone,
-/// beside the pledge it is making way for. Counting both would find
-/// contention in memory that is about to be free, and kill a second service
-/// over it. A service without a registry entry was removed from the config
-/// and is being shut down.
+/// A service that is leaving stays in the table until its process is gone.
+/// Counting it would find contention in memory that is about to be free, and
+/// kill a second service over it. A service without a registry entry was
+/// removed from the config and is being shut down.
 pub(crate) fn standing_pledges<T: KillHandle>(
     table: &AllocationTable,
     registry: &ServiceRegistry<T>,

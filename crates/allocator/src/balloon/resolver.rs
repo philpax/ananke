@@ -127,7 +127,14 @@ where
                 exceeded_since = None;
             }
 
-            reconcile_pledge(&service_name, window.samples(), &cfg, &allocations, &events);
+            // A start that evicts this service has taken over its pledge, and
+            // raising it again would count the same memory twice.
+            let leaving = registry
+                .get(&service_name)
+                .is_some_and(|handle| handle.is_draining());
+            if !leaving {
+                reconcile_pledge(&service_name, window.samples(), &cfg, &allocations, &events);
+            }
 
             // Fast-kill self once current usage has stayed above
             // `max_mb * 110 %` for the whole grace period. The reading is

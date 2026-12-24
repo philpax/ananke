@@ -9,6 +9,7 @@ use ananke_api::events::Event;
 use ananke_config::validate::ServiceConfig;
 use ananke_db::Database;
 use parking_lot::Mutex as SyncMutex;
+use smol_str::SmolStr;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
@@ -50,7 +51,7 @@ impl RunLoop {
             pending_ensure_bus: None,
             pending_ensure_source: EnsureSource::default(),
             queued_watch: Vec::new(),
-            queued_since: None,
+            queue_wait: None,
             packed_for_spawn: None,
             oom_attempts: 0,
             rolling_base: RollingBase::default(),
@@ -155,18 +156,24 @@ impl RunLoop {
     /// this service's entry in the allocation table. Called after every
     /// reserve, drain, or eviction that touches our row.
     pub(crate) fn emit_allocation_changed(&self) {
+        self.emit_allocation_changed_of(&self.init.identity.name);
+    }
+
+    /// As [`Self::emit_allocation_changed`], for a victim whose pledge this
+    /// service took over.
+    pub(crate) fn emit_allocation_changed_of(&self, name: &SmolStr) {
         let reservations: std::collections::BTreeMap<String, u64> = self
             .deps
             .allocations
             .lock()
-            .get(&self.init.identity.name)
+            .get(name)
             .cloned()
             .unwrap_or_default()
             .into_iter()
             .map(|(slot, mb)| (slot_to_key(&slot), mb * 1024 * 1024))
             .collect();
         self.deps.events.publish(Event::AllocationChanged {
-            service: self.init.identity.name.clone(),
+            service: name.clone(),
             reservations,
             at_ms: ananke_tracking::now_unix_ms(),
         });

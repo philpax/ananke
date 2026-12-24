@@ -87,7 +87,7 @@ struct ContentionHarness {
     observation: ObservationTable,
     /// Holds the registry handles alive so the resolver's
     /// `registry.get(...)` lookups succeed for the duration of the test.
-    _registry_handles: Vec<Arc<SupervisorHandle>>,
+    registry_handles: Vec<Arc<SupervisorHandle>>,
     shutdown: watch::Sender<bool>,
     join: tokio::task::JoinHandle<()>,
 }
@@ -157,7 +157,7 @@ fn build_harness(
         svc,
         allocations,
         observation,
-        _registry_handles: registry_handles,
+        registry_handles,
         shutdown,
         join,
     }
@@ -444,4 +444,24 @@ async fn growth_beside_a_service_that_is_leaving_kills_nobody() {
 
     let _ = shutdown.send(true);
     resolver.abort();
+}
+
+/// The start that evicts a service takes over its pledge while it drains.
+/// Tracking the memory it still uses would pledge that memory twice.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_service_that_is_leaving_does_not_take_its_pledge_back() {
+    let h = build_harness(0, 12 * 1024, mb(2 * 1024));
+    let leaving = h.registry_handles[0].announce_drain();
+    for _ in 0..3 {
+        h.observation
+            .record_sample(&h.svc, mb(10 * 1024), ananke_system::Rss::default());
+        step().await;
+    }
+    assert_eq!(pledge_mb(&h.allocations, "comfy"), 0);
+
+    drop(leaving);
+    step().await;
+    assert_eq!(pledge_mb(&h.allocations, "comfy"), 10 * 1024);
+
+    let _ = h.shutdown.send(true);
 }
