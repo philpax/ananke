@@ -2,8 +2,11 @@
 //! reservation for the next spawn, and — when the fit is blocked by a busy
 //! peer — parking the caller on a queue that the poll-tick branch retries.
 
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
+use ananke_allocator::eviction::after_eviction;
+use ananke_config::DeviceSlot;
+use ananke_devices::DeviceSnapshot;
 use tracing::{info, warn};
 
 use crate::{
@@ -242,9 +245,10 @@ impl RunLoop {
             pre_evicted = ?pre_evicted,
             "fit_result computed"
         );
+        let mut view = after_eviction(&snap, &table, &pre_evicted).0;
         if let Err(nofit) = fit_result {
             match self.try_eviction_to_fit(&want, &nofit, source).await {
-                Ok(()) => {}
+                Ok(evicted) => view = evicted,
                 Err(RetryPackFailure::NotPossible(reason)) => {
                     let _ = ack.send(EnsureResponse::Unavailable(
                         EnsureFailure::InsufficientCapacity(reason),
@@ -257,14 +261,12 @@ impl RunLoop {
             }
         }
 
-        // Reserve in the allocation table before spawning, capturing what the
-        // rolling update will need when the service later drains back to Idle.
-        self.capture_rolling_base();
-        self.deps
-            .allocations
-            .lock()
-            .insert(self.init.identity.name.clone(), want);
-        self.emit_allocation_changed();
+        // Reserve in the allocation table before spawning. A start that lost
+        // its memory while planning goes to the queue, whose next tick plans
+        // it again as if it had only just arrived.
+        if !self.commit_reservation(want, &view) {
+            return self.enter_queue(ack, Vec::new(), source);
+        }
 
         // Create broadcast channel and subscribe the caller.
         let sender = tokio::sync::broadcast::channel::<StartOutcome>(16).0;
@@ -274,6 +276,40 @@ impl RunLoop {
 
         let next = transition(&self.read_state(), StateEvent::SpawnRequested);
         self.set_state(next);
+        true
+    }
+
+    /// Pledge `want` in the allocation table if it still fits beside every
+    /// pledge there now, and return whether it did. `view` is the devices as
+    /// this start planned them, with the memory its own evictions freed.
+    ///
+    /// Planning reads a copy of the table and may then wait minutes for a
+    /// peer to drain. A manual reservation or another start can claim the
+    /// memory in that time, so the check and the insert share one lock:
+    /// inserting on the strength of the plan would pledge it twice.
+    fn commit_reservation(
+        &mut self,
+        want: BTreeMap<DeviceSlot, u64>,
+        view: &DeviceSnapshot,
+    ) -> bool {
+        let name = &self.init.identity.name;
+        let committed = {
+            let mut table = self.deps.allocations.lock();
+            let fit = ananke_allocator::can_fit(&want, view, &table, Some(name));
+            if fit.is_ok() {
+                table.insert(name.clone(), want);
+            }
+            fit
+        };
+        if let Err(nofit) = committed {
+            info!(service = %name, reason = %nofit, "memory was claimed during planning; planning again");
+            self.packed_for_spawn = None;
+            return false;
+        }
+        // Capture what the rolling update will need when the service later
+        // drains back to Idle.
+        self.capture_rolling_base();
+        self.emit_allocation_changed();
         true
     }
 
@@ -420,9 +456,10 @@ impl RunLoop {
                 &pre_evicted,
             )
         };
+        let mut view = after_eviction(&snap, &table, &pre_evicted).0;
         if let Err(nofit) = fit_result {
             match self.try_eviction_to_fit(&want, &nofit, source).await {
-                Ok(()) => {}
+                Ok(evicted) => view = evicted,
                 Err(RetryPackFailure::NotPossible(reason)) => {
                     self.fail_queue(StartFailureKind::LaunchFailed, reason);
                     return false;
@@ -438,13 +475,12 @@ impl RunLoop {
 
         // Commit the reservation + promote the queued bus to the start
         // carry, then transition to Starting. `handle_active_lifecycle`
-        // will pick it up from here.
-        self.capture_rolling_base();
-        self.deps
-            .allocations
-            .lock()
-            .insert(self.init.identity.name.clone(), want);
-        self.emit_allocation_changed();
+        // will pick it up from here. Losing the memory while planning leaves
+        // the ensure queued with nothing to watch, so the next tick replans.
+        if !self.commit_reservation(want, &view) {
+            self.queued_watch.clear();
+            return false;
+        }
         if let Some(sender) = self.pending_ensure_bus.take() {
             self.start_bus_carry = Some(sender);
         }

@@ -5,9 +5,12 @@
 
 use ananke_allocator::{
     AllocationTable,
-    eviction::{EvictionCandidate, plan_eviction, plan_fixed_eviction, revalidate_eviction},
+    eviction::{
+        EvictionCandidate, after_eviction, plan_eviction, plan_fixed_eviction, revalidate_eviction,
+    },
 };
 use ananke_config::validate::{DEFAULT_SERVICE_PRIORITY, Lifecycle};
+use ananke_devices::DeviceSnapshot;
 use smol_str::SmolStr;
 use tracing::{info, warn};
 
@@ -205,7 +208,8 @@ impl RunLoop {
     }
 
     /// Try to make room by draining lower-priority services, then re-check
-    /// `can_fit`. `Ok(())` means the caller can proceed to reserve;
+    /// `can_fit`. `Ok` means the caller can proceed to reserve, against the
+    /// returned view of the devices with the drained memory credited;
     /// `Err(RetryPackFailure::WaitForBusy)` means eviction couldn't pick a
     /// victim right now but a busy same-or-lower-priority peer exists, so
     /// the caller should queue and retry; `Err(RetryPackFailure::NotPossible)`
@@ -215,7 +219,7 @@ impl RunLoop {
         want: &std::collections::BTreeMap<ananke_config::DeviceSlot, u64>,
         nofit: &ananke_allocator::NoFit,
         source: EnsureSource,
-    ) -> Result<(), RetryPackFailure> {
+    ) -> Result<DeviceSnapshot, RetryPackFailure> {
         // Matching the check in `handle_idle_ensure` and
         // `retry_queued_ensure`: a background-watcher-driven persistent
         // ensure yields when a non-persistent peer is actively loading or
@@ -243,7 +247,7 @@ impl RunLoop {
         });
         let plan = plan_fixed_eviction(&snapshot, &reservations_now, &ranked, &svc, want);
         let to_evict = match plan {
-            Ok(victims) if victims.is_empty() => return Ok(()),
+            Ok(victims) if victims.is_empty() => return Ok(snapshot),
             Ok(victims) => victims,
             Err(_) => Vec::new(),
         };
@@ -310,7 +314,7 @@ impl RunLoop {
                 "eviction insufficient: {again}"
             )));
         }
-        Ok(())
+        Ok(after_eviction(&snapshot, &reservations_now, &to_evict).0)
     }
 
     /// Enumerate every other service that currently holds a VRAM reservation

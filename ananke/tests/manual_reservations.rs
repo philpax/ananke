@@ -5,12 +5,15 @@
 
 mod common;
 
+use std::{collections::BTreeMap, time::Duration};
+
 use ananke::{
     api::{management, openai},
-    config::DeviceSlot,
+    config::{AllocationMode, DeviceSlot, PlacementPolicy},
+    supervise::{EnsureResponse, EnsureSource, StartOutcome, state::ServiceState},
 };
 use ananke_api::reservations::{CreateReservationResponse, ReservationsResponse};
-use ananke_placement::devices::{CpuSnapshot, DeviceSnapshot};
+use ananke_placement::devices::{CpuSnapshot, DeviceSnapshot, GpuSnapshot};
 use ananke_proxy::InflightGuard;
 use axum::{
     body::{Body, to_bytes},
@@ -39,6 +42,70 @@ fn service(name: &str, gib: u64) -> ananke::config::ServiceConfig {
     svc.placement_override.clear();
     svc.placement_override.insert(DeviceSlot::Cpu, gib * 1024);
     svc
+}
+
+fn gpu_snapshot(gib: u64) -> DeviceSnapshot {
+    DeviceSnapshot {
+        gpus: vec![GpuSnapshot {
+            id: 0,
+            name: "GPU 0".into(),
+            total_bytes: gib * GIB,
+            driver_reserved_bytes: 0,
+            free_bytes: gib * GIB,
+        }],
+        ..cpu_snapshot(64)
+    }
+}
+
+/// A GPU service with a static `gib` GiB reservation. Unlike [`service`], it
+/// goes through the packer, so it evicts on the packing path.
+fn gpu_service(name: &str, gib: u64) -> ananke::config::ServiceConfig {
+    let mut svc = minimal_llama_service(name, 0);
+    svc.placement_override.clear();
+    svc.placement_policy = PlacementPolicy::GpuOnly;
+    svc.allocation_mode = AllocationMode::Static {
+        reserve_mb: gib * 1024,
+    };
+    svc
+}
+
+/// Let `svc` keep in-flight requests for longer than any test runs, so a
+/// held guard is what decides when its drain ends.
+fn drains_only_when_quiet(mut svc: ananke::config::ServiceConfig) -> ananke::config::ServiceConfig {
+    svc.max_request_duration_ms = 600_000;
+    svc.drain_timeout_ms = 0;
+    svc
+}
+
+/// Wait for `condition`, which other tasks bring about.
+async fn until(what: &str, condition: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !condition() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting until {what}"));
+}
+
+fn state_of(state: &ananke::daemon::app_state::AppState, name: &str) -> ServiceState {
+    state.registry.get(name).unwrap().peek_state()
+}
+
+fn holds(state: &ananke::daemon::app_state::AppState, name: &str) -> bool {
+    state.allocations.lock().contains_key(name)
+}
+
+/// Whether a start that `response` accepted went on to run.
+async fn started(response: EnsureResponse) -> bool {
+    match response {
+        EnsureResponse::AlreadyRunning => true,
+        EnsureResponse::Waiting { mut rx } => {
+            let outcome = tokio::time::timeout(Duration::from_secs(30), rx.recv()).await;
+            matches!(outcome.unwrap().unwrap(), StartOutcome::Ok)
+        }
+        EnsureResponse::QueueFull | EnsureResponse::Unavailable(_) => false,
+    }
 }
 
 async fn send(
@@ -286,6 +353,44 @@ async fn without_wait_the_reply_comes_before_the_evicted_service_stops() {
     })
     .await
     .expect("alpha stops after the reply");
+
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_that_waited_out_a_drain_does_not_overrun_a_reservation() {
+    let mut peer = drains_only_when_quiet(gpu_service("peer", 20));
+    peer.priority = 10;
+    let mut starter = gpu_service("starter", 20);
+    starter.priority = 90;
+    let h = build_harness(vec![peer, starter]).await;
+    *h.state.snapshot.write() = gpu_snapshot(30);
+    let (st, body) = chat(&h.state, "peer").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+
+    // `starter` outranks the busy `peer`, plans to replace it, and waits for
+    // it to drain. The guard holds it there with its plan already made.
+    let busy = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("peer")));
+    let handle = h.state.registry.get("starter").unwrap();
+    let start = tokio::spawn(async move { handle.ensure(EnsureSource::UserRequest).await });
+    until("peer drains for starter", || {
+        state_of(&h.state, "peer") == ServiceState::Draining
+    })
+    .await;
+
+    // A reservation claims the memory the plan counted on.
+    h.state.allocations.lock().insert(
+        SmolStr::new("reservation:1"),
+        BTreeMap::from([(DeviceSlot::Gpu(0), 25 * 1024)]),
+    );
+    drop(busy);
+
+    let response = start.await.unwrap().unwrap();
+    assert!(
+        !started(response).await,
+        "starter must not run beside the reservation"
+    );
+    assert!(!holds(&h.state, "peer") && !holds(&h.state, "starter"));
 
     h.cleanup().await;
 }

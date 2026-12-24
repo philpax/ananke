@@ -22,8 +22,8 @@ use crate::RunLoop;
 
 impl RunLoop {
     /// Stash what the drain-time rolling update will need from the placement
-    /// just committed. Called from both reservation-commit sites, right before
-    /// the allocation table insert.
+    /// just committed. Called by `commit_reservation`, right after the
+    /// allocation table insert.
     ///
     /// Reads the inputs off `packed_for_spawn`, which the estimator path has
     /// just filled in. A `placement_override` service leaves it `None` and a
