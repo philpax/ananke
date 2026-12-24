@@ -35,9 +35,11 @@ ananke is a GPU/CPU-aware model proxy daemon for Linux. It manages multiple LLMs
     The first request for a model starts it. After 10 idle minutes, by default,
     ananke unloads it to free the memory.
   </Card>
-  <Card title="Makes room by priority">
-    When a model does not fit beside the ones already loaded, a service with a
-    higher priority can displace idle on-demand services.
+  <Card title="Makes room when memory is full">
+    When a model does not fit, ananke can unload an idle on-demand service,
+    whatever its priority. A busy service normally gives way only to a higher
+    priority, and so does an idle persistent one when an on-demand service needs
+    the room.
   </Card>
   <Card title="Runs more than llama.cpp">
     The `llama-cpp` template serves GGUF models, and the `command` template runs
