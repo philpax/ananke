@@ -4,14 +4,22 @@ use std::collections::BTreeMap;
 
 use crate::Allocation;
 
+/// The variable that decides how CUDA numbers the GPUs it can see.
+pub const DEVICE_ORDER: &str = "CUDA_DEVICE_ORDER";
+
 /// Expose the allocated GPUs, and only those, to the child that runs with `env`.
+pub fn expose(env: &mut BTreeMap<String, String>, allocation: &Allocation) {
+    env.insert("CUDA_VISIBLE_DEVICES".into(), render(allocation));
+    number_by_pci_bus(env);
+}
+
+/// Make CUDA number GPUs as ananke does, unless `env` already chooses an order.
 ///
 /// Ananke names GPUs by NVML index, which follows the PCI bus. CUDA numbers them
 /// fastest first unless told otherwise, so on a machine with unlike GPUs the same
-/// index can name another card. An operator's own `CUDA_DEVICE_ORDER` stays.
-pub fn expose(env: &mut BTreeMap<String, String>, allocation: &Allocation) {
-    env.insert("CUDA_VISIBLE_DEVICES".into(), render(allocation));
-    env.entry("CUDA_DEVICE_ORDER".into())
+/// index can name another card, and a tensor split can reach the wrong ones.
+pub fn number_by_pci_bus(env: &mut BTreeMap<String, String>) {
+    env.entry(DEVICE_ORDER.into())
         .or_insert_with(|| "PCI_BUS_ID".into());
 }
 

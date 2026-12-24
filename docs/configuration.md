@@ -666,7 +666,7 @@ An unknown name is an error, so a typo surfaces at config load rather than reach
 
 > Changed in 0.3.0. Placeholders were previously written `{name}`. That form could not be told apart from an argument's own braces without guessing, which made JSON arguments fail and silently rewrote Jinja templates. Rename each placeholder to `${name}`; nothing else needs escaping. A config still using `{name}` does not error, because the text is now literal, but it does warn at config load, naming the service and the entry. Confirm that a service's rendered command still contains the expected value, via `GET /api/services/{name}/command` or the launch-command panel.
 
-The child also inherits `CUDA_VISIBLE_DEVICES` set to the picked GPU id(s). A containerized service does not need to forward it by hand: set `container.gpu_device` and ananke injects exactly the GPUs it picked.
+The child also inherits `CUDA_VISIBLE_DEVICES` set to the picked GPU id(s). A containerized service does not need to forward it by hand: set `container.gpu_device` and ananke injects exactly the GPUs it picked. `CUDA_DEVICE_ORDER=PCI_BUS_ID` is set for both, unless the service sets that variable itself.
 
 The `shutdown_command` field is for external processes that cannot stop via signal alone. ananke runs it after the drain pipeline completes, ensuring a clean exit for a service that does not respond to SIGTERM. A container service has no use for it: native runtime cleanup replaces it, and the two are rejected together.
 
@@ -844,10 +844,11 @@ llama.cpp takes the same resolved endpoint, but as a typed renderer input rather
 
 #### Environment and secrets
 
-`env_inherit` copies the daemon's whole environment into a host process. That is reasonable for a child process and wrong for a container, so it governs host processes only. A container's environment is exactly what the service declares:
+`env_inherit` copies the daemon's whole environment into a host process. That is reasonable for a child process and wrong for a container, so it governs host processes only. A container's environment is what the service declares, plus one default:
 
 - `env` on the service, and `container.env` layered over it, for explicit values.
 - `container.env_passthrough` for names forwarded from the daemon's own environment, e.g. `["HF_TOKEN"]`.
+- `CUDA_DEVICE_ORDER=PCI_BUS_ID`, unless one of the above names that variable, so that CUDA numbers the injected GPUs in the order ananke does.
 
 Passthrough values are read at launch and never leave the runtime invocation: the management API and launch previews show the variable's name only, and nothing expands a secret into a persisted command line or a log line.
 
