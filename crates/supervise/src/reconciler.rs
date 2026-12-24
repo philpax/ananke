@@ -2,7 +2,7 @@
 //!
 //! Subscribes to the daemon event bus. On each `ConfigReloaded`, the
 //! reconciler cross-references the change list with the new effective
-//! config:
+//! config, taking every removal before any addition:
 //!
 //! - Services **removed** from the config: the reconciler closes the
 //!   per-service HTTP proxy listener, so the public port is free for a
@@ -18,7 +18,7 @@
 //!   This mirrors the daemon's boot loop exactly, so added services
 //!   behave as if they had been present at boot.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 
 use ananke_api::events::Event;
 use ananke_config::manager::ConfigManager;
@@ -77,51 +77,47 @@ async fn handle_reload(
     // awaiting, so the arc-swap guard releases promptly. We need the full
     // ServiceConfig to provision adds; cloning is cheap at the ~tens-of-
     // services scale daemons run.
-    let live: BTreeSet<SmolStr>;
-    let live_configs: std::collections::BTreeMap<SmolStr, ananke_config::ServiceConfig>;
+    let live_configs: BTreeMap<SmolStr, ananke_config::ServiceConfig> = config
+        .effective()
+        .services
+        .iter()
+        .map(|s| (s.name.clone(), s.clone()))
+        .collect();
+
+    // `changed` holds only additions and removals. Every removal goes first,
+    // whatever the names: an addition may need the port or the memory that a
+    // removal gives back, as both halves of a rename do, and a proxy whose
+    // bind fails is not retried.
+    for name in changed
+        .iter()
+        .filter(|name| !live_configs.contains_key(*name))
     {
-        let current = config.effective();
-        live = current.services.iter().map(|s| s.name.clone()).collect();
-        live_configs = current
-            .services
-            .iter()
-            .map(|s| (s.name.clone(), s.clone()))
-            .collect();
+        let Some(handle) = registry.remove(name) else {
+            continue;
+        };
+        info!(%name, "draining service removed by config reload");
+        if let Some(prov) = provisioning {
+            prov.proxies.close(name).await;
+        }
+        handle.shutdown().await;
     }
 
     for name in changed {
-        let in_live = live.contains(name);
-        let in_registry = registry.get(name).is_some();
-
-        match (in_live, in_registry) {
-            // Removed: live has it? No. Registry has it? Yes. Drain it.
-            (false, true) => {
-                if let Some(handle) = registry.remove(name) {
-                    info!(%name, "draining service removed by config reload");
-                    if let Some(prov) = provisioning {
-                        prov.proxies.close(name).await;
-                    }
-                    handle.shutdown().await;
-                }
-            }
-            // Added: live has it, registry doesn't — provision.
-            (true, false) => {
-                let Some(prov) = provisioning else {
-                    warn!(%name, "reload added a service but reconciler has no provisioning deps; supervisor not spawned");
-                    continue;
-                };
-                let Some(svc) = live_configs.get(name).cloned() else {
-                    continue;
-                };
-                info!(%name, "provisioning service added by config reload");
-                if let Err(e) = crate::provision::provision_service(svc, prov).await {
-                    error!(%name, error = %e, "provisioning failed for reload-added service");
-                }
-            }
-            // In both (edit to existing service) or in neither (stale
-            // event): nothing to do here — edit-in-place is handled by
-            // the supervisor's `current_svc()` live read at Ensure time.
-            _ => {}
+        let Some(svc) = live_configs.get(name) else {
+            continue;
+        };
+        // Already supervised: the event is stale, and edits reach a live
+        // supervisor through its `current_svc()` read at Ensure time.
+        if registry.get(name).is_some() {
+            continue;
+        }
+        let Some(prov) = provisioning else {
+            warn!(%name, "reload added a service but reconciler has no provisioning deps; supervisor not spawned");
+            continue;
+        };
+        info!(%name, "provisioning service added by config reload");
+        if let Err(e) = crate::provision::provision_service(svc.clone(), prov).await {
+            error!(%name, error = %e, "provisioning failed for reload-added service");
         }
     }
 }

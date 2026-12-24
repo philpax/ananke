@@ -23,6 +23,18 @@ async fn health_status(client: &reqwest::Client, port: u16) -> Result<u16, reqwe
     Ok(resp.status().as_u16())
 }
 
+/// The status of the first answer on `port`. The listener binds inside the
+/// proxy task, so give it a moment.
+async fn first_answer(client: &reqwest::Client, port: u16) -> Option<u16> {
+    for _ in 0..40 {
+        if let Ok(status) = health_status(client, port).await {
+            return Some(status);
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    None
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn removed_then_readded_service_serves_on_its_port() {
     let alpha = minimal_llama_service("alpha", 0);
@@ -44,16 +56,11 @@ async fn removed_then_readded_service_serves_on_its_port() {
         h.state.registry.get("beta").is_some()
     })
     .await;
-    // The listener binds inside the proxy task; give it a moment.
-    let mut first = None;
-    for _ in 0..40 {
-        if let Ok(status) = health_status(&client, port).await {
-            first = Some(status);
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    assert_eq!(first, Some(200), "beta never answered on its port");
+    assert_eq!(
+        first_answer(&client, port).await,
+        Some(200),
+        "beta never answered on its port"
+    );
 
     reload(&h, vec![alpha.clone()], &["beta"]);
     wait_until("beta removed", || h.state.registry.get("beta").is_none()).await;
@@ -76,18 +83,8 @@ async fn removed_then_readded_service_serves_on_its_port() {
         h.state.registry.get("beta").is_some()
     })
     .await;
-    let mut again = None;
-    for _ in 0..40 {
-        match health_status(&client, port).await {
-            Ok(status) => {
-                again = Some(status);
-                break;
-            }
-            Err(_) => tokio::time::sleep(Duration::from_millis(25)).await,
-        }
-    }
     assert_eq!(
-        again,
+        first_answer(&client, port).await,
         Some(200),
         "the re-added beta should serve on its port again"
     );
@@ -97,6 +94,47 @@ async fn removed_then_readded_service_serves_on_its_port() {
     assert_eq!(
         beta_handle.peek_state(),
         ananke::supervise::state::ServiceState::Running
+    );
+
+    h.cleanup().await;
+}
+
+/// A rename is a removal and an addition in one reload, and both want the
+/// port. "alpha" sorts before "zeta", so taking the changes in name order
+/// would bind the new listener while the old one is open. The single-threaded
+/// runtime makes that order certain rather than a race.
+#[tokio::test(flavor = "current_thread")]
+async fn renamed_service_takes_over_the_port() {
+    let h = build_harness(vec![minimal_llama_service("keep", 0)]).await;
+    let keep = h.state.config.effective().services[0].clone();
+    let mut zeta = minimal_llama_service("zeta", common::free_port());
+    zeta.private_port = keep.private_port;
+    let mut alpha = zeta.clone();
+    alpha.name = "alpha".into();
+    let port = zeta.port;
+    let client = reqwest::Client::builder()
+        .pool_max_idle_per_host(0)
+        .build()
+        .unwrap();
+
+    reload(&h, vec![keep.clone(), zeta], &["zeta"]);
+    assert_eq!(first_answer(&client, port).await, Some(200));
+
+    reload(&h, vec![keep, alpha], &["alpha", "zeta"]);
+    wait_until("the rename", || {
+        h.state.registry.get("zeta").is_none() && h.state.registry.get("alpha").is_some()
+    })
+    .await;
+    assert_eq!(
+        first_answer(&client, port).await,
+        Some(200),
+        "the renamed service never bound the port"
+    );
+    let alpha = h.state.registry.get("alpha").unwrap();
+    assert_eq!(
+        alpha.peek_state(),
+        ananke::supervise::state::ServiceState::Running,
+        "the old service's supervisor answered"
     );
 
     h.cleanup().await;
