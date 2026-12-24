@@ -153,25 +153,27 @@ async fn sweep_owned_orphans(
     }
 }
 
-async fn runtimes_seen(db: &Database) -> BTreeSet<String> {
-    runtimes_named(
-        &db.list_running().await.unwrap_or_default(),
-        &db.list_launch_intents().await.unwrap_or_default(),
-    )
-}
-
 /// Every runtime binary the persisted records name. Docker's default is
 /// included so a deployment that has never recorded one is still swept.
-pub(crate) fn runtimes_named(
-    running: &[RunningService],
-    intents: &[ContainerLaunchIntent],
-) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
+async fn runtimes_seen(db: &Database) -> BTreeSet<String> {
+    let mut out = runtimes_named(
+        &db.list_running().await.unwrap_or_default(),
+        &db.list_launch_intents().await.unwrap_or_default(),
+    );
     out.insert(
         ananke_spawn::ContainerRuntime::Docker
             .executable()
             .to_string(),
     );
+    out
+}
+
+/// Every runtime binary these records name, and no default.
+pub(crate) fn runtimes_named(
+    running: &[RunningService],
+    intents: &[ContainerLaunchIntent],
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
     for row in running {
         if let Some(exe) = row
             .runtime_executable

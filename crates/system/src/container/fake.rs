@@ -67,6 +67,8 @@ struct Inner {
     remove_outcomes: Vec<bool>,
     /// When set, every query fails as though the runtime were not running.
     unreachable: bool,
+    /// When set, every query fails as though the binary were not installed.
+    not_installed: bool,
     /// Every executable an engine handle was requested for, in order.
     requested_executables: Vec<String>,
     listed_under: Vec<Option<String>>,
@@ -127,6 +129,7 @@ impl FakeContainerEngine {
                 kill_outcomes: Vec::new(),
                 remove_outcomes: Vec::new(),
                 unreachable: false,
+                not_installed: false,
                 requested_executables: Vec::new(),
                 listed_under: Vec::new(),
             })),
@@ -191,6 +194,27 @@ impl FakeContainerEngine {
     /// one where mistaking "cannot ask" for "not there" destroys records.
     pub fn set_unreachable(&self, unreachable: bool) {
         self.inner.lock().unreachable = unreachable;
+    }
+
+    /// Make every query fail as though the runtime's binary were not on the
+    /// machine at all.
+    pub fn set_not_installed(&self, not_installed: bool) {
+        self.inner.lock().not_installed = not_installed;
+    }
+
+    /// The error a query fails with, if one was asked for.
+    fn query_error(&self) -> Option<ExpectedError> {
+        let inner = self.inner.lock();
+        if inner.not_installed {
+            let executable = self.executable.clone().unwrap_or_else(|| "docker".into());
+            return Some(ExpectedError::executable_missing(executable));
+        }
+        inner.unreachable.then(|| {
+            ExpectedError::config_unparseable(
+                std::path::PathBuf::from("<fake>"),
+                "cannot connect to the container runtime".to_string(),
+            )
+        })
     }
 
     /// Executables an engine handle was requested for, in order. Lets a
@@ -356,11 +380,8 @@ impl ContainerEngine for FakeContainerEngine {
     }
 
     async fn inspect(&self, id: &str) -> Result<Option<ContainerInspect>, ExpectedError> {
-        if self.inner.lock().unreachable {
-            return Err(ExpectedError::config_unparseable(
-                std::path::PathBuf::from("<fake>"),
-                "cannot connect to the container runtime".to_string(),
-            ));
+        if let Some(error) = self.query_error() {
+            return Err(error);
         }
         let inner = self.inner.lock();
         let slot = inner
@@ -413,11 +434,8 @@ impl ContainerEngine for FakeContainerEngine {
 
     async fn list(&self, filters: &[String]) -> Result<Vec<ContainerSummary>, ExpectedError> {
         self.inner.lock().listed_under.push(self.executable.clone());
-        if self.inner.lock().unreachable {
-            return Err(ExpectedError::config_unparseable(
-                std::path::PathBuf::from("<fake>"),
-                "cannot connect to the container runtime".to_string(),
-            ));
+        if let Some(error) = self.query_error() {
+            return Err(error);
         }
         let inner = self.inner.lock();
         let mut out = Vec::new();

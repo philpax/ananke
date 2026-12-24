@@ -14,6 +14,7 @@ use std::{
 };
 
 use ananke_db::Relocation;
+use ananke_spawn::ContainerRuntime;
 use ananke_system::{ProcFs, container::ContainerEngine};
 use tracing::{info, warn};
 
@@ -52,7 +53,9 @@ pub struct LeftBehind {
 ///
 /// `configured` names the runtimes the current config uses. The records alone
 /// are not enough: a copy taken while nothing was running has none, and the
-/// original may have started containers since.
+/// original may have started containers since. When neither names a runtime,
+/// Docker is tried in case the config once did, and its absence is not worth
+/// reporting.
 pub async fn survey(
     relocation: &Relocation,
     configured: &BTreeSet<String>,
@@ -63,6 +66,10 @@ pub async fn survey(
 
     let mut runtimes = runtimes_named(&relocation.running, &relocation.intents);
     runtimes.extend(configured.iter().cloned());
+    let guessed = runtimes.is_empty();
+    if guessed {
+        runtimes.insert(ContainerRuntime::Docker.executable().to_string());
+    }
     let filters = [format!("label={OWNER_LABEL}={}", relocation.previous_owner)];
     // Keyed by id, because two of the binaries may drive the same runtime.
     let mut containers = BTreeMap::new();
@@ -79,6 +86,7 @@ pub async fn survey(
                 }
                 continue;
             }
+            Ok(Err(e)) if guessed && e.is_executable_missing() => continue,
             Ok(Err(e)) => e.to_string(),
             Err(_) => format!("no answer within {}s", LIST_BOUND.as_secs()),
         };

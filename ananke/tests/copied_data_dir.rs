@@ -284,6 +284,53 @@ async fn a_runtime_that_does_not_answer_is_reported() {
 }
 
 #[tokio::test]
+async fn docker_is_only_asked_when_nothing_names_a_runtime() {
+    let host = Host::new();
+    let engine = &host.fakes.container_engine;
+    let original = host.original().await;
+
+    let copy = original.copy_in_memory_to(Path::new(COPY)).await.unwrap();
+    let before = engine.listed_under().len();
+    host.survey(&copy, &["podman"]).await;
+    assert_eq!(engine.listed_under()[before..], [Some("podman".into())]);
+
+    let copy = original.copy_in_memory_to(Path::new(COPY)).await.unwrap();
+    let before = engine.listed_under().len();
+    host.survey(&copy, &[]).await;
+    assert_eq!(engine.listed_under()[before..], [Some("docker".into())]);
+}
+
+#[tokio::test]
+async fn a_missing_runtime_is_only_reported_if_something_names_it() {
+    let host = Host::new();
+    let engine = &host.fakes.container_engine;
+    let idle = host.original().await;
+    let used = host.original().await;
+    host.launch(&used, &container_service()).await;
+    engine.set_not_installed(true);
+
+    // Docker is a guess here, and a host without it has nothing to check.
+    let copy = idle.copy_in_memory_to(Path::new(COPY)).await.unwrap();
+    assert!(host.survey(&copy, &[]).await.unanswered.is_empty());
+
+    // The config or the records say there may be containers to look for.
+    let copy = idle.copy_in_memory_to(Path::new(COPY)).await.unwrap();
+    let left = host.survey(&copy, &["podman"]).await;
+    assert_eq!(left.unanswered.len(), 1);
+    assert_eq!(left.unanswered[0].runtime, "podman");
+    let copy = used.copy_in_memory_to(Path::new(COPY)).await.unwrap();
+    let left = host.survey(&copy, &[]).await;
+    assert_eq!(left.unanswered.len(), 1);
+    assert_eq!(left.unanswered[0].runtime, "docker");
+
+    // An installed Docker that does not answer is still worth reporting.
+    engine.set_not_installed(false);
+    engine.set_unreachable(true);
+    let copy = idle.copy_in_memory_to(Path::new(COPY)).await.unwrap();
+    assert_eq!(host.survey(&copy, &[]).await.unanswered.len(), 1);
+}
+
+#[tokio::test]
 async fn a_reused_pid_is_not_reported() {
     let host = Host::new();
     let original = host.original().await;

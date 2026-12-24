@@ -326,10 +326,10 @@ async fn run_checked(exe: &str, what: &str, argv: &[String]) -> Result<String, E
     // The command is short-lived and always awaited to completion here, but
     // the future can still be dropped by a `select!` losing its race.
     cmd.kill_on_drop(true);
-    let output = cmd
-        .output()
-        .await
-        .map_err(|e| cli_err(format!("{exe} {what}: {e}")))?;
+    let output = cmd.output().await.map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => ExpectedError::executable_missing(exe.to_string()),
+        _ => cli_err(format!("{exe} {what}: {e}")),
+    })?;
     if !output.status.success() {
         return Err(cli_err(format!(
             "{exe} {what}: {}",
@@ -486,6 +486,7 @@ mod tests {
         let argv = vec!["false".to_string(), "create".to_string()];
         let err = run_checked("false", "create", &argv).await.unwrap_err();
         assert!(format!("{err}").contains("false create"), "{err}");
+        assert!(!err.is_executable_missing());
 
         // A binary that is not there is also a failure, not an absence.
         let argv = vec!["definitely-not-a-runtime".to_string()];
@@ -493,6 +494,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(!is_absent(&err.to_string()), "{err}");
+        assert!(err.is_executable_missing(), "{err}");
     }
 
     #[tokio::test]
