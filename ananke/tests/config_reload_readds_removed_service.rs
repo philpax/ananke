@@ -205,6 +205,35 @@ async fn an_addition_uses_the_config_as_it_is_after_the_drains() {
     h.cleanup().await;
 }
 
+/// One removal that is slow to drain holds up neither the others' ports nor
+/// their drains.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn removed_services_do_not_wait_for_each_other() {
+    let h = build_harness(vec![minimal_llama_service("keep", 0)]).await;
+    let keep = h.state.config.effective().services[0].clone();
+    let one = add_slow_to_stop(&h, "one").await;
+    let two = add_slow_to_stop(&h, "two").await;
+    assert_eq!(live_children(&h), 2);
+
+    let removed_at = tokio::time::Instant::now();
+    reload(&h, vec![keep], &["one", "two"]);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(live_children(&h), 2, "both should still be draining");
+    for svc in [one, two] {
+        assert!(h.state.registry.get(&svc.name).is_none(), "{}", svc.name);
+        assert!(
+            TcpStream::connect(("127.0.0.1", svc.port)).await.is_err(),
+            "{} still accepts connections",
+            svc.name
+        );
+    }
+    wait_until("both to stop", || live_children(&h) == 0).await;
+    let took = removed_at.elapsed();
+    assert!(took < Duration::from_secs(12), "drained in turn: {took:?}");
+
+    h.cleanup().await;
+}
+
 /// Open a raw connection once the proxy is listening. The keep-alive tests
 /// watch the connection itself, which a client's pool would hide.
 async fn connect(port: u16) -> TcpStream {
