@@ -69,6 +69,7 @@ export function ModelDropdown({
   const shown = needle
     ? models.filter((s) => s.name.toLowerCase().includes(needle))
     : models;
+  const grouped = hasGroups(models);
   const groups = groupByPath(shown);
   const first = servicesInOrder(groups)[0];
 
@@ -82,7 +83,7 @@ export function ModelDropdown({
         s.name === selected && "bg-selected",
       )}
     >
-      <ModelLabel service={s} wrap />
+      <ModelLabel service={s} wrap={grouped} />
     </button>
   );
 
@@ -127,7 +128,7 @@ export function ModelDropdown({
             <p className="px-3 py-2 text-sm text-muted">
               {t("chat.noMatchingModels")}
             </p>
-          ) : hasGroups(models) ? (
+          ) : grouped ? (
             groups.map((g) => (
               <ModelGroup key={g.path} group={g} renderOption={renderOption} />
             ))

@@ -53,6 +53,7 @@ describe("ModelDropdown", () => {
     open([service("b", "running"), service("a", "idle")]);
     expect(names()).toEqual(["b", "a"]);
     expect(screen.queryByText("Ungrouped")).not.toBeInTheDocument();
+    expect(screen.getByText("a")).toHaveClass("truncate");
   });
 
   it("shows a model's state and that it is unlisted inside its group", () => {
