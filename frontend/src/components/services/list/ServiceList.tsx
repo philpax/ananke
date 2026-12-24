@@ -101,14 +101,17 @@ export function ServiceList({
 
   // A deep link lands on a service that may be far down the list, and that
   // is not in the list until the services load. The element is the service's
-  // link, or the header of the collapsed group around it.
+  // link, or the header of the collapsed group around it. A link is only the
+  // first line of its row, which has to be in view as a whole.
   const selectedElement = useRef<HTMLElement>(null);
   const selectedRef = (element: HTMLElement | null) => {
     selectedElement.current = element;
   };
   const loaded = services.data !== undefined;
   useEffect(() => {
-    selectedElement.current?.scrollIntoView?.({ block: "nearest" });
+    const element = selectedElement.current;
+    const row = element?.closest("li") ?? element;
+    row?.scrollIntoView?.({ block: "nearest" });
   }, [selected, loaded]);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {

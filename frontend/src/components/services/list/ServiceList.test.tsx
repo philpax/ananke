@@ -367,9 +367,9 @@ describe("ServiceList with groups", () => {
 
   it("scrolls to what stands for the selection once the list loads", async () => {
     // jsdom lays nothing out, so it has no `scrollIntoView` to spy on.
-    const scrolled: (string | null)[] = [];
+    const scrolled: unknown[] = [];
     Element.prototype.scrollIntoView = function (this: Element) {
-      scrolled.push(this.getAttribute("data-list-item"));
+      scrolled.push(this);
     };
     onTestFinished(() => {
       Reflect.deleteProperty(Element.prototype, "scrollIntoView");
@@ -378,13 +378,16 @@ describe("ServiceList with groups", () => {
     const first = renderLive(<ServiceList selected="deep" />);
     expect(scrolled).toEqual([]);
     await setServices(first.client, grouped);
-    expect(scrolled).toEqual(["service:deep"]);
+    // The whole row, whose state and footprint are below the name.
+    const row = screen.getByRole("link", { name: "deep" }).closest("li");
+    expect(scrolled).toEqual([row]);
+    expect(within(row!).getByText("failed")).toBeVisible();
     first.unmount();
 
     localStorage.setItem("ananke-collapsed-groups", '["Qwen4"]');
     const second = renderLive(<ServiceList selected="deep" />);
     await setServices(second.client, grouped);
-    expect(scrolled).toEqual(["service:deep", "group:Qwen4"]);
+    expect(scrolled).toEqual([row, header(/^Qwen4/)]);
   });
 
   it("moves the tab stop to whatever was clicked last", () => {
