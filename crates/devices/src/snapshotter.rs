@@ -1,9 +1,8 @@
-//! Linux-only: 2-second-cadence device snapshotter.
+//! Linux-only: the device snapshotter, which samples every two seconds and
+//! whenever [`SharedSnapshot::refresh`] asks.
 //!
-//! Samples NVML (if available) and /proc/meminfo once per tick and writes
-//! into an `Arc<RwLock<DeviceSnapshot>>` shared with readers (allocator,
-//! management API). Readers never block the sampler; the sampler replaces
-//! the whole snapshot atomically.
+//! Each sample reads NVML (if available) and /proc/meminfo and replaces the
+//! whole [`SharedSnapshot`], which the allocator and the management API read.
 //!
 //! Also samples per-service observed memory: for each running service, sums
 //! NVML VRAM + /proc/<pid>/status VmRSS and calls `observation.record_sample`.
@@ -75,9 +74,8 @@ pub fn spawn<T: Send + Sync + 'static>(
 ///    workloads (Docker, etc.) where the actual workload is reparented
 ///    out of the daemon's process tree, so pid lineage breaks.
 ///
-/// The parent map is built once per tick and reused across services so
-/// the per-tick cost stays at one `/proc` walk regardless of service
-/// count.
+/// The parent map is built once per sample and reused across services so
+/// the cost stays at one `/proc` walk regardless of service count.
 fn sample_observation<T: Send + Sync + 'static>(
     probe: &Option<Arc<dyn GpuProbe>>,
     observation: &ObservationTable,
