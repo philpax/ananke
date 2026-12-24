@@ -94,6 +94,15 @@ impl RunLoop {
                                 } else {
                                     let rx = sender.subscribe();
                                     let _ = ack.send(EnsureResponse::Waiting { rx });
+                                    // A user who joins a start the watcher
+                                    // queued may evict peers the watcher may
+                                    // not, so plan again at the next tick.
+                                    if source == EnsureSource::UserRequest
+                                        && self.pending_ensure_source != source
+                                    {
+                                        self.pending_ensure_source = source;
+                                        self.queued_watch.clear();
+                                    }
                                 }
                             } else if self.handle_idle_ensure(ack, source).await {
                                 return Step::Continue;
@@ -184,7 +193,7 @@ impl RunLoop {
                     reason = %msg,
                     "initial pack failed; retrying with eviction"
                 );
-                match self.retry_pack_with_eviction(&snap, &table).await {
+                match self.retry_pack_with_eviction(&snap, &table, source).await {
                     Ok((want, victims)) => (want, victims),
                     Err(RetryPackFailure::NotPossible(retry_reason)) => {
                         // Reason is already logged by `retry_pack_with_eviction`
@@ -425,7 +434,7 @@ impl RunLoop {
         let (want, pre_evicted) = match self.compute_reservation_map(&snap, &table) {
             Ok(w) => (w, Vec::new()),
             Err(ReservationFailure::PackFailed(_)) => {
-                match self.retry_pack_with_eviction(&snap, &table).await {
+                match self.retry_pack_with_eviction(&snap, &table, source).await {
                     Ok((want, victims)) => (want, victims),
                     Err(RetryPackFailure::WaitForBusy { busy_peers }) => {
                         self.queued_watch = busy_peers;

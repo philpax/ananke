@@ -9,6 +9,10 @@
 //! service stays where it was and we try again on the next tick — no
 //! special-case needed for "wait until VRAM frees".
 //!
+//! An ensure from here evicts another persistent service only at a strictly
+//! lower priority. Of two that do not fit together, the one that is up
+//! stays up.
+//!
 //! The tick is deliberately slower than the supervisor command
 //! channel is fast, so we don't meaningfully load the registry.
 //! `ensure()` is idempotent once a service is already

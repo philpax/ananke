@@ -95,6 +95,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - `[openai_api] allow_cors` defaults to `true`, as documented. It was off in a config without an `[openai_api]` section. Set `allow_cors = false` to keep blocking cross-origin browser access.
 - A service using `extends` can override its parent's `modality` and `tracking`. The child's value was dropped.
 - A type error or unknown key in a `[[service]]` names the service, rather than pointing at the first service in the file.
+- Two persistent services that do not fit together no longer evict each other every five seconds. A persistent service brought back in the background evicts another only at a strictly lower priority. A start you ask for still replaces an idle one of the same priority.
 
 ### Notes
 

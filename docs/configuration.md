@@ -162,7 +162,7 @@ These fields appear at the top level of every `[[service]]` block, regardless of
 Each service runs in one of two modes:
 
 - **On-Demand (Default)**: Loaded only when a request arrives. Unloaded after a configurable `idle_timeout` (default: 10m) to free up VRAM.
-- **Persistent**: Stays loaded in memory indefinitely, ensuring zero-latency startup for critical models.
+- **Persistent**: Stays loaded in memory indefinitely, ensuring zero-latency startup for critical models. A persistent service that stops is started again when there is room; to make room it evicts another persistent service only if that one has a lower `priority`. Give the service you want up the higher priority when two do not fit together.
 
 ```toml
 [[service]]

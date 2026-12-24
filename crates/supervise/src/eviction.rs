@@ -103,6 +103,7 @@ impl RunLoop {
         &mut self,
         snap: &ananke_devices::DeviceSnapshot,
         table: &ananke_allocator::AllocationTable,
+        source: EnsureSource,
     ) -> Result<
         (
             std::collections::BTreeMap<ananke_config::DeviceSlot, u64>,
@@ -110,7 +111,7 @@ impl RunLoop {
         ),
         RetryPackFailure,
     > {
-        let candidates = self.collect_eviction_candidates().await;
+        let candidates = self.collect_eviction_candidates(source).await;
         let my_priority = self.current_svc().priority;
         let my_lifecycle = self.current_svc().lifecycle;
 
@@ -233,7 +234,7 @@ impl RunLoop {
                 "persistent service yielding to active non-persistent peer".into(),
             ));
         }
-        let candidates = self.collect_eviction_candidates().await;
+        let candidates = self.collect_eviction_candidates(source).await;
 
         let reservations_now = self.deps.allocations.lock().clone();
         let snapshot = self.deps.snapshot.read().clone();
@@ -322,10 +323,19 @@ impl RunLoop {
     /// snapshotting our own supervisor, and skips peers with no allocation
     /// — an empty slot in the registry has nothing to give up, so it isn't
     /// an eviction candidate, it's just a registered service that hasn't
-    /// started yet.
-    pub(crate) async fn collect_eviction_candidates(&self) -> Vec<EvictionCandidate> {
+    /// started yet. A start from the background watcher sees only the peers
+    /// it may displace, so it does not wait for one it never could.
+    pub(crate) async fn collect_eviction_candidates(
+        &self,
+        source: EnsureSource,
+    ) -> Vec<EvictionCandidate> {
         let table = self.deps.allocations.lock().clone();
-        eviction_candidates(&self.init.identity.name, &self.deps, &table)
+        let mut candidates = eviction_candidates(&self.init.identity.name, &self.deps, &table);
+        if source == EnsureSource::BackgroundWatcher {
+            let priority = self.current_svc().priority;
+            candidates.retain(|candidate| candidate.is_evictable_by_watcher(priority));
+        }
+        candidates
     }
 
     /// The "persistent yields to active non-persistent" predicate: this
