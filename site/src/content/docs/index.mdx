@@ -4,14 +4,14 @@ template: splash
 hero:
   tagline: One daemon in front of all your models. ananke starts a model when a request arrives, unloads it when it goes idle, and works out how much memory a GGUF model needs.
   actions:
-    - text: Quick start
-      link: "#quick-start"
+    - text: Get started
+      link: /ananke/tutorials/first-model/
     - text: Configuration
       link: /ananke/reference/configuration/
       variant: secondary
 ---
 
-import { Card, CardGrid, LinkCard, Steps } from "@astrojs/starlight/components";
+import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
 
 ananke is a GPU/CPU-aware model proxy daemon for Linux. It manages multiple LLMs and other AI tools, such as ComfyUI, on one machine, behind an OpenAI-compatible API.
 
@@ -41,12 +41,12 @@ This site describes the `main` branch, so the latest release can lack some of th
     When a model does not fit, ananke can unload an idle on-demand service,
     whatever its priority. A busy service normally gives way only to a higher
     priority, and so does an idle persistent one when an on-demand service needs
-    the room.
+    the room. [Eviction](/ananke/explanation/eviction/) has the rules.
   </Card>
   <Card title="Runs more than llama.cpp">
     The `llama-cpp` template serves GGUF models, and the `command` template runs
     any other program. Either can run in a [Docker or Podman
-    container](/ananke/reference/configuration/#container-workloads).
+    container](/ananke/how-to/containers/).
   </Card>
   <Card title="Restarts stuck services">
     Watchdogs restart a service that is still running but has stopped answering
@@ -60,62 +60,33 @@ This site describes the `main` branch, so the latest release can lack some of th
   </Card>
 </CardGrid>
 
-## Quick start
-
-This serves a GGUF model with llama.cpp. It needs the NVIDIA driver and `llama-server` on your `PATH`. The README also covers [NixOS](https://github.com/philpax/ananke#nixos) and [building from source](https://github.com/philpax/ananke#building-from-source).
-
-<Steps>
-
-1. Download a binary from the [releases page](https://github.com/philpax/ananke/releases), and put `ananke` and `anankectl` on your `PATH`.
-
-2. Create `~/.config/ananke/config.toml` with one service:
-
-   ```toml
-   [[service]]
-   name = "my-model"
-   template = "llama-cpp"
-   port = 8200
-   model = "/path/to/model.gguf"
-   ```
-
-3. Start the daemon:
-
-   ```bash
-   ananke
-   ```
-
-4. Open `http://localhost:7071` for the web dashboard, or send a request to the OpenAI-compatible API:
-
-   ```bash
-   curl http://127.0.0.1:7070/v1/chat/completions \
-     -H "Content-Type: application/json" \
-     -d '{"model": "my-model", "messages": [{"role": "user", "content": "Hello!"}]}'
-   ```
-
-</Steps>
-
 ## Documentation
 
 <CardGrid>
   <LinkCard
-    title="Configuration"
-    description="Every setting for the daemon, its devices, and its services."
-    href="/ananke/reference/configuration/"
+    title="Serve your first model"
+    description="Install ananke, and watch it load and unload a small model."
+    href="/ananke/tutorials/first-model/"
   />
   <LinkCard
-    title="API"
-    description="The OpenAI-compatible API, the management API, and the live WebSocket."
-    href="/ananke/reference/api/"
+    title="Diagnose a failed start"
+    description="What each error means, and what to do about it."
+    href="/ananke/how-to/failed-start/"
   />
   <LinkCard
-    title="Auto-restart"
-    description="How ananke finds and restarts services that have stopped working."
-    href="/ananke/explanation/auto-restart/"
+    title="Service settings"
+    description="Everything a service can set, whichever program it runs."
+    href="/ananke/reference/services/"
   />
   <LinkCard
-    title="The memory model"
-    description="Where each part of a memory estimate comes from."
-    href="/ananke/explanation/memory-model/"
+    title="Eviction, priorities, and lifecycles"
+    description="Which services ananke stops to make room, and why."
+    href="/ananke/explanation/eviction/"
+  />
+  <LinkCard
+    title="ananke and its alternatives"
+    description="How it compares with llama-swap, Large Model Proxy, and Goldseam."
+    href="/ananke/explanation/comparison/"
   />
   <LinkCard
     title="Changelog"

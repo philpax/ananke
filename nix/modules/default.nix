@@ -55,7 +55,7 @@ in
         config.daemon.data_dir = lib.mkDefault "/var/lib/ananke";
       };
       default = { };
-      description = "The daemon's configuration, with the keys of its TOML file. See docs/configuration.md.";
+      description = "The daemon's configuration, with the keys of its TOML file. See docs/reference/configuration.md.";
     };
 
     configFile = lib.mkOption {

@@ -8,7 +8,7 @@ The repository contains three main components:
 
 - The Rust backend, a workspace producing two binaries: `ananke` (the daemon) and `anankectl` (the CLI).
 - The frontend at `frontend/`, which is the web UI for this project. It is a Vite-based React 19 application written in TypeScript, styled with Tailwind CSS 4, and built with the React Compiler enabled.
-- The documentation site at `site/`, which is built with Astro Starlight and published at <https://philpax.github.io/ananke>. It shows a landing page, `CHANGELOG.md`, and the files in `docs/`, which it reads in place. List a new `docs/*.md` file in `site/src/repository/pages.ts`, and check the site with `npm run lint` and `npm run build` in `site/`.
+- The documentation site at `site/`, which is built with Astro Starlight and published at <https://philpax.github.io/ananke>. It shows a landing page, `CHANGELOG.md`, and the files in `docs/`, which it reads in place. `docs/` has a folder for each of the four [Diátaxis](https://diataxis.fr) kinds: tutorials, how-to guides, reference, and explanation. State a fact on one page and link to it from the others. List a new page in `site/src/repository/pages.ts`, and check the site with `npm run lint` and `npm run build` in `site/`.
 
 All three share the general conventions below. The Rust- and TypeScript-specific sections that follow apply to their respective trees.
 
@@ -168,7 +168,7 @@ Regenerating makes new fields *typed*; it doesn't make them *visible*. When a ba
 - Always use the Oxford comma.
 - Don't omit articles ("a", "an", "the"). Write "the file has a newer version" not "file has newer version".
 - Comments describe the present state. Reserve past-tense narration for the rare case where history explains a standing "why".
-- Keep the user-facing docs in sync with code changes. Generate them from the code and check them in CI, rather than relying on anyone remembering. The parse types in `crates/config/src/parse/` are the source of truth for the config: `cargo xtask gen-config` fills in the field tables of `docs/configuration.md` and writes `nix/config-options.nix` from their doc comments, serde attributes, and `#[config_schema(...)]` defaults. A field's doc comment is what an operator reads, so write it for one. The rest of `docs/configuration.md` is edited by hand; a new config type needs a `<!-- fields: TypeName -->` marker there to say where its table goes. Likewise, changes to service states or the management/OpenAI API surface should be reflected in `docs/api.md` (run `cargo xtask gen-api-docs` to regenerate). Treat a code change that touches these areas as incomplete until the docs are updated.
+- Keep the user-facing docs in sync with code changes. Generate them from the code and check them in CI, rather than relying on anyone remembering. The parse types in `crates/config/src/parse/` are the source of truth for the config: `cargo xtask gen-config` fills in the field tables in `docs/reference/` and writes `nix/config-options.nix` from their doc comments, serde attributes, and `#[config_schema(...)]` defaults. A field's doc comment is what an operator reads, so write it for one, with links relative to `docs/reference/`. The rest of those pages is edited by hand; a new config type needs a `<!-- fields: TypeName -->` marker on one of them to say where its table goes. Likewise, changes to service states or the management/OpenAI API surface should be reflected in `docs/reference/api.md` (run `cargo xtask gen-api-docs` to regenerate), and changes to `anankectl`'s commands in `docs/reference/anankectl.md` (run `cargo xtask gen-cli-docs`). Treat a code change that touches these areas as incomplete until the docs are updated.
 
 ### Code organization
 
@@ -307,7 +307,7 @@ The Rust stack is chosen; don't silently introduce alternatives when one of thes
 
 ### Adding a new model architecture
 
-When a new model family ships with a `general.architecture` value that ananke does not yet recognise, the estimator refuses it with `UnknownArchitecture`. The operator's only recourse is to declare the reservation explicitly — `mode` plus `reserve_gb`, the same way a `command` service does — which skips the estimator and the packer entirely. Adding proper support takes three steps:
+When a new model family ships with a `general.architecture` value that ananke does not yet recognise, the estimator refuses it with `UnknownArchitecture`. The operator's only recourse is to set `devices.placement_override`, which skips the estimator and the packer entirely. Adding proper support takes three steps:
 
 1. **Dump the GGUF metadata.** Run the `dump-gguf` example against the first shard:
 
@@ -331,7 +331,7 @@ When a new model family ships with a `general.architecture` value that ananke do
 
    e. Run the full test suite: `cargo test --workspace --all-features` and `cargo clippy --all-targets --all-features -- -D warnings`.
 
-[`docs/memory-model.md`](docs/memory-model.md) is what those estimators are modelling — the VRAM and host-side terms, and where each one comes from.
+[`docs/explanation/memory-model.md`](docs/explanation/memory-model.md) is what those estimators are modelling: the VRAM and host-side terms.
 
 **Reference implementation:** the `dump-gguf` example at `crates/gguf/examples/dump-gguf.rs` is the canonical tool for gathering GGUF metadata. The llama.cpp source (ask the operator where it lives) is the ground truth for tensor naming, metadata keys, and architecture classification. When in doubt about how a tensor is routed at runtime, check `llama-arch.cpp` (`LLM_TENSOR_NAMES`, `LLM_ARCH_NAMES`, `llm_arch_is_hybrid`), `llama-model.cpp` (hparams loading), and `llama-memory*.cpp` (KV cache vs recurrent state).
 

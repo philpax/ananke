@@ -22,7 +22,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 
 ### Added
 
-- Container workloads. Either template can run its workload in a Docker or Podman container through a `[service.container]` block, without a wrapper script. ananke owns the whole lifecycle: it creates, starts, follows logs, reads the authoritative exit status, signals, removes, and reconciles leftovers after a crash. The template still decides what argv is produced; the block decides where it runs. It covers host and bridge networking with a loopback-only publication, bind mounts with automatic path translation for llama.cpp's model fields, CDI GPU injection scoped to the devices the allocator picked, explicit environment plus a name-only passthrough allowlist, and IPC mode. See [Container Workloads](docs/configuration.md#container-workloads).
+- Container workloads. Either template can run its workload in a Docker or Podman container through a `[service.container]` block, without a wrapper script. ananke owns the whole lifecycle: it creates, starts, follows logs, reads the authoritative exit status, signals, removes, and reconciles leftovers after a crash. The template still decides what argv is produced; the block decides where it runs. It covers host and bridge networking with a loopback-only publication, bind mounts with automatic path translation for llama.cpp's model fields, CDI GPU injection scoped to the devices the allocator picked, explicit environment plus a name-only passthrough allowlist, and IPC mode. See [Run a service in a container](docs/how-to/containers.md).
 - A `combined` log stream for container output. Neither runtime's CLI documents a framing that preserves stdout from stderr across the process boundary, so container output is labelled `combined` rather than being passed off as either. Native processes keep their split streams. Available through the API, the WebSocket, `anankectl logs --stream`, and the log viewer.
 - Container detail in the API and UI: runtime, image, network mode, and live container identity, alongside the exact `create` argv a service would launch with. Passthrough variables appear by name only.
 - An offline config validator: `cargo run -p ananke-supervise --example validate-config -- <file>` parses, validates, and renders the create argv each containerized service would launch with. `anankectl server-config validate` needs a running daemon; this does not.
@@ -63,6 +63,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 
 ### Changed
 
+- The documentation is split into tutorials, how-to guides, reference, and explanation, and is easier to read at <https://philpax.github.io/ananke/>. `docs/configuration.md` is now several pages under `docs/reference/`, and the other files in `docs/` have moved into folders. The README links to all of them.
 - The reservation field `vram_gb` is renamed `reserve_gb` (with `min_reserve_gb` and `max_reserve_gb` for dynamic mode), a device-neutral name since it holds host RAM for a cpu-only service and VRAM otherwise. The old spellings are still accepted.
 - The VRAM estimator's tuned constants are now derived from a measurement dataset and checked in CI, so a constant cannot drift from its evidence. An architecture the estimator is not calibrated for is refused rather than under-reserved: such a service must declare an explicit reservation (`mode` plus `reserve_gb`).
 - `anankectl logs --follow` follows over `/api/live`. It now honours `--run` and `--stream` while following, no longer loses the lines written between the history fetch and the start of the follow, and reports lines it had to skip as `[N lines skipped]` on stderr. With `--json`, a follow prints each line as its own JSON object, one per line, history included. `--stream` rejects values other than `stdout`, `stderr`, and `combined` instead of silently matching nothing, and `--follow` can no longer be combined with `--until`.
@@ -99,7 +100,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 ### Notes
 
 - Images are not pulled or built. ananke starts and stops the image named by the service; the image must already be in the runtime's local store.
-- A container cannot inherit `PR_SET_PDEATHSIG`, so one survives a `SIGKILL`ed daemon until startup reconciliation removes it. The allocator reads real free VRAM, so a survivor makes ananke conservative rather than wrong. See [What happens when ananke stops](docs/configuration.md#container-workloads).
+- A container cannot inherit `PR_SET_PDEATHSIG`, so one survives a `SIGKILL`ed daemon until startup reconciliation removes it. The allocator reads real free VRAM, so a survivor makes ananke conservative rather than wrong. See [When ananke stops](docs/explanation/containers.md#when-ananke-stops).
 
 ## 0.2.0
 

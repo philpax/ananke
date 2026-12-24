@@ -11,23 +11,42 @@ export type Section = {
   readonly pages: readonly RepositoryPage[];
 };
 
-/// The four Diátaxis kinds, in sidebar order. A section with no pages is left
-/// out of the sidebar. Every Markdown file in `docs/` has to be listed.
+/// The four Diátaxis kinds, in sidebar order. Every Markdown file in `docs/`
+/// has to be listed.
 export const sections: readonly Section[] = [
-  { label: "Tutorials", pages: [] },
-  { label: "How-to guides", pages: [] },
+  { label: "Tutorials", pages: [page("tutorials/first-model")] },
+  {
+    label: "How-to guides",
+    pages: [
+      page("how-to/containers"),
+      page("how-to/nixos"),
+      page("how-to/moe-offload"),
+      page("how-to/share-settings"),
+      page("how-to/rename-service"),
+      page("how-to/failed-start"),
+    ],
+  },
   {
     label: "Reference",
     pages: [
-      { source: "docs/configuration.md", slug: "reference/configuration" },
-      { source: "docs/api.md", slug: "reference/api" },
+      page("reference/configuration"),
+      page("reference/services"),
+      page("reference/llama-cpp"),
+      page("reference/command"),
+      page("reference/containers"),
+      page("reference/auto-restart"),
+      page("reference/api"),
+      page("reference/anankectl"),
     ],
   },
   {
     label: "Explanation",
     pages: [
-      { source: "docs/auto-restart.md", slug: "explanation/auto-restart" },
-      { source: "docs/memory-model.md", slug: "explanation/memory-model" },
+      page("explanation/memory-model"),
+      page("explanation/eviction"),
+      page("explanation/auto-restart"),
+      page("explanation/containers"),
+      page("explanation/comparison"),
     ],
   },
 ];
@@ -41,3 +60,8 @@ export const repositoryPages: readonly RepositoryPage[] = [
   ...sections.flatMap((section) => section.pages),
   changelog,
 ];
+
+/// The page for a file in `docs/`, at the same path on the site.
+function page(slug: string): RepositoryPage {
+  return { source: `docs/${slug}.md`, slug };
+}

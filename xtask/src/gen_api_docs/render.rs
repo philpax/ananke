@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::gen_api_docs::ts::{schema_ref_name, ts_type};
 
-/// Render the full `docs/api.md` document from an OpenAPI spec.
+/// Render the full `docs/reference/api.md` document from an OpenAPI spec.
 pub fn render_markdown(spec: &Value, prose: &ProseFragments) -> String {
     let mut out = String::with_capacity(96 * 1024);
 

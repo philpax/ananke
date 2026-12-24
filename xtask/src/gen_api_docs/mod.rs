@@ -1,4 +1,4 @@
-//! Generate `docs/api.md` from the dumped OpenAPI spec, interleaved with
+//! Generate `docs/reference/api.md` from the dumped OpenAPI spec, interleaved with
 //! hand-written prose from `gen_api_docs/prose/*.md`.
 //!
 //! The generator shells out to `cargo run --example dump-openapi`, parses
@@ -41,7 +41,7 @@ const PROSE_FRONTEND: &str = include_str!("prose/frontend.md");
 
 #[derive(Args)]
 pub struct GenApiDocsArgs {
-    /// Diff generated output against the committed `docs/api.md`; exit
+    /// Diff generated output against the committed `docs/reference/api.md`; exit
     /// non-zero if different.
     #[arg(long)]
     pub check: bool,
@@ -49,7 +49,7 @@ pub struct GenApiDocsArgs {
 
 pub fn run(args: GenApiDocsArgs) -> Result<(), Error> {
     let repo = repo_root()?;
-    let docs_path = repo.join("docs/api.md");
+    let docs_path = repo.join("docs/reference/api.md");
 
     let spec = dump_openapi(&repo)?;
     let prose = ProseFragments {
@@ -73,10 +73,12 @@ pub fn run(args: GenApiDocsArgs) -> Result<(), Error> {
             source,
         })?;
         if existing != markdown {
-            eprintln!("docs/api.md is stale; run `cargo xtask gen-api-docs` to regenerate");
+            eprintln!(
+                "docs/reference/api.md is stale; run `cargo xtask gen-api-docs` to regenerate"
+            );
             return Err(Error::Stale);
         }
-        println!("docs/api.md is up to date");
+        println!("docs/reference/api.md is up to date");
         return Ok(());
     }
 
@@ -160,7 +162,7 @@ impl fmt::Display for Error {
             }
             Self::JsonParse { source } => write!(f, "failed to parse OpenAPI JSON: {source}"),
             Self::Io { path, source } => write!(f, "i/o error on {}: {source}", path.display()),
-            Self::Stale => write!(f, "docs/api.md is stale"),
+            Self::Stale => write!(f, "docs/reference/api.md is stale"),
         }
     }
 }

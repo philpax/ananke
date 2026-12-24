@@ -1680,7 +1680,7 @@ export interface components {
       trigger: string;
     };
     /**
-     * @description The state a service is in. `docs/api.md` describes each one.
+     * @description The state a service is in. `docs/reference/api.md` describes each one.
      * @enum {string}
      */
     ServiceStateKind:
