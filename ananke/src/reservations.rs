@@ -328,7 +328,9 @@ fn start_drains(departures: Vec<Departure>) -> Vec<JoinHandle<()>> {
 }
 
 /// Validate the requested devices against the current snapshot and convert
-/// bytes to whole MiB, rounding up.
+/// bytes to whole MiB: rounded up, but to no more than the device holds. A
+/// device's size is rarely a whole number of MiB, and services are pledged
+/// whole ones, so none can use what is left over.
 fn requested_mb(
     state: &AppState,
     devices: &BTreeMap<String, u64>,
@@ -354,7 +356,7 @@ fn requested_mb(
                 "device `{key}`: {bytes} bytes is more than its {total} total"
             )));
         }
-        want.insert(slot, bytes.div_ceil(1024 * 1024));
+        want.insert(slot, bytes.div_ceil(1024 * 1024).min(total / (1024 * 1024)));
     }
     Ok(want)
 }

@@ -600,7 +600,8 @@ export interface components {
     CreateReservationRequest: {
       /**
        * @description Bytes to reserve per device id (`"cpu"` or `"gpu:N"`). At least one
-       *     device; each amount is rounded up to a whole MiB.
+       *     device; each amount is rounded up to a whole MiB, or to the last
+       *     whole MiB the device holds.
        */
       devices: {
         [key: string]: number;

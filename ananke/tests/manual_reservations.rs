@@ -584,3 +584,23 @@ async fn a_device_has_one_name_and_one_amount() {
 
     h.cleanup().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_device_can_be_reserved() {
+    let h = build_harness(vec![]).await;
+    // Host RAM is a whole number of KiB, and rarely of MiB.
+    let total = 15 * GIB + 700 * 1024;
+    let mut snapshot = cpu_snapshot(16);
+    snapshot.cpu = Some(CpuSnapshot {
+        total_bytes: total,
+        available_bytes: total,
+    });
+    *h.state.snapshot.write() = snapshot;
+
+    let (st, body) = reserve(&h.state, &format!(r#"{{"devices":{{"cpu":{total}}}}}"#)).await;
+    assert_eq!(st, StatusCode::CREATED, "{body}");
+    let created: CreateReservationResponse = serde_json::from_str(&body).unwrap();
+    assert_eq!(created.reservation.devices["cpu"], 15 * GIB);
+
+    h.cleanup().await;
+}
