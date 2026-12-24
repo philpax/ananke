@@ -67,15 +67,22 @@ export function endWith(
   return Math.min(newest, end + DEFAULT_STEP_MS);
 }
 
-/// Wall-clock time floored to `stepMs`, re-read every step while `active`.
+/// Wall-clock time floored to `stepMs`, re-read at each step while `active`.
+///
+/// The timer aims at the step itself. An interval would run from when the
+/// component mounted, and could leave the time almost two steps behind.
 export function useSteppedNow(stepMs: number, active = true): number {
   const [now, setNow] = useState(() => floorTo(Date.now(), stepMs));
   useEffect(() => {
     if (!active) return;
-    const tick = () => setNow(floorTo(Date.now(), stepMs));
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const at = Date.now();
+      setNow(floorTo(at, stepMs));
+      timer = setTimeout(tick, stepMs - (at % stepMs));
+    };
     tick();
-    const id = setInterval(tick, stepMs);
-    return () => clearInterval(id);
+    return () => clearTimeout(timer);
   }, [stepMs, active]);
   return now;
 }
