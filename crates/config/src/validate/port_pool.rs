@@ -8,7 +8,9 @@ use smol_str::SmolStr;
 
 use crate::{
     parse::RawService,
-    validate::{DEFAULT_PRIVATE_PORT_END, DEFAULT_PRIVATE_PORT_START, EffectiveConfig, fail},
+    validate::{
+        DEFAULT_PRIVATE_PORT_END, DEFAULT_PRIVATE_PORT_START, EffectiveConfig, ServiceConfig, fail,
+    },
 };
 
 // `DEFAULT_PRIVATE_PORT_START` / `DEFAULT_PRIVATE_PORT_END` are re-exported
@@ -49,23 +51,26 @@ impl PrivatePortRange {
 pub(crate) struct LivePorts {
     /// The port that ananke assigned to each service of the config in force.
     assigned: BTreeMap<SmolStr, u16>,
-    /// The port that each service's child was launched on. The config in force
-    /// may give the service another, or not have the service any more.
-    running: BTreeMap<SmolStr, u16>,
+    /// Every port of the config in force, and those that children are on.
+    in_use: BTreeSet<u16>,
 }
 
 impl LivePorts {
-    pub(crate) fn new(config: &EffectiveConfig, running: BTreeMap<SmolStr, u16>) -> Self {
-        let assigned = config
-            .services
-            .iter()
-            .filter(|s| {
-                s.command()
-                    .is_none_or(|c| c.private_port_override.is_none())
-            })
-            .map(|s| (s.name.clone(), s.private_port))
-            .collect();
-        Self { assigned, running }
+    pub(crate) fn new(config: &EffectiveConfig, running: impl Iterator<Item = u16>) -> Self {
+        let services = &config.services;
+        let is_fixed = |s: &&ServiceConfig| {
+            s.command()
+                .is_some_and(|c| c.private_port_override.is_some())
+        };
+        let assigned = services.iter().filter(|s| !is_fixed(s));
+        Self {
+            assigned: assigned.map(|s| (s.name.clone(), s.private_port)).collect(),
+            in_use: services
+                .iter()
+                .map(|s| s.private_port)
+                .chain(running)
+                .collect(),
+        }
     }
 }
 
@@ -78,78 +83,55 @@ pub(crate) struct PrivatePortAllocator {
     range: PrivatePortRange,
     /// The ports of the services that keep theirs.
     kept: BTreeMap<SmolStr, u16>,
-    /// The ports that services of the new config run on, other than those that
-    /// it fixes for them.
-    running: BTreeMap<SmolStr, u16>,
-    /// Every port that is no longer free.
+    /// The ports that services of the new config have.
     taken: BTreeSet<u16>,
+    /// See [`LivePorts::in_use`].
+    in_use: BTreeSet<u16>,
 }
 
 impl PrivatePortAllocator {
     pub(crate) fn new(range: PrivatePortRange, services: &[RawService], live: LivePorts) -> Self {
-        let fixed: BTreeMap<_, _> = services
+        let (fixed, assigned): (Vec<_>, Vec<_>) = services
             .iter()
-            .filter_map(|s| Some((s.common().name.as_ref()?, s.fixed_private_port())))
+            .partition(|s| s.fixed_private_port().is_some());
+        let mut taken: BTreeSet<u16> = fixed
+            .iter()
+            .filter_map(|s| s.fixed_private_port())
             .collect();
-        // The ports of services that leave the config count too: such a service
-        // may be stopping, and its child is on the port until it has.
-        let taken = fixed
-            .values()
-            .flatten()
-            .chain(live.assigned.values())
-            .chain(live.running.values())
-            .copied()
+        let kept: BTreeMap<_, _> = assigned
+            .iter()
+            .filter_map(|s| live.assigned.get_key_value(s.common().name.as_ref()?))
+            .filter(|(_, port)| range.contains(**port) && !taken.contains(port))
+            .map(|(name, port)| (name.clone(), *port))
             .collect();
-        let mut kept = live.assigned;
-        kept.retain(|name, port| fixed.get(name) == Some(&None) && range.contains(*port));
-        let mut running = live.running;
-        running.retain(|name, port| fixed.get(name).is_some_and(|f| *f != Some(*port)));
+        taken.extend(kept.values());
         Self {
             range,
             kept,
-            running,
             taken,
+            in_use: live.in_use,
         }
     }
 
     /// The port for a service that the config fixes none for.
+    ///
+    /// One that is in use is given out only if the range has no other. Its
+    /// service is about to leave it, and a start fails for as long as it has not.
     pub(crate) fn allocate(&mut self, svc_name: &SmolStr) -> Result<u16, ExpectedError> {
         if let Some(port) = self.kept.get(svc_name) {
             return Ok(*port);
         }
         let PrivatePortRange { start, end } = self.range;
-        let Some(port) = (start..=end).find(|port| !self.taken.contains(port)) else {
+        let mut free = (start..=end).filter(|port| !self.taken.contains(port));
+        let unused = free.clone().find(|port| !self.in_use.contains(port));
+        let Some(port) = unused.or_else(|| free.next()) else {
             return Err(fail(format!(
-                "service {svc_name}: private_port_range [{start}, {end}] exhausted ({} slots, and a removed service holds its own until it has stopped) — widen the range or reduce service count",
+                "service {svc_name}: private_port_range [{start}, {end}] exhausted ({} slots) — widen the range or reduce service count",
                 self.range.width()
             )));
         };
         self.taken.insert(port);
         Ok(port)
-    }
-
-    /// Check a port that the config fixes for a service. Services with the same
-    /// fixed port are the operator's affair, but a port that another one has
-    /// from ananke, or still runs on, would lead to that one's child.
-    pub(crate) fn check_fixed(&self, svc_name: &SmolStr, port: u16) -> Result<(), ExpectedError> {
-        let holder = |ports: &BTreeMap<SmolStr, u16>| {
-            let mut others = ports.iter().filter(|(name, _)| *name != svc_name);
-            others
-                .find(|(_, held)| **held == port)
-                .map(|(name, _)| name.clone())
-        };
-        if let Some(holder) = holder(&self.kept) {
-            return Err(fail(format!(
-                "service {svc_name}: private_port {port} is assigned to service {holder} — choose another, preferably outside private_port_range [{}, {}], which ananke assigns from",
-                self.range.start, self.range.end
-            )));
-        }
-        if let Some(holder) = holder(&self.running) {
-            return Err(fail(format!(
-                "service {svc_name}: service {holder} still runs on private_port {port}, which it leaves at its next start — stop {holder} first, or choose another port"
-            )));
-        }
-        Ok(())
     }
 }
 
@@ -260,27 +242,5 @@ devices.placement_override = { "gpu:0" = 1000 }
             msg.contains("private_port_end") && msg.contains("must exceed"),
             "expected inverted-bounds error; got: {msg}"
         );
-    }
-    #[test]
-    fn private_port_override_outside_pool_does_not_warn() {
-        // Smoke-test the code path; we don't capture tracing output,
-        // but this at least exercises the branch.
-        let cfg = parse_and_merge(
-            r#"
-[daemon]
-private_port_start = 40000
-private_port_end = 40100
-
-[[service]]
-name = "ext"
-template = "command"
-command = ["/bin/true"]
-port = 8500
-private_port = 18188
-allocation.mode = "static"
-allocation.reserve_gb = 1
-"#,
-        );
-        assert!(validate(&cfg).is_ok());
     }
 }

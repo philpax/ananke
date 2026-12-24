@@ -215,10 +215,9 @@ impl ConfigManager {
         self.fs.writable(&self.path)
     }
 
-    /// Validate the given TOML, as a replacement for the config in force,
-    /// without touching disk or the in-memory cache.
+    /// Validate the given TOML without touching disk or the in-memory cache.
     pub fn validate(&self, toml: &str) -> Result<(), Vec<ValidationError>> {
-        validate_toml(self.fs.as_ref(), &self.path, toml, self.live_ports())
+        validate_toml(self.fs.as_ref(), &self.path, toml)
     }
 
     /// Claim `port` for a child of `service` that is about to be launched, until
@@ -253,8 +252,7 @@ impl ConfigManager {
 
     fn live_ports(&self) -> LivePorts {
         let running = self.running_ports.lock();
-        let running = running.iter().map(|(port, name)| (name.clone(), *port));
-        LivePorts::new(&self.effective(), running.collect())
+        LivePorts::new(&self.effective(), running.iter().map(|(port, _)| *port))
     }
 
     /// Take the renames that the config has brought about since the last call:
@@ -509,12 +507,11 @@ fn validate_toml(
     fs: &dyn ananke_fs::Fs,
     path: &std::path::Path,
     content: &str,
-    live: LivePorts,
 ) -> Result<(), Vec<ValidationError>> {
     // Parse + validate + preflight against the current filesystem without
-    // touching `path` itself. `reload_config_with_fs` takes the raw TOML
+    // touching `path` itself. `load_config_with_fs` takes the raw TOML
     // directly so we don't need a sibling tempfile.
-    match reload_config_with_fs(path, fs, content, live) {
+    match load_config_with_fs(path, fs, content) {
         Ok(_) => Ok(()),
         Err(e) => Err(validation_errors(&e)),
     }

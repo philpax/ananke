@@ -429,7 +429,6 @@ pub(crate) fn validate_service(
         TemplateConfig::LlamaCpp(_) => None,
     };
     let private_port = if let Some(fixed) = private_port_override {
-        state.private_ports.check_fixed(&name, fixed)?;
         fixed
     } else {
         let p = state.private_ports.allocate(&name)?;

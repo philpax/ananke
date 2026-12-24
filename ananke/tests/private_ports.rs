@@ -484,3 +484,40 @@ async fn a_removed_service_cannot_start_on_a_port_that_is_given_away() {
     f.assert_in_use(&refused, 2, "delta");
     f.shut_down().await;
 }
+
+/// The operator's choice comes first, whatever ananke had assigned before.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_fixed_port_wins_over_an_assigned_one() {
+    let f = Fixture::boot(&[("beta", Kind::Command), ("gamma", Kind::Command)]).await;
+    f.assert_reaches_its_child("beta").await;
+
+    f.reload(&[("beta", Kind::Command), ("gamma", Kind::Fixed(0))])
+        .await;
+    let refused = f.direct("gamma").await;
+    f.assert_in_use(&refused, 0, "beta");
+    f.assert_reaches_its_child("beta").await;
+
+    f.stop("beta").await;
+    f.assert_reaches_its_child("beta").await;
+    f.assert_reaches_its_child("gamma").await;
+    assert_eq!(f.children(), [(0, "gamma".into()), (2, "beta".into())]);
+    f.shut_down().await;
+}
+
+/// Such as two variants of one external server, of which only one can be up.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn services_with_the_same_fixed_port_run_in_turn() {
+    let f = Fixture::boot(&[("beta", Kind::Fixed(3)), ("gamma", Kind::Fixed(3))]).await;
+    f.assert_reaches_its_child("beta").await;
+    let refused = f.openai("/v1/chat/completions", "gamma").await;
+    f.assert_in_use(&refused, 3, "beta");
+    f.assert_reaches_its_child("beta").await;
+
+    // The port is free as soon as the stop is acknowledged, which is what a
+    // start that evicts the other one goes by.
+    settle().await;
+    let beta = f.daemon.state.registry.get("beta").unwrap();
+    beta.begin_drain(DrainReason::Eviction).await;
+    f.assert_reaches_its_child("gamma").await;
+    f.shut_down().await;
+}

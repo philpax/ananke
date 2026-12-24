@@ -107,6 +107,10 @@ async fn a_reload_keeps_the_ports_of_the_services_that_stay() {
         ("a=5 b", "a b", "a1 b0"),
         ("a b", "b c=0", "b1 c0"),
         ("a b", "a=5 b c=0", "a5 b1 c0"),
+        // A fixed port is the operator's choice, so an assigned one gives way.
+        ("a b", "a b c=1", "a0 b2 c1"),
+        ("a b", "a=1 b", "a1 b2"),
+        ("a b", "a=1 b=1", "a1 b1"),
         ("a=5 b=6", "a=6 b=5", "a6 b5"),
     ] {
         let manager = boot((0, 9), before).await;
@@ -129,30 +133,15 @@ async fn a_port_is_free_again_once_nothing_runs_on_it() {
 
 /// A service keeps running where it is after its port changes in the config.
 #[tokio::test]
-async fn a_port_that_a_service_has_yet_to_leave_is_taken() {
+async fn a_port_that_a_service_has_yet_to_leave_is_avoided() {
     let manager = boot((0, 9), "a b").await;
     let hold = manager.hold_port("a".into(), FIRST).unwrap();
     reload(&manager, (0, 9), "a=5 b").await;
     assert_eq!(manager.child_port("a"), Some(FIRST));
     reload(&manager, (0, 9), "a=5 b c").await;
     assert_eq!(ports(&manager), "a5 b1 c2");
-    let reason = rejected(&manager, (0, 9), "a=5 b c d=0").await;
-    assert!(reason.contains("service a still runs on"), "{reason}");
-
     drop(hold);
     assert_eq!(manager.child_port("a"), None);
-    reload(&manager, (0, 9), "a=5 b c d=0").await;
-    assert_eq!(ports(&manager), "a5 b1 c2 d0");
-}
-
-#[tokio::test]
-async fn a_fixed_port_cannot_be_one_that_another_service_was_assigned() {
-    let manager = boot((0, 9), "a b").await;
-    for services in ["a b c=1", "a=1 b"] {
-        let reason = rejected(&manager, (0, 9), services).await;
-        assert!(reason.contains("private_port 50001"), "{reason}");
-        assert!(reason.contains("assigned to service b"), "{reason}");
-    }
 }
 
 /// The config does not decide it: `b` may be told to use the port that `a` is on.
@@ -201,29 +190,23 @@ async fn a_new_range_moves_only_the_services_outside_it() {
     assert_eq!(ports(&manager), "a3 b4 c2 d1 e0");
 }
 
+/// Without a spare port, a new service gets the one that an old service leaves.
 #[tokio::test]
-async fn an_exhausted_range_rejects_the_reload() {
+async fn a_full_range_only_has_to_fit_the_new_config() {
     let manager = boot((0, 1), "a b").await;
-    for services in ["a b c", "b c<a"] {
-        let reason = rejected(&manager, (0, 1), services).await;
-        assert!(reason.contains("exhausted (2 slots"), "{reason}");
-    }
-    // Either way out works: a wider range, or removing a service first.
-    reload(&manager, (0, 2), "b c<a").await;
-    assert_eq!(ports(&manager), "b1 c2");
-    reload(&manager, (1, 2), "b").await;
-    reload(&manager, (1, 2), "b d").await;
-    assert_eq!(ports(&manager), "b1 d2");
+    let _hold = manager.hold_port("a".into(), FIRST).unwrap();
+    let reason = rejected(&manager, (0, 1), "a b c").await;
+    assert!(reason.contains("exhausted (2 slots)"), "{reason}");
+    reload(&manager, (0, 1), "b c<a").await;
+    assert_eq!(ports(&manager), "b1 c0");
 }
 
-/// The config editor asks about the config that would replace the one in force.
 #[tokio::test]
-async fn validation_answers_for_the_live_config_and_changes_nothing() {
+async fn validation_changes_nothing() {
     let manager = boot((0, 2), "a b").await;
     let before = manager.raw();
     assert!(manager.validate(&toml((0, 2), "a b c")).is_ok());
-    assert!(manager.validate(&toml((0, 2), "a b d")).is_ok());
-    assert!(manager.validate(&toml((0, 2), "a b c=1")).is_err());
+    assert!(manager.validate(&toml((0, 2), "a b c d")).is_err());
     assert_eq!((manager.raw(), &*ports(&manager)), (before, "a0 b1"));
     reload(&manager, (0, 2), "a b d").await;
     assert_eq!(ports(&manager), "a0 b1 d2");
@@ -314,4 +297,25 @@ async fn an_edit_is_either_in_force_or_refused() {
         assert_eq!(manager.raw().0, on_disk, "after {good_reads} good reads");
         assert_eq!(result.is_ok(), on_disk != before, "{result:?}");
     }
+}
+
+/// `a` starts on the port that it is about to lose, after the reload has looked
+/// at which ports are in use.
+#[tokio::test]
+async fn a_port_that_is_taken_during_a_reload_is_not_given_away() {
+    let (manager, fs) = boot_with_model("a=0").await;
+    let holds = Arc::new(Mutex::new(Vec::new()));
+    let started = (Arc::downgrade(&manager), holds.clone());
+    *fs.on_model.lock() = Box::new(move || {
+        let manager = started.0.upgrade().unwrap();
+        if started.1.lock().is_empty() {
+            started.1.lock().push(manager.hold_port("a".into(), FIRST));
+        }
+        Ok(())
+    });
+    let (_, hash) = manager.raw();
+    let result = manager.apply(toml((0, 9), "a=5 b") + LLAMA_CPP, hash).await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(holds.lock().len(), 1);
+    assert_eq!(ports(&manager), "a5 b2 z1");
 }
