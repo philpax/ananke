@@ -214,16 +214,23 @@ pub async fn get_failures(
     let until = q.until.unwrap_or(now);
     let since = q.since.unwrap_or(now - 3_600_000);
 
-    let service_id = if let Some(name) = &q.service {
-        state.db.resolve_service_id(name).await.ok().flatten()
-    } else {
-        None
+    let service_id = match &q.service {
+        None => None,
+        Some(name) => match state.db.resolve_service_id(name).await {
+            Ok(Some(id)) => Some(id),
+            // An unknown service name matches nothing rather than everything.
+            Ok(None) => {
+                let resp = FailuresResponse { failures: vec![] };
+                return (StatusCode::OK, Json(resp)).into_response();
+            }
+            Err(e) => {
+                return ApiErrorCode::QueryFailed {
+                    reason: e.to_string(),
+                }
+                .into_response();
+            }
+        },
     };
-    // An unknown service name matches nothing rather than everything.
-    if q.service.is_some() && service_id.is_none() {
-        let resp = FailuresResponse { failures: vec![] };
-        return (StatusCode::OK, Json(resp)).into_response();
-    }
 
     match state
         .db

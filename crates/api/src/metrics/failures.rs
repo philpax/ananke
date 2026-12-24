@@ -20,8 +20,9 @@ pub struct ServiceFailureEntry {
     pub service: String,
     /// Wall-clock timestamp of the failure (ms since epoch).
     pub at_ms: i64,
-    /// What went wrong. `crashed` and `auto_restart_loop` happen to a service
-    /// that was running; every other kind is a start that failed.
+    /// What went wrong. Every kind is a start that failed, except `crashed` and
+    /// `auto_restart_loop`, which happen to a service that was running, and
+    /// `exit_unconfirmed`, which can happen at any time.
     pub kind: FailureKind,
     /// Human-readable reason, and what the daemon did about it at the time. The
     /// run's log ends with it.

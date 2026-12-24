@@ -1978,8 +1978,9 @@ export interface components {
        */
       at_ms: number;
       /**
-       * @description What went wrong. `crashed` and `auto_restart_loop` happen to a service
-       *     that was running; every other kind is a start that failed.
+       * @description What went wrong. Every kind is a start that failed, except `crashed` and
+       *     `auto_restart_loop`, which happen to a service that was running, and
+       *     `exit_unconfirmed`, which can happen at any time.
        */
       kind: components["schemas"]["FailureKind"];
       /**
