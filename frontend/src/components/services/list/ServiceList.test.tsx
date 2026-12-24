@@ -10,6 +10,7 @@ import {
   vi,
 } from "vitest";
 
+import { toggleFavourite } from "../../../api/favourites.ts";
 import {
   installLiveFakes,
   renderLive,
@@ -221,6 +222,11 @@ describe("ServiceList with groups", () => {
     [...document.querySelectorAll("[data-list-item]")].map((el) =>
       el.getAttribute("data-list-item"),
     );
+  // Favourites live outside the component, so a test hands them back.
+  const favourite = (name: string) => {
+    toggleFavourite(name);
+    onTestFinished(() => act(() => toggleFavourite(name)));
+  };
   const search = (value: string) =>
     fireEvent.change(
       screen.getByRole("searchbox", { name: "Search services" }),
@@ -302,9 +308,8 @@ describe("ServiceList with groups", () => {
   });
 
   it("combines search and favourites within the groups", () => {
+    favourite("long");
     renderGrouped();
-    const star = screen.getByRole("button", { name: "Favourite long" });
-    act(() => star.click());
     act(() =>
       screen.getByRole("checkbox", { name: "Favourites only" }).click(),
     );
@@ -346,6 +351,18 @@ describe("ServiceList with groups", () => {
       "aria-current",
       "page",
     );
+  });
+
+  it("does not mark a header for a selection that is filtered out", () => {
+    localStorage.setItem("ananke-collapsed-groups", '["Qwen4"]');
+    favourite("long");
+    renderGrouped("deep");
+    expect(header(/^Qwen4/)).toHaveAttribute("aria-current", "true");
+    act(() =>
+      screen.getByRole("checkbox", { name: "Favourites only" }).click(),
+    );
+    expect(items()).toEqual(["group:Qwen4"]);
+    expect(header(/^Qwen4/)).not.toHaveAttribute("aria-current");
   });
 
   it("scrolls to what stands for the selection once the list loads", async () => {

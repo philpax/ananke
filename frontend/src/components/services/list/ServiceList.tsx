@@ -84,7 +84,7 @@ export function ServiceList({
     grouping === "group"
       ? visibleItems(groups, collapsed)
       : stateGroups.flatMap((g) => g.services.map((s) => serviceItem(s.name)));
-  const selectedService = all.find((s) => s.name === selected);
+  const selectedService = shown.find((s) => s.name === selected);
   const selectedItem =
     selectedService &&
     itemForService(selectedService, grouping === "group" ? collapsed : NONE);
