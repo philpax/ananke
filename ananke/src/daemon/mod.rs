@@ -9,7 +9,7 @@ mod signals;
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use ananke_allocator::AllocationTable;
-use ananke_db::{Database, logs::spawn as spawn_batcher, retention};
+use ananke_db::{Database, History, Rename, Renamed, logs::spawn as spawn_batcher, retention};
 use ananke_devices::{GpuProbe, cpu, nvml::NvmlProbe};
 use ananke_errors::ExpectedError;
 use ananke_tracking::{activity::ActivityTable, inflight::InflightTable, progress::ProgressTable};
@@ -18,7 +18,7 @@ use tokio::{net::TcpListener, sync::watch};
 use tracing::{info, warn};
 
 use crate::{
-    config::{Migration, manager::ConfigManager},
+    config::manager::ConfigManager,
     daemon::{
         app_state::AppState,
         signals::{ShutdownKind, await_shutdown},
@@ -35,10 +35,9 @@ pub async fn run() -> Result<(), ExpectedError> {
 
     let events = ananke_events::EventBus::new();
     let config = ConfigManager::open(config_path.clone(), events.clone()).await?;
-    let migrations = config.take_boot_migrations();
     let effective = config.effective().clone();
     let db = Database::open(&effective.daemon.data_dir.join("ananke.sqlite")).await?;
-    apply_migrations(&db, &migrations).await;
+    apply_renames(&db, &config).await?;
 
     let probe: Option<Arc<dyn GpuProbe>> = match NvmlProbe::init() {
         Ok(p) => {
@@ -305,6 +304,44 @@ pub async fn run() -> Result<(), ExpectedError> {
     Ok(())
 }
 
+/// Give renamed services their rows and disables, before anything is
+/// provisioned. A failure stops the boot: a service that lost its disable
+/// could start.
+pub async fn apply_renames(db: &Database, config: &ConfigManager) -> Result<(), ExpectedError> {
+    let effective = config.effective().clone();
+    let migrations = config.take_renames();
+    let renames: Vec<_> = migrations
+        .iter()
+        .map(|m| Rename {
+            old_name: &m.old_name,
+            new_name: &m.new_name,
+            old_name_in_use: effective.services.iter().any(|s| s.name == m.old_name),
+        })
+        .collect();
+    let outcomes = db
+        .apply_renames(&renames, History::Moves, ananke_time::now_unix_ms())
+        .await?;
+    for (m, outcome) in migrations.iter().zip(outcomes) {
+        match outcome {
+            Renamed::NotFound => warn!(
+                old = %m.old_name, new = %m.new_name,
+                "migrate_from matches no service in the database; remove it if the rename has been applied"
+            ),
+            Renamed::Moved => info!(old = %m.old_name, new = %m.new_name, "migrated service"),
+            Renamed::Separate { disabled: true } => warn!(
+                old = %m.old_name, new = %m.new_name,
+                "service starts disabled, because its migrate_from names a disabled service; \
+                 enable it, and remove migrate_from if the rename has been applied"
+            ),
+            Renamed::Separate { disabled: false } => info!(
+                old = %m.old_name, new = %m.new_name,
+                "migrate_from: the new name has a history of its own, which it keeps"
+            ),
+        }
+    }
+    Ok(())
+}
+
 async fn wait_shutdown(mut rx: watch::Receiver<bool>) {
     while rx.changed().await.is_ok() {
         if *rx.borrow() {
@@ -389,17 +426,6 @@ fn parse_cli_config_arg() -> Option<PathBuf> {
         }
     }
     None
-}
-
-async fn apply_migrations(db: &Database, migs: &[Migration]) {
-    let now = ananke_time::now_unix_ms();
-    for m in migs {
-        if let Err(e) = db.reparent(&m.old_name, &m.new_name, now).await {
-            warn!(old = %m.old_name, new = %m.new_name, error = %e, "migrate_from failed");
-        } else {
-            info!(old = %m.old_name, new = %m.new_name, "migrated service");
-        }
-    }
 }
 
 fn init_tracing() {
