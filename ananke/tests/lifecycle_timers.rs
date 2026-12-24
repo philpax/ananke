@@ -374,6 +374,55 @@ async fn a_start_that_loses_its_memory_while_making_room_counts_too() {
     h.cleanup().await;
 }
 
+/// A persistent service, an on-demand one that may displace it, and a small
+/// persistent one that is on the port that the config fixes for the second.
+async fn visitor_whose_port_is_taken() -> (TestHarness, Vec<Arc<SupervisorHandle>>) {
+    let mut services = resident_and_visitor();
+    let mut holder = minimal_llama_service("holder", 0);
+    holder.lifecycle = Lifecycle::Persistent;
+    // The visitor cannot get the port by evicting it.
+    holder.priority = services[1].priority + 1;
+    holder.placement_override = [(DeviceSlot::Cpu, 100)].into();
+    holder.max_request_duration_ms = 600_000;
+    services.push(holder);
+    let (h, handles) = harness(services).await;
+    let mut services = h.state.config.effective().services.clone();
+    services[1].private_port = services[2].private_port;
+    common::reload(&h, services, &[]);
+    request(&handles[0]).await;
+    request(&handles[2]).await;
+    (h, handles)
+}
+
+/// A start that is refused because of its port has claimed no memory, so it has
+/// none to give up, and displaces nobody. That is so whether the service on the
+/// port stays or is stopping, which can take it minutes.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_that_is_refused_its_port_does_not_count() {
+    let (h, handles) = visitor_whose_port_is_taken().await;
+    let [resident, visitor, holder] = [&handles[0], &handles[1], &handles[2]];
+    let answering = InflightGuard::new(h.state.inflight.counter(&holder.name));
+    for stopping in [false, true] {
+        if stopping {
+            let holder = holder.clone();
+            tokio::spawn(async move { holder.disable().await });
+            sleep(Duration::from_secs(1)).await;
+            assert_eq!(handles[2].peek_state(), ServiceState::Draining);
+        }
+        let refused = await_ensure(visitor, MINUTE).await;
+        assert!(matches!(refused, EnsureOutcome::Failed(_)));
+        assert!(resident.peek_state().is_active(), "stopping: {stopping}");
+
+        resident.begin_drain(DrainReason::UserKilled).await;
+        assert_eq!(return_wait(&h, "resident").await, None);
+        assert_about(until_loaded(resident, true).await, Duration::ZERO);
+    }
+    drop(answering);
+    until_loaded(holder, false).await;
+    request(visitor).await;
+    h.cleanup().await;
+}
+
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn only_the_background_waits() {
     let (h, handles) = harness(resident_and_visitor()).await;
