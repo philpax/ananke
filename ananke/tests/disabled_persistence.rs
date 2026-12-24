@@ -6,17 +6,20 @@
 
 mod common;
 
-use std::time::Duration;
+use std::{path::Path, sync::Arc, time::Duration};
 
 use ananke::{
     api::{management::router, openai},
-    config::{EffectiveConfig, Lifecycle},
+    config::{EffectiveConfig, Lifecycle, manager::ConfigManager},
     supervise::{
         DisableResult, EnableResult,
+        provision::apply_migrations,
+        registry::SupervisorRegistry,
         state::{DisableReason, ServiceState},
     },
 };
 use ananke_api::events::Event;
+use ananke_system::{Fs, InMemoryFs};
 use axum::{body::to_bytes, http::StatusCode};
 use common::{build_harness, minimal_llama_service, wait_until};
 use smol_str::SmolStr;
@@ -188,6 +191,49 @@ async fn a_rename_by_reload_keeps_the_disable() {
 
     post(&app, "/api/services/new/enable").await;
     assert_eq!(disabled_at(&h, "new").await, None);
+
+    h.cleanup().await;
+}
+
+/// The old name of a renamed service can go to a different one while
+/// `migrate_from` stays in the config. Each boot then sees rows under both
+/// names, and must not take them for the two halves of a rename.
+#[tokio::test(flavor = "current_thread")]
+async fn reusing_a_renamed_services_old_name_keeps_the_disables_apart() {
+    let h = build_harness(vec![]).await;
+    let db = &h.state.db;
+    let renamed = db.upsert_service("chat", 0).await.unwrap();
+    let toml = config_toml(&[("chat-old", 9001, Some("chat")), ("chat", 9002, None)]);
+    let fs = InMemoryFs::new();
+    fs.write(Path::new("/ananke.toml"), toml.as_bytes())
+        .unwrap();
+    let config = ConfigManager::open_with_fs(
+        "/ananke.toml".into(),
+        ananke_events::EventBus::new(),
+        Arc::new(fs),
+    )
+    .await
+    .unwrap();
+    let boot = async || {
+        apply_migrations(db, &config, &SupervisorRegistry::new()).await;
+        (
+            db.upsert_service("chat-old", 0).await.unwrap(),
+            db.upsert_service("chat", 0).await.unwrap(),
+        )
+    };
+
+    let (old, reused) = boot().await;
+    assert_eq!(old, renamed, "the first boot applies the rename");
+    db.mark_service_disabled(old, 10).await.unwrap();
+    assert_eq!(boot().await, (old, reused));
+    assert_eq!(disabled_at(&h, "chat-old").await, Some(10));
+    assert_eq!(disabled_at(&h, "chat").await, None);
+
+    db.clear_service_disabled(old).await.unwrap();
+    db.mark_service_disabled(reused, 20).await.unwrap();
+    assert_eq!(boot().await, (old, reused));
+    assert_eq!(disabled_at(&h, "chat-old").await, None);
+    assert_eq!(disabled_at(&h, "chat").await, Some(20));
 
     h.cleanup().await;
 }

@@ -98,15 +98,22 @@ pub struct ProvisionedService {
 /// before provisioning, which gives a name without a row a new one.
 ///
 /// A supervisor writes under the id it started with, so a rename that involves
-/// a supervised service is left for the next boot.
+/// a supervised service is left for the next boot. A rename is also skipped
+/// once a different service has taken the old name: both names then have rows
+/// of their own, and repeating it would hand one's disable to the other.
 pub async fn apply_migrations(
     db: &Database,
     config: &ConfigManager,
     registry: &SupervisorRegistry,
 ) {
     let now = ananke_tracking::now_unix_ms();
+    let effective = config.effective().clone();
     for m in config.migrations() {
         if registry.get(&m.old_name).is_some() || registry.get(&m.new_name).is_some() {
+            continue;
+        }
+        let old_name_reused = effective.services.iter().any(|s| s.name == m.old_name);
+        if old_name_reused && matches!(db.resolve_service_id(&m.new_name).await, Ok(Some(_))) {
             continue;
         }
         if let Err(e) = db.reparent(&m.old_name, &m.new_name, now).await {
