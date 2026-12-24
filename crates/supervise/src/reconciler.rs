@@ -4,13 +4,14 @@
 //! reconciler cross-references the change list with the new effective
 //! config, taking every removal before any addition:
 //!
-//! - Services **removed** from the config: the reconciler closes the
-//!   per-service HTTP proxy listener, so the public port is free for a
-//!   later reload that adds the service back, then drains the supervisor
-//!   (via `shutdown()`, which SIGTERMs the child and cleans up the
-//!   allocation table) and evicts the handle from the registry.
-//!   Connections the proxy had already accepted run to completion; new
-//!   ones to the removed service's port are refused.
+//! - Services **removed** from the config: the reconciler takes the
+//!   handle out of the registry, closes the per-service HTTP proxy
+//!   listener, so the public port is free for whoever is added next, and
+//!   shuts the supervisor down (via `shutdown()`, which SIGTERMs the child
+//!   and cleans up the allocation table). New connections to the port are
+//!   refused, and idle ones close. A response in flight is not waited for:
+//!   it has until the child exits, `stop_grace` at most, and its
+//!   connection closes after it.
 //! - Services **added** to the config: the reconciler calls
 //!   [`provision::provision_service`] to spawn a supervisor, bind the
 //!   proxy listener, spawn the balloon resolver if the service is

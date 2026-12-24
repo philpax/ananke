@@ -13,7 +13,12 @@ mod common;
 
 use std::time::Duration;
 
+use ananke_system::FakeProcessState;
 use common::{build_harness, minimal_llama_service, reload, wait_until};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
 
 async fn health_status(client: &reqwest::Client, port: u16) -> Result<u16, reqwest::Error> {
     let resp = client
@@ -136,6 +141,102 @@ async fn renamed_service_takes_over_the_port() {
         ananke::supervise::state::ServiceState::Running,
         "the old service's supervisor answered"
     );
+
+    h.cleanup().await;
+}
+
+/// Open a raw connection once the proxy is listening. The keep-alive tests
+/// watch the connection itself, which a client's pool would hide.
+async fn connect(port: u16) -> TcpStream {
+    loop {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        if let Ok(conn) = TcpStream::connect(("127.0.0.1", port)).await {
+            return conn;
+        }
+    }
+}
+
+/// Send a GET that leaves the connection open for another.
+async fn send_get(conn: &mut TcpStream, path: &str) {
+    let request = format!("GET {path} HTTP/1.1\r\nhost: beta\r\n\r\n");
+    conn.write_all(request.as_bytes()).await.unwrap();
+}
+
+/// Read until what has arrived ends with `tail`.
+async fn read_through(conn: &mut TcpStream, tail: &str) -> String {
+    let mut seen = Vec::new();
+    while !seen.ends_with(tail.as_bytes()) {
+        let n = conn.read_buf(&mut seen).await.unwrap();
+        assert_ne!(n, 0, "closed early: {}", String::from_utf8_lossy(&seen));
+    }
+    String::from_utf8(seen).unwrap()
+}
+
+/// Read what is left until the peer closes the connection.
+async fn read_to_close(conn: &mut TcpStream) -> String {
+    let mut rest = String::new();
+    tokio::time::timeout(Duration::from_secs(60), conn.read_to_string(&mut rest))
+        .await
+        .expect("the proxy should close the connection")
+        .unwrap();
+    rest
+}
+
+/// An idle connection left open would answer its client's next request for
+/// the removed supervisor, even after the service is back.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn removing_a_service_closes_its_idle_connections() {
+    let h = build_harness(vec![minimal_llama_service("keep", 0)]).await;
+    let keep = h.state.config.effective().services[0].clone();
+    let mut beta = minimal_llama_service("beta", common::free_port());
+    beta.private_port = keep.private_port;
+    let port = beta.port;
+
+    reload(&h, vec![keep.clone(), beta], &["beta"]);
+    let mut conn = connect(port).await;
+    send_get(&mut conn, "/health").await;
+    let response = read_through(&mut conn, "{}").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+
+    reload(&h, vec![keep], &["beta"]);
+    assert_eq!(read_to_close(&mut conn).await, "");
+
+    h.cleanup().await;
+}
+
+/// The listener's close must not cut off a response that is under way. The
+/// test plays the child, which holds its response open across the removal.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn removing_a_service_lets_a_response_in_flight_finish() {
+    let h = build_harness(vec![minimal_llama_service("keep", 0)]).await;
+    let keep = h.state.config.effective().services[0].clone();
+    let (child, child_port) = common::bind_ephemeral();
+    let mut beta = minimal_llama_service("beta", common::free_port());
+    beta.private_port = child_port;
+    beta.health.http_path = None;
+    let port = beta.port;
+
+    reload(&h, vec![keep.clone(), beta], &["beta"]);
+    let mut conn = connect(port).await;
+    send_get(&mut conn, "/stream").await;
+    let (mut upstream, _) = child.accept().await.unwrap();
+    read_through(&mut upstream, "\r\n\r\n").await;
+    upstream
+        .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nfirst")
+        .await
+        .unwrap();
+    read_through(&mut conn, "first").await;
+
+    reload(&h, vec![keep], &["beta"]);
+    wait_until("beta to be drained", || {
+        h.process_spawner
+            .children()
+            .iter()
+            .all(|c| c.state != FakeProcessState::Running)
+    })
+    .await;
+    upstream.write_all(b"-last").await.unwrap();
+    assert_eq!(read_to_close(&mut conn).await, "-last");
 
     h.cleanup().await;
 }

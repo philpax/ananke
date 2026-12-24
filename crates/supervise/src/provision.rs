@@ -63,9 +63,10 @@ struct ProxyStop {
 }
 
 impl ProxyListeners {
-    /// Close `name`'s listener and wait until its port is released.
-    /// Connections it already accepted run to completion. No-op for a
-    /// service without one.
+    /// Close `name`'s listener and wait until its port is released. The
+    /// connections it accepted close too, each after any response it is
+    /// serving, but this does not wait for them. No-op for a service without
+    /// a listener.
     pub async fn close(&self, name: &str) {
         let Some(proxy) = self.0.lock().remove(name) else {
             return;
