@@ -43,9 +43,6 @@ use crate::{
     state::ServiceState,
 };
 
-/// How often a start looks whether its port has been left.
-const PORT_POLL_INTERVAL: Duration = Duration::from_millis(250);
-
 /// Every other service holding a reservation, least recently used first. A
 /// request keeps its service busy until `quiet_period` after it ends.
 pub fn eviction_candidates(
@@ -148,40 +145,21 @@ impl RunLoop {
         Some(Claim { view, eviction })
     }
 
-    /// Who keeps this start off its port, unless they leave it: as one of the
-    /// `victims`, or because they are stopping anyway. Such a start fails
-    /// whatever memory it gets, so it must not evict anyone for it.
+    /// Who keeps this start off its port, unless it is one of the `victims`. Such
+    /// a start fails whatever memory it gets, so it must not evict anyone for it.
+    ///
+    /// That goes for a service that is stopping, too: it can take minutes to
+    /// leave the port, and a start that waited would keep the memory unused, and
+    /// its own commands unread, for as long. The next try finds out.
     pub(crate) fn port_conflict(&mut self, victims: &[SmolStr]) -> Option<PortInUse> {
-        let in_use = self
-            .port_in_use()
-            .filter(|by| !victims.contains(&by.service) && !self.is_stopping(&by.service))?;
+        let port = self.current_svc().private_port;
+        let in_use = self.deps.config.port_in_use(port)?;
+        if victims.contains(&in_use.service) {
+            return None;
+        }
         warn!(service = %self.init.identity.name, reason = %in_use, "start refused");
         self.packed_for_spawn = None;
         Some(in_use)
-    }
-
-    /// Wait for a service that is stopping to leave this start's port. It may
-    /// take longer than the victims, who would have stopped for nothing if the
-    /// start failed over it. A drain does end, and waits for no start.
-    pub(crate) async fn port_to_be_left(&self) {
-        while self
-            .port_in_use()
-            .is_some_and(|by| self.is_stopping(&by.service))
-        {
-            tokio::time::sleep(PORT_POLL_INTERVAL).await;
-        }
-    }
-
-    fn port_in_use(&self) -> Option<PortInUse> {
-        let port = self.current_svc().private_port;
-        self.deps.config.port_in_use(port)
-    }
-
-    /// Whether `name`, which has a child, is on its way out. A reload takes a
-    /// service out of the registry before it stops it.
-    fn is_stopping(&self, name: &SmolStr) -> bool {
-        let handle = self.deps.registry.get(name);
-        handle.is_none_or(|handle| handle.is_draining())
     }
 
     /// Whether this start may drain `candidate`; see the module docs for why

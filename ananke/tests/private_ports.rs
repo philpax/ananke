@@ -444,7 +444,7 @@ async fn a_container_follows_the_same_port() {
 /// One edit removes `beta` and gives its port to `gamma`, which can start before
 /// `beta` has stopped.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-async fn a_start_waits_for_the_port_of_a_service_that_is_stopping() {
+async fn a_start_is_refused_until_a_stopping_service_has_left_its_port() {
     let f = Fixture::boot(&[("beta", Kind::Command), ("gamma", Kind::Command)]).await;
     f.h.process_spawner.set_ignore_sigterm(true);
     f.assert_reaches_its_child("beta").await;
@@ -455,8 +455,7 @@ async fn a_start_waits_for_the_port_of_a_service_that_is_stopping() {
     assert_eq!(f.children(), [(0, "beta".into())], "{refused}");
     f.assert_in_use(&refused, 0, "beta");
 
-    // The stop grace, the shutdown command, which never ends, and the wait
-    // before a failed start is retried.
+    // The stop grace, and the shutdown command, which never ends.
     tokio::time::sleep(Duration::from_secs(60)).await;
     f.assert_reaches_its_child("gamma").await;
     f.shut_down().await;

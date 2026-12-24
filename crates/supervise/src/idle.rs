@@ -348,9 +348,6 @@ impl RunLoop {
         self.emit_allocation_changed();
         eviction.publish_pledges(&self.deps);
         eviction.drain().await;
-        if !victims.is_empty() {
-            self.port_to_be_left().await;
-        }
 
         // A pledge that grew during the drains was not checked against the
         // claim, and a victim's supervisor can be gone without its pledge.

@@ -324,22 +324,29 @@ async fn a_queued_start_whose_port_is_taken_gives_up() {
     h.cleanup().await;
 }
 
-/// Having evicted `delta`, the start does not fail over a port that is about to
-/// be free, only to evict it again at the next try.
+/// `beta` is stopping, but a request can hold that up for minutes. Until it is
+/// over, `delta` keeps its memory, and `gamma` answers its own commands.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-async fn a_start_that_evicts_waits_for_a_port_whose_holder_is_stopping() {
+async fn a_start_whose_port_is_yet_to_be_left_evicts_nobody() {
     let h = harness_with_a_taken_port(Lifecycle::OnDemand, 40).await;
     let busy = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("beta")));
     let beta = handle(&h, "beta");
     let stop = beta.begin_drain(DrainReason::UserKilled);
-    let gamma = start(&h, "gamma", EnsureSource::UserRequest);
-    let release = async {
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        assert!(!running(&h, "delta") && !running(&h, "gamma"));
+    let retry = async {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        let since = tokio::time::Instant::now();
+        let reason = refusal(&h).await;
+        assert!(reason.contains("is in use by service beta"), "{reason}");
+        handle(&h, "gamma").disable().await;
+        handle(&h, "gamma").enable().await;
+        assert!(since.elapsed() < Duration::from_secs(1));
+        assert_eq!(beta.peek_state(), ServiceState::Draining);
+        assert!(running(&h, "delta"));
         drop(busy);
     };
-    let ((), started, ()) = tokio::join!(stop, gamma, release);
-    assert!(started);
+    tokio::join!(stop, retry);
+
+    assert!(start(&h, "gamma", EnsureSource::UserRequest).await);
     assert_eq!(h.process_spawner.children().len(), 3);
     h.cleanup().await;
 }
