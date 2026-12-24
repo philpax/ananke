@@ -5,6 +5,7 @@
 
 use std::{sync::Arc, time::Duration};
 
+use ananke_allocator::AllocationTable;
 use ananke_api::events::Event;
 use ananke_config::validate::ServiceConfig;
 use ananke_db::Database;
@@ -51,6 +52,7 @@ impl RunLoop {
             pending_ensure_bus: None,
             pending_ensure_source: EnsureSource::default(),
             queued_watch: Vec::new(),
+            queued_pledges: AllocationTable::new(),
             queue_wait: None,
             packed_for_spawn: None,
             oom_attempts: 0,

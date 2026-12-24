@@ -4,6 +4,7 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
+use ananke_allocator::AllocationTable;
 use ananke_config::DeviceSlot;
 use ananke_devices::DeviceSnapshot;
 use smol_str::SmolStr;
@@ -250,7 +251,7 @@ impl RunLoop {
                         // Shutdown/Disable/another Ensure that arrive
                         // while we're queued flow through the normal
                         // command-recv arm and drain the bus appropriately.
-                        return self.enter_queue(ack, busy_peers, source);
+                        return self.enter_queue(ack, busy_peers, table, source);
                     }
                 }
             }
@@ -292,7 +293,7 @@ impl RunLoop {
                     return false;
                 }
                 Err(RetryPackFailure::WaitForBusy { busy_peers }) => {
-                    return self.enter_queue(ack, busy_peers, source);
+                    return self.enter_queue(ack, busy_peers, table, source);
                 }
             }
         }
@@ -301,7 +302,7 @@ impl RunLoop {
         // its memory while planning goes to the queue, whose next tick plans
         // it again as if it had only just arrived.
         if !self.make_room(want, &snap, &victims, source).await {
-            return self.enter_queue(ack, Vec::new(), source);
+            return self.enter_queue(ack, Vec::new(), table, source);
         }
 
         // Create broadcast channel and subscribe the caller.
@@ -364,7 +365,7 @@ impl RunLoop {
 
     /// Park an Ensure whose fit is blocked by a busy peer. Creates the shared
     /// broadcast bus, replies `Waiting` to the caller, records the busy peers
-    /// for the cheap poll-tick precheck, and stashes the sender on
+    /// and the pledges for the cheap poll-tick precheck, and stashes the sender on
     /// `self.pending_ensure_bus` so the Idle loop's poll-tick branch can
     /// later retry the fit. Always returns `false` — the supervisor stays in
     /// Idle until either a retry succeeds or a command drains the bus.
@@ -372,6 +373,7 @@ impl RunLoop {
         &mut self,
         ack: tokio::sync::oneshot::Sender<EnsureResponse>,
         busy_peers: Vec<smol_str::SmolStr>,
+        pledges: AllocationTable,
         source: EnsureSource,
     ) -> bool {
         let sender = tokio::sync::broadcast::channel::<StartOutcome>(16).0;
@@ -380,6 +382,7 @@ impl RunLoop {
         self.pending_ensure_bus = Some(sender);
         self.pending_ensure_source = source;
         self.queued_watch = busy_peers;
+        self.queued_pledges = pledges;
         // Count from the first time this Ensure parks in the queue so
         // QUEUE_BLOCKED_GRACE can fire even if `queued_watch` keeps
         // shifting across retry ticks.
@@ -394,9 +397,10 @@ impl RunLoop {
     /// leaves the queue in place for the next tick.
     ///
     /// Cheap precheck up front: if every peer in `queued_watch` still has
-    /// inflight > 0, nothing actionable has changed since last tick and we
-    /// skip the expensive estimator + packer path entirely. Only when at
-    /// least one watched peer has gone idle do we run the full retry. This
+    /// inflight > 0 and nobody's pledge has changed, nothing actionable has
+    /// happened since last tick and we skip the expensive estimator + packer
+    /// path entirely. Only when at least one watched peer has gone idle, or
+    /// memory was pledged or released, do we run the full retry. This
     /// is what keeps a 30-second wait from producing 60+ GGUF reads and
     /// 180+ info log lines.
     pub(crate) async fn retry_queued_ensure(&mut self) -> bool {
@@ -440,7 +444,9 @@ impl RunLoop {
             return false;
         }
 
+        let table = self.deps.allocations.lock().clone();
         if !self.queued_watch.is_empty()
+            && table == self.queued_pledges
             && self
                 .queued_watch
                 .iter()
@@ -450,7 +456,7 @@ impl RunLoop {
         }
 
         let mut snap = self.deps.snapshot.read().clone();
-        let table = self.deps.allocations.lock().clone();
+        self.queued_pledges = table.clone();
 
         let (want, mut victims) = match self.compute_reservation_map(&snap, &table) {
             Ok(w) => (w, Vec::new()),

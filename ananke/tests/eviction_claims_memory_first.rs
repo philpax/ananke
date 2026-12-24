@@ -795,3 +795,97 @@ async fn a_victim_stays_covered_by_the_reservation_that_remains() {
     wait_until("comfy to be gone", || !card.holds("comfy")).await;
     card.finish(&[]).await;
 }
+
+/// A queued start waits for an eviction only if it can help. A reservation
+/// placed meanwhile can take the memory that made the wait worthwhile.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_reservation_that_takes_what_a_queued_start_waits_for_ends_the_wait() {
+    let card = Card::new(vec![
+        service("victim", 10, 40),
+        service("evictor", 16, 60),
+        service("next", 12, 60),
+    ])
+    .await;
+    card.start("victim").await;
+    let busy = card.keep_busy("victim");
+    let evictor = card.request("evictor").await;
+    let next = card.request("next").await;
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert!(
+        !next.is_finished(),
+        "`evictor` can be evicted once it is up"
+    );
+
+    let id = reserve(&card, 20).await;
+    let refused = tokio::time::timeout(Duration::from_secs(1), next)
+        .await
+        .expect("nothing is left to wait for")
+        .unwrap()
+        .unwrap_err();
+    assert!(refused.contains("weights do not fit"), "{refused}");
+
+    drop(busy);
+    evictor.await.unwrap().unwrap_err();
+    ananke::reservations::remove(&card.h.state, id)
+        .await
+        .unwrap();
+    card.finish(&[]).await;
+}
+
+/// The other way round: `busy` still is, but once the reservation is gone it
+/// no longer stands in the way.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_queued_start_is_served_once_a_reservation_is_removed() {
+    let card = Card::new(vec![service("busy", 8, 60), service("next", 10, 60)]).await;
+    card.start("busy").await;
+    let busy = card.keep_busy("busy");
+    let id = reserve(&card, 12).await;
+    let next = card.request("next").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!next.is_finished());
+
+    ananke::reservations::remove(&card.h.state, id)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(1), next)
+        .await
+        .expect("there is room beside `busy`")
+        .unwrap()
+        .unwrap();
+    drop(busy);
+    card.finish(&["busy", "next"]).await;
+}
+
+/// `late` fits beside the reservation once the service evicted for it is gone.
+/// Nobody it could wait for is making room, so it is told within the grace what
+/// it waits for, unless it outranks that service and may evict it as well.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_does_not_outwait_the_grace_for_a_reservations_victim() {
+    for (priority, outranks) in [(40, false), (60, true)] {
+        let card = Card::new(vec![
+            service("victim", 20, 40),
+            service("late", 8, priority),
+        ])
+        .await;
+        card.start("victim").await;
+        let busy = card.keep_busy("victim");
+        let id = reserve(&card, 14).await;
+        let late = card.request("late").await;
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert_eq!(late.is_finished(), !outranks, "priority {priority}");
+        drop(busy);
+        if outranks {
+            late.await.unwrap().unwrap();
+        } else {
+            let refused = late.await.unwrap().unwrap_err();
+            assert!(refused.contains("Blocked"), "{refused}");
+            assert!(refused.contains("victim"), "{refused}");
+            wait_until("the victim to be gone", || !card.holds("victim")).await;
+            card.start("late").await;
+        }
+        ananke::reservations::remove(&card.h.state, id)
+            .await
+            .unwrap();
+        card.finish(&["late"]).await;
+    }
+}
