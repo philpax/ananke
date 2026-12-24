@@ -1058,16 +1058,16 @@ The logs and metrics move when the daemon starts, provided that the new name has
 
 An operator's disable follows the service in both cases, and each name keeps its disable until it is enabled. When a name changes hands, a disable can therefore reach a service that it was not meant for, which then has to be enabled:
 
-- A service that takes over the old name can start disabled too.
+- A service that takes over the old name, whether it is new or renamed, can start disabled too.
 - While `migrate_from` stays in the config, disabling the service that now has the old name also disables the renamed one at the next start.
 
 Remove `migrate_from` once the rename has been applied. The daemon logs a warning when it matches no service.
 
-To rename a service back, or to correct its new name, set `migrate_from` to the name that it has now. A running daemon also recognises a rename that is simply undone, but it knows a service only by its name and its `migrate_from`. Some edits look the same as tidying up the config or adding a service, and the disable is then lost:
+To rename a service back, or to correct its new name, set `migrate_from` to the name that it has now. A running daemon also recognises a rename that is simply undone or corrected, but it knows a service only by its name and its `migrate_from`. Some edits look the same as tidying up the config or adding a service, and the disable is then lost:
 
 - Reverting an edit that renamed a service and also gave its old name to another service, or renamed it to a name that was in use.
 - Repeating a rename that the config still declares, while giving the old name to a new service.
 
-After such an edit, check that the service is still disabled. If the config is edited while the daemon is stopped, the daemon cannot recognise an undone rename at all. It treats the service as a new one, which starts enabled unless a service was disabled under that name before.
+After such an edit, check that the service is still disabled. If the config is edited while the daemon is stopped, the daemon recognises neither an undone rename nor a corrected new name. It treats the service as a new one, which starts enabled unless a service was disabled before under its name or under the one in its `migrate_from`.
 
 `migrate_from` is not inherited through `extends`. Services that name each other in `migrate_from`, such as `a` from `b` and `b` from `a`, are a config error, so swap two names in two edits.
