@@ -179,12 +179,14 @@ fn device_summary_roundtrips() {
             DeviceReservation {
                 service: "demo".into(),
                 reservation: None,
+                label: None,
                 bytes: 1 << 30,
                 elastic: false,
             },
             DeviceReservation {
                 service: "reservation:7".into(),
                 reservation: Some(7),
+                label: Some("train".into()),
                 bytes: 1 << 32,
                 elastic: false,
             },

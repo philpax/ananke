@@ -794,3 +794,73 @@ async fn a_start_that_is_making_room_gives_it_up_to_a_reservation() {
 
     h.cleanup().await;
 }
+
+async fn get_json(state: &ananke::daemon::app_state::AppState, uri: &str) -> serde_json::Value {
+    let (st, body) = send(management::router(state.clone()), "GET", uri, None).await;
+    assert_eq!(st, StatusCode::OK, "{uri}: {body}");
+    serde_json::from_str(&body).unwrap()
+}
+
+/// The device list is where the web UI says who holds the memory, and an id is
+/// not what the operator called it.
+#[tokio::test(flavor = "multi_thread")]
+async fn devices_name_a_reservation_by_its_label() {
+    let h = build_harness(vec![service("alpha", 2)]).await;
+    *h.state.snapshot.write() = gpu_snapshot(24);
+    let (st, body) = chat(&h.state, "alpha").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    for (label, device) in [(r#","label":"train""#, "gpu:0"), ("", "cpu")] {
+        let body = format!(r#"{{"devices":{{"{device}":{GIB}}}{label}}}"#);
+        let (st, body) = reserve(&h.state, &body).await;
+        assert_eq!(st, StatusCode::CREATED, "{body}");
+    }
+
+    let devices = get_json(&h.state, "/api/devices").await;
+    let mut held: Vec<_> = devices
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|device| device["reservations"].as_array().unwrap())
+        .map(|row| (row["service"].as_str().unwrap(), row["label"].as_str()))
+        .collect();
+    held.sort();
+    assert_eq!(
+        held,
+        [
+            ("alpha", None),
+            ("reservation:1", Some("train")),
+            ("reservation:2", None),
+        ]
+    );
+
+    h.cleanup().await;
+}
+
+/// A service that does not fit beside a reservation is shown as short of
+/// memory, so the bar next to that has to show who has it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_placement_preview_counts_reserved_memory_as_taken() {
+    let h = build_harness(vec![service("alpha", 4), service("beta", 3)]).await;
+    *h.state.snapshot.write() = cpu_snapshot(15);
+    let taken_by_others = async |name: &str| {
+        let detail = get_json(&h.state, &format!("/api/services/{name}")).await;
+        let device = &detail["placement_preview"]["devices"][0];
+        device["used_by_others_bytes"].as_u64().unwrap() / GIB
+    };
+    assert_eq!(taken_by_others("alpha").await, 0);
+
+    let (st, body) = chat(&h.state, "beta").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    reserve_now(&h.state, 9).await;
+    // Nothing uses the reserved memory yet, and `beta` has not filled its own.
+    assert_eq!(taken_by_others("alpha").await, 12);
+    assert_eq!(taken_by_others("beta").await, 9, "without its own pledge");
+
+    // Use beyond what is pledged counts as well, and is not added to it.
+    if let Some(cpu) = &mut h.state.snapshot.write().cpu {
+        cpu.available_bytes = 2 * GIB;
+    }
+    assert_eq!(taken_by_others("alpha").await, 13);
+
+    h.cleanup().await;
+}

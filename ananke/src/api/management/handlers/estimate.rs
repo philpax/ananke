@@ -133,11 +133,20 @@ pub(crate) fn placement_preview(
             let used = total_bytes.saturating_sub(snapshot.free_bytes(&slot).unwrap_or(0));
             // For a running service its own resident VRAM is already counted in
             // `used`; subtract this service's share so the bar doesn't double it.
-            let used_by_others_bytes = if running {
+            let used_by_others = if running {
                 used.saturating_sub(bytes)
             } else {
                 used
             };
+            // Whichever is larger, as in `ananke_allocator::can_fit`: a
+            // reservation, or a service that is still loading, has not filled
+            // what it holds, and yet nothing else fits there.
+            let pledged_to_others_mb: u64 = table
+                .iter()
+                .filter(|(name, _)| **name != svc_cfg.name)
+                .filter_map(|(_, row)| row.get(&slot))
+                .sum();
+            let used_by_others_bytes = used_by_others.max(pledged_to_others_mb * 1024 * 1024);
             let max_bytes = growth_ceiling.map(|c| c.max(bytes)).unwrap_or(bytes);
             DevicePlacement {
                 device: id.as_display(),

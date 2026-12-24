@@ -1,5 +1,7 @@
 //! Device inventory endpoint.
 
+use std::collections::BTreeMap;
+
 use ananke_api::devices::list::{DeviceReservation, DeviceSummary};
 use axum::{
     Json,
@@ -24,6 +26,13 @@ pub async fn list_devices(State(state): State<AppState>) -> Response {
 pub(crate) fn devices_snapshot(state: &AppState) -> Vec<DeviceSummary> {
     let snap = state.snapshot.read().clone();
     let alloc = state.allocations.lock().clone();
+    let labels: BTreeMap<i64, Option<String>> = state
+        .reservations
+        .list()
+        .into_iter()
+        .map(|r| (r.id, r.label))
+        .collect();
+    let label = |reservation: Option<i64>| labels.get(&reservation?).cloned().flatten();
 
     let mut out = Vec::new();
 
@@ -35,6 +44,7 @@ pub(crate) fn devices_snapshot(state: &AppState) -> Vec<DeviceSummary> {
                 a.get(&slot).map(|mb| DeviceReservation {
                     service: svc.to_string(),
                     reservation: manual_reservation_id(svc),
+                    label: label(manual_reservation_id(svc)),
                     bytes: mb * 1024 * 1024,
                     // Placeholder: elastic tracking is deferred to a later phase.
                     elastic: false,
@@ -58,6 +68,7 @@ pub(crate) fn devices_snapshot(state: &AppState) -> Vec<DeviceSummary> {
                     .map(|mb| DeviceReservation {
                         service: svc.to_string(),
                         reservation: manual_reservation_id(svc),
+                        label: label(manual_reservation_id(svc)),
                         bytes: mb * 1024 * 1024,
                         // Placeholder: elastic tracking is deferred to a later phase.
                         elastic: false,

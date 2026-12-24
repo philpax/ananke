@@ -29,6 +29,9 @@ pub struct DeviceReservation {
     /// service's pledge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reservation: Option<i64>,
+    /// The manual reservation's label, if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     /// Bytes reserved.
     pub bytes: u64,
     /// Whether the reservation is elastic (dynamic service borrowing).

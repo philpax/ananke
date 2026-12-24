@@ -6,6 +6,7 @@ import {
   deviceBudgets,
   deviceEntries,
   formRequest,
+  nearestRow,
 } from "./reservations.ts";
 
 const GIB = 1024 ** 3;
@@ -111,5 +112,17 @@ describe("deviceEntries", () => {
       ["gpu:0", 3],
       ["gpu:1", 2],
     ]);
+  });
+});
+
+describe("nearestRow", () => {
+  it.each([
+    ["the next one", [1, 2, 3], [1, 3], 2, 3],
+    ["the one before the last", [1, 2, 3], [1, 2], 3, 2],
+    ["one that is left", [1, 2, 3, 4], [1, 4], 2, 4],
+    ["one that was there", [1, 2], [1, 5], 2, 1],
+    ["none in an empty list", [1], [], 1, undefined],
+  ])("is %s", (_, before, after, gone, expected) => {
+    expect(nearestRow(before, after, gone)).toBe(expected);
   });
 });

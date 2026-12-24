@@ -3,6 +3,8 @@
 // text fields into a request. Kept apart from the view so both are testable
 // without a render.
 
+import type { KeyboardEvent } from "react";
+
 import type {
   CreateReservationRequest,
   DeviceSummary,
@@ -94,9 +96,30 @@ export function formRequest(
   };
 }
 
+/// The row to go to when the row `gone` leaves a list: the one that followed
+/// it, or else the one before it. Undefined if neither side has any left.
+export function nearestRow(
+  before: readonly number[],
+  after: readonly number[],
+  gone: number,
+): number | undefined {
+  const at = before.indexOf(gone);
+  const isLeft = (id: number) => after.includes(id);
+  return (
+    before.slice(at + 1).find(isLeft) ?? before.slice(0, at).findLast(isLeft)
+  );
+}
+
 /// Device amounts in id order, for one line of text.
 export function deviceEntries(
   devices: Readonly<Record<string, number>>,
 ): [string, number][] {
   return Object.entries(devices).sort(([a], [b]) => a.localeCompare(b));
+}
+
+/// For `onKeyDown`: an Enter that is held down presses once. What it pressed
+/// can hand the focus on, and the repeats would press whatever comes next, or
+/// send a form again each time it is refused.
+export function ignoreHeldEnter(e: KeyboardEvent): void {
+  if (e.key === "Enter" && e.repeat) e.preventDefault();
 }

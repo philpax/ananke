@@ -680,9 +680,10 @@ export interface components {
       total_bytes: number;
       /**
        * Format: int64
-       * @description Memory bytes already in use on the device by everything except this
-       *     service (for a running service, its own resident memory is excluded so
-       *     `used_by_others_bytes + bytes` doesn't double-count it).
+       * @description Memory bytes on the device that everything except this service uses or
+       *     has pledged, whichever is more. Manual reservations count as pledged.
+       *     For a running service, its own resident memory is excluded so
+       *     `used_by_others_bytes + bytes` doesn't double-count it.
        */
       used_by_others_bytes: number;
     };
@@ -695,6 +696,8 @@ export interface components {
       bytes: number;
       /** @description Whether the reservation is elastic (dynamic service borrowing). */
       elastic: boolean;
+      /** @description The manual reservation's label, if it has one. */
+      label?: string | null;
       /**
        * Format: int64
        * @description The manual reservation's id when this row is one rather than a

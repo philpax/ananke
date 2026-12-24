@@ -70,6 +70,23 @@ describe("HardwareBand", () => {
     expect(gpu1).toHaveAccessibleDescription(/No services hold memory here\./);
   });
 
+  it("names a manual reservation among the holders, and marks it as one", () => {
+    const held = { bytes: GIB, elastic: false };
+    renderLive(<HardwareBand />, {
+      devices: [
+        device("gpu:0", 0, [
+          { ...held, service: "qwen" },
+          { ...held, service: "reservation:2", reservation: 2, label: "train" },
+          { ...held, service: "reservation:7", reservation: 7 },
+        ]),
+      ],
+    });
+    const holders = within(screen.getByRole("list", { name: "Held by" }));
+    expect(
+      holders.getAllByRole("listitem").map((li) => li.textContent),
+    ).toEqual(["qwen1.00 GiB", "trainreserved1.00 GiB", "#7reserved1.00 GiB"]);
+  });
+
   it("shows a cell's holder list while the pointer is over it or it is focused", () => {
     renderLive(<HardwareBand />, { devices: DEVICES });
     const gpu0 = cells().getByRole("group", { name: "gpu:0 RTX 4090" });
