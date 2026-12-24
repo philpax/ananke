@@ -178,6 +178,32 @@ async fn the_third_health_timeout_in_half_an_hour_disables() {
     h.cleanup().await;
 }
 
+/// A service with steady traffic gets commands all through its backoff. They
+/// used to start the wait over, so a client that retried more often than the
+/// wait is long kept its own service down.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn steady_requests_do_not_put_off_the_next_start() {
+    let h = harness(minimal_llama_service("demo", 0)).await;
+    let handle = h.supervisors[0].clone();
+    let pid = start(&handle).await;
+    assert!(h.process_spawner.exit(pid, 1));
+    wait_until("the backoff", || {
+        handle.peek_state() == ServiceState::Failed { retry_count: 0 }
+    })
+    .await;
+
+    h.echo_state.unhealthy.store(false, Ordering::Relaxed);
+    let failed = Instant::now();
+    while request(&handle).await.is_err() {
+        assert!(failed.elapsed() < Duration::from_secs(10), "still waiting");
+        handle.ping();
+        handle.enable().await;
+        sleep(Duration::from_millis(700)).await;
+    }
+    assert!(failed.elapsed() >= Duration::from_millis(1900));
+    h.cleanup().await;
+}
+
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn failures_that_are_far_apart_never_disable() {
     let h = harness(minimal_llama_service("demo", 0)).await;
