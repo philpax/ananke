@@ -6,21 +6,17 @@ use crate::packer::{Charge, Packer};
 
 impl<'a> Packer<'a> {
     /// Reserve the MTP / NextN draft-context overhead (its KV cache plus
-    /// compute buffer) as a single lump on the *last* allowed GPU. At
+    /// compute buffer) as a single lump on the highest-id allowed GPU. At
     /// runtime llama.cpp attaches this second context to the GPU that hosts
-    /// the MTP head — the model's trailing layer — which the first-fit
-    /// walker places on the GPU it fills last (the least-free in the sort,
-    /// i.e. the spill target that keeps the most leftover room). Pinning the
-    /// lump there both matches where it physically lands and avoids piling
-    /// it onto the most-free GPU that the walker is simultaneously filling
-    /// to the brim (which would overflow that card by the MTP size). Seeded
-    /// *before* the layer walk so the walker reserves room for it. Zero when
-    /// MTP is off or the model carries no MTP head.
+    /// the MTP head — the model's trailing layer — and it hands layers out in
+    /// ascending GPU id order, so a model that spans the cards ends there.
+    /// Seeded *before* the layer walk so the walker reserves room for it. Zero
+    /// when MTP is off or the model carries no MTP head.
     pub(crate) fn seed_mtp_overhead(&mut self) {
         if self.estimate.mtp.bytes == 0 {
             return;
         }
-        let target = match self.allowed_gpus.last() {
+        let target = match self.allowed_gpus.iter().max() {
             Some(last_gpu) => DeviceSlot::Gpu(*last_gpu),
             None => DeviceSlot::Cpu,
         };

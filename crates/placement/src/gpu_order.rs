@@ -260,6 +260,29 @@ fn a_model_on_the_last_card_is_not_split_by_free_memory() {
     assert!(homes.iter().flatten().all(|&gpu| gpu == 2), "{homes:?}");
 }
 
+/// The draft context lives with the trailing layer, which is on the highest id
+/// rather than on the least free card.
+#[test]
+fn the_draft_context_follows_the_trailing_layer() {
+    let mut snap = snapshot(&[8, 24]);
+    snap.gpus[0].total_bytes = 8 * GIB;
+    let mut estimate = trivial_estimate(24, 1024);
+    estimate.mtp = Mtp {
+        bytes: 3 * GIB,
+        ..Mtp::default()
+    };
+    let placement = gpu_only("draft");
+    let reserved = AllocationTable::new();
+    let mut packer = packer(&estimate, &placement, &snap, &reserved);
+    assert_eq!(packer.allowed_gpus, [1, 0]);
+    packer.seed_mtp_overhead();
+    assert_eq!(
+        packer.per_device,
+        BTreeMap::from([(DeviceSlot::Gpu(1), 3 * GIB)])
+    );
+    assert!(pack(&estimate, &placement, &snap, &reserved).is_ok());
+}
+
 /// The expert path replays llama.cpp's own arithmetic, so its reservation is
 /// exact rather than merely sufficient.
 #[test]
