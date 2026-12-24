@@ -159,6 +159,40 @@ impl RunLoop {
             .is_some_and(|handle| handle.peek_state() == ServiceState::Idle)
     }
 
+    /// Whether this start fits the pledges, and lacks only free memory that
+    /// evictions on its devices may yet release. A victim can use more than it
+    /// pledged, and its evictor took over no more than the pledge.
+    ///
+    /// The peers to wait for are the evictors and whatever is leaving, so the
+    /// start is planned again as soon as one of the drains is over.
+    fn wait_for_evictions(
+        &mut self,
+        snap: &DeviceSnapshot,
+        table: &AllocationTable,
+    ) -> Option<RetryPackFailure> {
+        let mut drained = snap.clone();
+        for gpu in &mut drained.gpus {
+            gpu.free_bytes = gpu.total_bytes;
+        }
+        if let Some(cpu) = &mut drained.cpu {
+            cpu.available_bytes = cpu.total_bytes;
+        }
+        let want = self.compute_reservation_map(&drained, table).ok();
+        self.packed_for_spawn = None;
+        let want = want?;
+        ananke_allocator::can_fit(&want, &drained, table, Some(&self.init.identity.name)).ok()?;
+
+        let busy_peers: Vec<_> = table
+            .iter()
+            .filter(|(_, row)| row.keys().any(|slot| want.contains_key(slot)))
+            .map(|(peer, _)| peer)
+            .filter(|peer| self.is_making_room(peer) || self.is_leaving(peer))
+            .cloned()
+            .collect();
+        let evicting = busy_peers.iter().any(|peer| self.is_making_room(peer));
+        evicting.then_some(RetryPackFailure::WaitForBusy { busy_peers })
+    }
+
     /// Pack failed against the current allocation table. Walk evictable peers
     /// in least-recently-used order (oldest activity first), adding one at
     /// a time until a strict pack succeeds with bounded reclaim credit. The
@@ -201,6 +235,9 @@ impl RunLoop {
             .collect();
 
         if ranked.is_empty() {
+            if let Some(wait) = self.wait_for_evictions(snap, table) {
+                return Err(wait);
+            }
             // No peer is currently evictable. Distinguish two cases so the
             // caller can queue vs reject appropriately:
             //   - there IS a busy peer at our priority or lower, so waiting
@@ -258,7 +295,9 @@ impl RunLoop {
         let (want, victims) = match plan {
             Ok(plan) => plan,
             Err(err) => {
-                let _ = self.packed_for_spawn.take();
+                if let Some(wait) = self.wait_for_evictions(snap, table) {
+                    return Err(wait);
+                }
                 // A start making room can be evicted as soon as it has a child
                 // to stop, so its memory is worth waiting for.
                 let busy_peers: Vec<_> = candidates
@@ -333,6 +372,9 @@ impl RunLoop {
         };
 
         if to_evict.is_empty() {
+            if let Some(wait) = self.wait_for_evictions(&snapshot, &reservations_now) {
+                return Err(wait);
+            }
             // Same distinction as `retry_pack_with_eviction`: is there a busy
             // peer we could evict once it idles, or are we genuinely stuck?
             let my_priority = self.current_svc().priority;
@@ -452,6 +494,14 @@ impl RunLoop {
     /// it. Takes the table lock, unlike [`Self::is_making_room`].
     pub(crate) fn has_claim(&self, name: &SmolStr) -> bool {
         self.is_making_room(name) && self.deps.allocations.lock().contains_key(name)
+    }
+
+    /// Whether `name` has been told to stop and has not finished.
+    pub(crate) fn is_leaving(&self, name: &SmolStr) -> bool {
+        self.deps
+            .registry
+            .get(name)
+            .is_some_and(|handle| handle.is_draining())
     }
 
     /// Whether this service has a strictly higher priority than `peer`.
