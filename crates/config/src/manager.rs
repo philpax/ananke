@@ -2,7 +2,7 @@
 //! config file. `AppState` holds this rather than an `EffectiveConfig`
 //! directly, so a reload swaps one shared value.
 
-use std::{io, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, io, path::PathBuf, sync::Arc, time::Duration};
 
 use ananke_api::{config::validate::ValidationError, events::Event};
 use ananke_errors::ExpectedError;
@@ -14,7 +14,9 @@ use sha2::{Digest, Sha256};
 use smol_str::SmolStr;
 use tracing::{info, warn};
 
-use crate::{EffectiveConfig, Migration, load_config_with_fs};
+use crate::{
+    EffectiveConfig, Migration, load_config_with_fs, reload_config_with_fs, validate::LivePorts,
+};
 
 /// Base64-encoded SHA-256 of the raw TOML bytes. Callers treat it as opaque.
 pub type ConfigHash = String;
@@ -27,7 +29,28 @@ pub struct ConfigManager {
     events: EventBus,
     _watcher: RwLock<Option<notify::RecommendedWatcher>>,
     renames: Mutex<Renames>,
+    /// See [`Self::hold_port`].
+    running_ports: RunningPorts,
+    /// Held for the whole of a reload. The next config is worked out from the
+    /// one in force, so two reloads at once could assign one port twice.
+    reloading: Mutex<()>,
     fs: Arc<dyn ananke_fs::Fs>,
+}
+
+/// The private port that each service's child was launched on, by service name.
+type RunningPorts = Arc<Mutex<BTreeMap<SmolStr, u16>>>;
+
+/// Marks a private port as in use by a service's child for as long as it is
+/// held.
+pub struct PortHold {
+    ports: RunningPorts,
+    service: SmolStr,
+}
+
+impl Drop for PortHold {
+    fn drop(&mut self) {
+        self.ports.lock().remove(&self.service);
+    }
 }
 
 /// The renames that `migrate_from` fields declare.
@@ -104,6 +127,8 @@ impl ConfigManager {
                 declared: migrations.clone(),
                 pending: migrations,
             }),
+            running_ports: RunningPorts::default(),
+            reloading: Mutex::new(()),
             fs,
         });
         this.spawn_watcher();
@@ -121,6 +146,8 @@ impl ConfigManager {
             events,
             _watcher: RwLock::new(None),
             renames: Mutex::default(),
+            running_ports: RunningPorts::default(),
+            reloading: Mutex::new(()),
             fs: Arc::new(ananke_fs::InMemoryFs::new()),
         })
     }
@@ -162,9 +189,34 @@ impl ConfigManager {
         self.fs.writable(&self.path)
     }
 
-    /// Validate the given TOML without touching disk or the in-memory cache.
+    /// Validate the given TOML, as a replacement for the config in force,
+    /// without touching disk or the in-memory cache.
     pub fn validate(&self, toml: &str) -> Result<(), Vec<ValidationError>> {
-        validate_toml(self.fs.as_ref(), &self.path, toml)
+        validate_toml(self.fs.as_ref(), &self.path, toml, self.live_ports())
+    }
+
+    /// Record that a child of `service` is launched on `port`, until the
+    /// returned hold is dropped. A reload can give the service another port,
+    /// which it takes at its next start. Until then, no other service gets this
+    /// one, and [`Self::upstream_port`] returns it.
+    #[must_use]
+    pub fn hold_port(&self, service: SmolStr, port: u16) -> PortHold {
+        self.running_ports.lock().insert(service.clone(), port);
+        PortHold {
+            ports: self.running_ports.clone(),
+            service,
+        }
+    }
+
+    /// The private port to reach `service` on: the one its child was launched
+    /// on, or without a child the `configured` one, where the next one goes.
+    pub fn upstream_port(&self, service: &str, configured: u16) -> u16 {
+        let running = self.running_ports.lock().get(service).copied();
+        running.unwrap_or(configured)
+    }
+
+    fn live_ports(&self) -> LivePorts {
+        LivePorts::new(&self.effective(), self.running_ports.lock().clone())
     }
 
     /// Take the renames that the config has brought about since the last call:
@@ -200,7 +252,7 @@ impl ConfigManager {
             }
         }
 
-        validate_toml(self.fs.as_ref(), &self.path, &new_toml).map_err(ApplyError::Invalid)?;
+        self.validate(&new_toml).map_err(ApplyError::Invalid)?;
         persist_atomically(self.fs.as_ref(), &self.path, &new_toml)
             .map_err(ApplyError::PersistFailed)?;
         self.reload_from_disk();
@@ -208,6 +260,7 @@ impl ConfigManager {
     }
 
     fn reload_from_disk(self: &Arc<Self>) {
+        let _reloading = self.reloading.lock();
         let raw = match self.fs.read_to_string(&self.path) {
             Ok(s) => s,
             Err(e) => {
@@ -222,8 +275,9 @@ impl ConfigManager {
                 return;
             }
         }
-        let (effective, migrations) = match load_config_with_fs(&self.path, self.fs.as_ref(), &raw)
-        {
+        let live = self.live_ports();
+        let loaded = reload_config_with_fs(&self.path, self.fs.as_ref(), &raw, live);
+        let (effective, migrations) = match loaded {
             Ok(v) => v,
             Err(e) => {
                 warn!(error = %e, "config reload: validate failed; keeping live config");
@@ -409,11 +463,12 @@ fn validate_toml(
     fs: &dyn ananke_fs::Fs,
     path: &std::path::Path,
     content: &str,
+    live: LivePorts,
 ) -> Result<(), Vec<ValidationError>> {
     // Parse + validate + preflight against the current filesystem without
-    // touching `path` itself. `load_config_with_fs` takes the raw TOML
+    // touching `path` itself. `reload_config_with_fs` takes the raw TOML
     // directly so we don't need a sibling tempfile.
-    match load_config_with_fs(path, fs, content) {
+    match reload_config_with_fs(path, fs, content, live) {
         Ok(_) => Ok(()),
         Err(e) => Err(vec![ValidationError {
             line: 0,

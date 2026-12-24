@@ -38,7 +38,7 @@ pub use common::{fail, flag_variant, gib_to_mib, parse_duration_ms, variant_flag
 pub(crate) use container_validation::{validate_bridge_command_endpoint, validate_container};
 pub(crate) use llama_cpp_validation::validate_llama_cpp;
 pub(crate) use metadata::{build_ananke_metadata, toml_value_to_json};
-pub(crate) use orchestrate::{DaemonValidationCtx, ServiceValidationState};
+pub(crate) use orchestrate::{DaemonValidationCtx, ServiceValidationState, validate_around};
 pub use orchestrate::{validate, validate_with_checks};
 
 pub use crate::docs::{
@@ -100,7 +100,7 @@ pub use placement::{
     AllocationMode, DeviceReserves, DeviceSlot, Filters, HealthSettings, Lifecycle,
     PlacementPolicy, Template,
 };
-pub(crate) use port_pool::{PrivatePortAllocator, PrivatePortRange};
+pub(crate) use port_pool::{LivePorts, PrivatePortAllocator, PrivatePortRange};
 pub(crate) use restart_triggers::{
     validate_error_rate, validate_generation_stall, validate_spec_collapse, validate_ttft_stall,
 };

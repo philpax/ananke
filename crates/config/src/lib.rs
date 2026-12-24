@@ -33,6 +33,7 @@ pub use validate::{
     SplitMode, Template, TemplateConfig, TrackingSettings, TtftStallTrigger, validate,
     validate_with_checks,
 };
+use validate::{LivePorts, validate_around};
 
 /// Load, parse, merge, validate, and preflight a config file from disk.
 pub fn load_config(
@@ -54,8 +55,19 @@ pub fn load_config_with_fs(
     fs: &dyn ananke_fs::Fs,
     source: &str,
 ) -> Result<(EffectiveConfig, Vec<Migration>), ananke_errors::ExpectedError> {
+    reload_config_with_fs(origin, fs, source, LivePorts::default())
+}
+
+/// [`load_config_with_fs`] for a config that may replace one in force, whose
+/// services keep their private ports.
+pub(crate) fn reload_config_with_fs(
+    origin: &std::path::Path,
+    fs: &dyn ananke_fs::Fs,
+    source: &str,
+    live: LivePorts,
+) -> Result<(EffectiveConfig, Vec<Migration>), ananke_errors::ExpectedError> {
     let (effective, migrations) =
-        load_config_from_str_with_checks(source, origin, &validate::NoopPlaceholderChecker)?;
+        load_around(source, origin, &validate::NoopPlaceholderChecker, live)?;
     preflight_ggufs(&effective, fs)?;
     Ok((effective, migrations))
 }
@@ -75,10 +87,19 @@ pub fn load_config_from_str_with_checks(
     origin: &std::path::Path,
     checker: &dyn validate::PlaceholderChecker,
 ) -> Result<(EffectiveConfig, Vec<Migration>), ananke_errors::ExpectedError> {
+    load_around(source, origin, checker, LivePorts::default())
+}
+
+fn load_around(
+    source: &str,
+    origin: &std::path::Path,
+    checker: &dyn validate::PlaceholderChecker,
+    live: LivePorts,
+) -> Result<(EffectiveConfig, Vec<Migration>), ananke_errors::ExpectedError> {
     let mut raw = parse_toml(source, origin)?;
     resolve_inheritance(&mut raw)?;
     let migrations = resolve_migrations(&mut raw)?;
-    let effective = validate_with_checks(&raw, checker)?;
+    let effective = validate_around(&raw, checker, live)?;
     Ok((effective, migrations))
 }
 

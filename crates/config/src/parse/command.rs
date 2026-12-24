@@ -29,7 +29,9 @@ pub struct RawCommandService {
     /// picks one from the daemon's private-port pool and substitutes it into
     /// `command`/`env` via the `${port}` placeholder. Set explicitly when the
     /// external service binds a fixed port (e.g. a docker container exposing 18188
-    /// on the host).
+    /// on the host), preferably outside the pool: a reload that fixes a port which
+    /// ananke has assigned to another service is rejected. A running service takes
+    /// a changed port at its next start.
     #[config_schema(doc_default = "auto-assigned")]
     pub private_port: Option<u16>,
     /// Optional argv run at drain time after SIGTERM-then-SIGKILL completes. Useful

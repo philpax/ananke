@@ -25,8 +25,8 @@ let
     shutdown_timeout = optional string "Max time to wait for services to drain on daemon shutdown.";
     allow_external_management = optional types.bool "Must be `true` when `management_listen` is non-loopback. The management API is unauthenticated, so only set this on a trusted network.";
     allow_external_services = optional types.bool "Bind per-service reverse proxies on `0.0.0.0` instead of `127.0.0.1`. Controls only the per-service proxies, not the OpenAI multiplexer (which honours `openai_api.listen`).";
-    private_port_start = optional types.ints.u16 "Inclusive lower bound of the loopback port range handed to llama-server children for their private listener.";
-    private_port_end = optional types.ints.u16 "Inclusive upper bound of the private-listener port range. Override when another process occupies the default window.";
+    private_port_start = optional types.ints.u16 "Inclusive lower bound of the loopback port range handed to llama-server children for their private listener. Services get their ports in config order at boot, and each then keeps its own across reloads.";
+    private_port_end = optional types.ints.u16 "Inclusive upper bound of the private-listener port range. Override when another process occupies the default window. After a reload that changes the range, a service whose port is outside it gets another at its next start.";
     llama_server = optional string "Default llama-server executable for every llama-cpp service. Overridable per-service.";
   };
   DefaultsConfig = table {
@@ -196,7 +196,7 @@ let
     command = optional (types.listOf string) "argv to execute. Accepts placeholders (see below).";
     workdir = optional string "Working directory for the spawned process.";
     allocation = optional RawAllocation "Memory reservation (see Resource Allocation). Required for command services.";
-    private_port = optional types.ints.u16 "Upstream port ananke's reverse proxy should forward to. When absent, ananke picks one from the daemon's private-port pool and substitutes it into `command`/`env` via the `\${port}` placeholder. Set explicitly when the external service binds a fixed port (e.g. a docker container exposing 18188 on the host).";
+    private_port = optional types.ints.u16 "Upstream port ananke's reverse proxy should forward to. When absent, ananke picks one from the daemon's private-port pool and substitutes it into `command`/`env` via the `\${port}` placeholder. Set explicitly when the external service binds a fixed port (e.g. a docker container exposing 18188 on the host), preferably outside the pool: a reload that fixes a port which ananke has assigned to another service is rejected. A running service takes a changed port at its next start.";
     shutdown_command = optional (types.listOf string) "Optional argv run at drain time after SIGTERM-then-SIGKILL completes. Useful for external services that don't stop via signal - e.g. a docker-run wrapper where SIGTERM reaches the host shell but the container needs an explicit `docker stop`. Accepts the same placeholder substitutions as `command`. Rejected alongside `[service.container]`, whose runtime does its own cleanup.";
     openai_proxy = optional RawOpenAiProxy "Opt the service into the OpenAI-compatible multiplexer (see OpenAI Proxy).";
   };

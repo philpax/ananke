@@ -1,0 +1,198 @@
+//! Which private port each service gets as the config changes.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use ananke_config::manager::{ApplyError, ConfigManager};
+use ananke_events::EventBus;
+use ananke_fs::{Fs, InMemoryFs};
+use pretty_assertions::assert_eq;
+
+const FIRST: u16 = 50_000;
+
+/// A config of command services, each written as `name`, `name=3` with a fixed
+/// private port, or `name<old` with a `migrate_from`. `range` and the ports
+/// count from [`FIRST`].
+fn toml(range: (u16, u16), services: &str) -> String {
+    let head = format!(
+        "[daemon]\nprivate_port_start = {}\nprivate_port_end = {}\n",
+        FIRST + range.0,
+        FIRST + range.1
+    );
+    services.split_whitespace().fold(head, |toml, service| {
+        let (name, more) = if let Some((name, port)) = service.split_once('=') {
+            let port = FIRST + port.parse::<u16>().unwrap();
+            (name, format!("private_port = {port}\n"))
+        } else if let Some((name, old)) = service.split_once('<') {
+            (name, format!("migrate_from = \"{old}\"\n"))
+        } else {
+            (service, String::new())
+        };
+        let port = 11_000 + u16::from(name.as_bytes()[0]);
+        format!(
+            "{toml}[[service]]\nname = \"{name}\"\nport = {port}\ntemplate = \"command\"\n\
+             command = [\"child\", \"${{port}}\"]\n\
+             allocation = {{ mode = \"static\", reserve_gb = 1 }}\n{more}"
+        )
+    })
+}
+
+async fn boot(range: (u16, u16), services: &str) -> Arc<ConfigManager> {
+    let path = PathBuf::from("/cfg/ananke.toml");
+    let fs = InMemoryFs::new();
+    fs.write(Path::new(&path), toml(range, services).as_bytes())
+        .unwrap();
+    ConfigManager::open_with_fs(path, EventBus::new(), Arc::new(fs))
+        .await
+        .unwrap()
+}
+
+async fn reload(manager: &Arc<ConfigManager>, range: (u16, u16), services: &str) {
+    let (_, hash) = manager.raw();
+    let result = manager.apply(toml(range, services), hash).await;
+    assert!(result.is_ok(), "{services}: {result:?}");
+}
+
+/// Apply a config that has to be rejected, check that this changes nothing, and
+/// return the reason.
+async fn rejected(manager: &Arc<ConfigManager>, range: (u16, u16), services: &str) -> String {
+    let before = (manager.raw(), ports(manager));
+    let (_, hash) = manager.raw();
+    let result = manager.apply(toml(range, services), hash).await;
+    let Err(ApplyError::Invalid(errors)) = result else {
+        panic!("{services}: {result:?}");
+    };
+    assert_eq!((manager.raw(), ports(manager)), before);
+    assert!(manager.take_renames().is_empty());
+    errors[0].message.clone()
+}
+
+/// The ports in the config in force, such as `a0 b1`.
+fn ports(manager: &ConfigManager) -> String {
+    let config = manager.effective();
+    let ports = config
+        .services
+        .iter()
+        .map(|s| format!("{}{}", s.name, s.private_port - FIRST));
+    ports.collect::<Vec<_>>().join(" ")
+}
+
+#[tokio::test]
+async fn a_boot_assigns_ports_in_order_around_the_fixed_ones() {
+    for (services, want) in [
+        ("a b c", "a0 b1 c2"),
+        ("a b=7 c", "a0 b7 c1"),
+        ("a b c=1", "a0 b2 c1"),
+        ("a b=30 c=30", "a0 b30 c30"),
+    ] {
+        assert_eq!(ports(&*boot((0, 9), services).await), want);
+    }
+}
+
+#[tokio::test]
+async fn a_reload_keeps_the_ports_of_the_services_that_stay() {
+    for (before, after, want) in [
+        ("b c", "a b c", "a2 b0 c1"),
+        ("a b c", "b c", "b1 c2"),
+        // The port of a service that is removed is not free yet.
+        ("a b", "b c", "b1 c2"),
+        ("a b", "b c<a", "b1 c2"),
+        // Fixing a port, and no longer fixing it.
+        ("a b", "a=0 b", "a0 b1"),
+        ("a b", "a=5 b c", "a5 b1 c2"),
+        ("a=5 b", "a b", "a1 b0"),
+        ("a b", "b c=0", "b1 c0"),
+        ("a b", "a=5 b c=0", "a5 b1 c0"),
+        ("a=5 b=6", "a=6 b=5", "a6 b5"),
+    ] {
+        let manager = boot((0, 9), before).await;
+        reload(&manager, (0, 9), after).await;
+        assert_eq!(ports(&manager), want, "{before} to {after}");
+    }
+}
+
+#[tokio::test]
+async fn a_port_is_free_again_once_nothing_runs_on_it() {
+    let manager = boot((0, 9), "a b").await;
+    let hold = manager.hold_port("a".into(), FIRST);
+    reload(&manager, (0, 9), "b").await;
+    reload(&manager, (0, 9), "b c").await;
+    assert_eq!(ports(&manager), "b1 c2", "a is still stopping");
+    drop(hold);
+    reload(&manager, (0, 9), "b c d").await;
+    assert_eq!(ports(&manager), "b1 c2 d0");
+}
+
+/// A service keeps running where it is after its port changes in the config.
+#[tokio::test]
+async fn a_port_that_a_service_has_yet_to_leave_is_taken() {
+    let manager = boot((0, 9), "a b").await;
+    let hold = manager.hold_port("a".into(), FIRST);
+    reload(&manager, (0, 9), "a=5 b").await;
+    assert_eq!(manager.upstream_port("a", FIRST + 5), FIRST);
+    reload(&manager, (0, 9), "a=5 b c").await;
+    assert_eq!(ports(&manager), "a5 b1 c2");
+    let reason = rejected(&manager, (0, 9), "a=5 b c d=0").await;
+    assert!(reason.contains("service a still runs on"), "{reason}");
+
+    drop(hold);
+    assert_eq!(manager.upstream_port("a", FIRST + 5), FIRST + 5);
+    reload(&manager, (0, 9), "a=5 b c d=0").await;
+    assert_eq!(ports(&manager), "a5 b1 c2 d0");
+}
+
+#[tokio::test]
+async fn a_fixed_port_cannot_be_one_that_another_service_was_assigned() {
+    let manager = boot((0, 9), "a b").await;
+    for services in ["a b c=1", "a=1 b"] {
+        let reason = rejected(&manager, (0, 9), services).await;
+        assert!(reason.contains("private_port 50001"), "{reason}");
+        assert!(reason.contains("assigned to service b"), "{reason}");
+    }
+}
+
+#[tokio::test]
+async fn a_new_range_moves_only_the_services_outside_it() {
+    let manager = boot((0, 9), "a b c").await;
+    let hold = manager.hold_port("a".into(), FIRST);
+    reload(&manager, (2, 9), "a b c").await;
+    assert_eq!(ports(&manager), "a3 b4 c2");
+    assert_eq!(manager.upstream_port("a", FIRST + 3), FIRST);
+
+    // The old range is back, but one of its ports is still in use.
+    reload(&manager, (0, 9), "a b c d").await;
+    assert_eq!(ports(&manager), "a3 b4 c2 d1");
+    drop(hold);
+    reload(&manager, (0, 9), "a b c d e").await;
+    assert_eq!(ports(&manager), "a3 b4 c2 d1 e0");
+}
+
+#[tokio::test]
+async fn an_exhausted_range_rejects_the_reload() {
+    let manager = boot((0, 1), "a b").await;
+    for services in ["a b c", "b c<a"] {
+        let reason = rejected(&manager, (0, 1), services).await;
+        assert!(reason.contains("exhausted (2 slots"), "{reason}");
+    }
+    // Either way out works: a wider range, or removing a service first.
+    reload(&manager, (0, 2), "b c<a").await;
+    assert_eq!(ports(&manager), "b1 c2");
+    reload(&manager, (1, 2), "b").await;
+    reload(&manager, (1, 2), "b d").await;
+    assert_eq!(ports(&manager), "b1 d2");
+}
+
+/// The config editor asks about the config that would replace the one in force.
+#[tokio::test]
+async fn validation_answers_for_the_live_config_and_changes_nothing() {
+    let manager = boot((0, 2), "a b").await;
+    let before = manager.raw();
+    assert!(manager.validate(&toml((0, 2), "a b c")).is_ok());
+    assert!(manager.validate(&toml((0, 2), "a b d")).is_ok());
+    assert!(manager.validate(&toml((0, 2), "a b c=1")).is_err());
+    assert_eq!((manager.raw(), &*ports(&manager)), (before, "a0 b1"));
+    reload(&manager, (0, 2), "a b d").await;
+    assert_eq!(ports(&manager), "a0 b1 d2");
+}

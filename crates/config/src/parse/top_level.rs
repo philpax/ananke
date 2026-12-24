@@ -84,11 +84,13 @@ pub struct DaemonConfig {
     #[serde(default)]
     pub allow_external_services: bool,
     /// Inclusive lower bound of the loopback port range handed to llama-server
-    /// children for their private listener.
+    /// children for their private listener. Services get their ports in config
+    /// order at boot, and each then keeps its own across reloads.
     #[config_schema(default = crate::docs::DEFAULT_PRIVATE_PORT_START)]
     pub private_port_start: Option<u16>,
     /// Inclusive upper bound of the private-listener port range. Override when
-    /// another process occupies the default window.
+    /// another process occupies the default window. After a reload that changes the
+    /// range, a service whose port is outside it gets another at its next start.
     #[config_schema(default = crate::docs::DEFAULT_PRIVATE_PORT_END)]
     pub private_port_end: Option<u16>,
     /// Default llama-server executable for every llama-cpp service. Overridable

@@ -1,10 +1,15 @@
 //! Hand out the private loopback ports supervised children bind to, from the
 //! bounded range configured by `daemon.private_port_start` / `_end`.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use ananke_errors::ExpectedError;
 use smol_str::SmolStr;
 
-use crate::validate::{DEFAULT_PRIVATE_PORT_END, DEFAULT_PRIVATE_PORT_START, fail};
+use crate::{
+    parse::RawService,
+    validate::{DEFAULT_PRIVATE_PORT_END, DEFAULT_PRIVATE_PORT_START, EffectiveConfig, fail},
+};
 
 // `DEFAULT_PRIVATE_PORT_START` / `DEFAULT_PRIVATE_PORT_END` are re-exported
 // from `ananke_config` (see the `pub use` at the top of this module).
@@ -33,45 +38,118 @@ impl PrivatePortRange {
         }
         Ok(Self { start, end })
     }
+
+    fn contains(self, port: u16) -> bool {
+        (self.start..=self.end).contains(&port)
+    }
 }
 
-/// Hand out unique private ports from a bounded range. First-come
-/// first-served from `range.start` upward. External-process collisions are
-/// detected at spawn time by llama-server's bind failure, not by this
-/// allocator — probing here would only narrow a race window that the
-/// supervisor already surfaces as a `StartFailure`.
+/// The private ports that a reload has to work around. Empty at boot.
+#[derive(Debug, Default)]
+pub(crate) struct LivePorts {
+    /// The port that ananke assigned to each service of the config in force.
+    assigned: BTreeMap<SmolStr, u16>,
+    /// The port that each service's child was launched on. The config in force
+    /// may give the service another, or not have the service any more.
+    running: BTreeMap<SmolStr, u16>,
+}
+
+impl LivePorts {
+    pub(crate) fn new(config: &EffectiveConfig, running: BTreeMap<SmolStr, u16>) -> Self {
+        let assigned = config
+            .services
+            .iter()
+            .filter(|s| {
+                s.command()
+                    .is_none_or(|c| c.private_port_override.is_none())
+            })
+            .map(|s| (s.name.clone(), s.private_port))
+            .collect();
+        Self { assigned, running }
+    }
+}
+
+/// Hand out unique private ports from a bounded range. A service that has a
+/// port keeps it, and the others take the lowest free ones in config order.
+/// External-process collisions are detected at spawn time by llama-server's
+/// bind failure, not by this allocator — probing here would only narrow a race
+/// window that the supervisor already surfaces as a `StartFailure`.
 pub(crate) struct PrivatePortAllocator {
-    pub(crate) range: PrivatePortRange,
-    next: u32,
+    range: PrivatePortRange,
+    /// The ports of the services that keep theirs.
+    kept: BTreeMap<SmolStr, u16>,
+    /// The ports that services of the new config run on, other than those that
+    /// it fixes for them.
+    running: BTreeMap<SmolStr, u16>,
+    /// Every port that is no longer free.
+    taken: BTreeSet<u16>,
 }
 
 impl PrivatePortAllocator {
-    pub(crate) fn new(range: PrivatePortRange) -> Self {
+    pub(crate) fn new(range: PrivatePortRange, services: &[RawService], live: LivePorts) -> Self {
+        let fixed: BTreeMap<_, _> = services
+            .iter()
+            .filter_map(|s| Some((s.common().name.as_ref()?, s.fixed_private_port())))
+            .collect();
+        // The ports of services that leave the config count too: such a service
+        // may be stopping, and its child is on the port until it has.
+        let taken = fixed
+            .values()
+            .flatten()
+            .chain(live.assigned.values())
+            .chain(live.running.values())
+            .copied()
+            .collect();
+        let mut kept = live.assigned;
+        kept.retain(|name, port| fixed.get(name) == Some(&None) && range.contains(*port));
+        let mut running = live.running;
+        running.retain(|name, port| fixed.get(name).is_some_and(|f| *f != Some(*port)));
         Self {
             range,
-            next: range.start as u32,
+            kept,
+            running,
+            taken,
         }
     }
 
+    /// The port for a service that the config fixes none for.
     pub(crate) fn allocate(&mut self, svc_name: &SmolStr) -> Result<u16, ExpectedError> {
-        if self.next > self.range.end as u32 {
+        if let Some(port) = self.kept.get(svc_name) {
+            return Ok(*port);
+        }
+        let PrivatePortRange { start, end } = self.range;
+        let Some(port) = (start..=end).find(|port| !self.taken.contains(port)) else {
             return Err(fail(format!(
-                "service {svc_name}: private_port_range [{}, {}] exhausted ({} slots) — widen the range or reduce service count",
-                self.range.start,
-                self.range.end,
+                "service {svc_name}: private_port_range [{start}, {end}] exhausted ({} slots, and a removed service holds its own until it has stopped) — widen the range or reduce service count",
                 self.range.width()
             )));
-        }
-        let port = self.next as u16;
-        self.next += 1;
+        };
+        self.taken.insert(port);
         Ok(port)
     }
 
-    /// `true` when `port` is within the allocator's range (and would be
-    /// a candidate for auto-assignment). Used to warn operators whose
-    /// `private_port` override happens to overlap the auto-pool.
-    pub(crate) fn contains(&self, port: u16) -> bool {
-        port >= self.range.start && port <= self.range.end
+    /// Check a port that the config fixes for a service. Services with the same
+    /// fixed port are the operator's affair, but a port that another one has
+    /// from ananke, or still runs on, would lead to that one's child.
+    pub(crate) fn check_fixed(&self, svc_name: &SmolStr, port: u16) -> Result<(), ExpectedError> {
+        let holder = |ports: &BTreeMap<SmolStr, u16>| {
+            let mut others = ports.iter().filter(|(name, _)| *name != svc_name);
+            others
+                .find(|(_, held)| **held == port)
+                .map(|(name, _)| name.clone())
+        };
+        if let Some(holder) = holder(&self.kept) {
+            return Err(fail(format!(
+                "service {svc_name}: private_port {port} is assigned to service {holder} — choose another, preferably outside private_port_range [{}, {}], which ananke assigns from",
+                self.range.start, self.range.end
+            )));
+        }
+        if let Some(holder) = holder(&self.running) {
+            return Err(fail(format!(
+                "service {svc_name}: service {holder} still runs on private_port {port}, which it leaves at its next start — stop {holder} first, or choose another port"
+            )));
+        }
+        Ok(())
     }
 }
 

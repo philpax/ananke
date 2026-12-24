@@ -429,15 +429,7 @@ pub(crate) fn validate_service(
         TemplateConfig::LlamaCpp(_) => None,
     };
     let private_port = if let Some(fixed) = private_port_override {
-        if state.private_ports.contains(fixed) {
-            warn!(
-                service = %name,
-                port = fixed,
-                range_start = state.private_ports.range.start,
-                range_end = state.private_ports.range.end,
-                "private_port override falls inside the auto-assignment pool; a later auto-assigned service may collide — move this port outside [private_port_start, private_port_end]"
-            );
-        }
+        state.private_ports.check_fixed(&name, fixed)?;
         fixed
     } else {
         let p = state.private_ports.allocate(&name)?;

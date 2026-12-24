@@ -41,6 +41,14 @@ impl RawService {
         }
     }
 
+    /// The private port that the config fixes for the service, if it does.
+    pub fn fixed_private_port(&self) -> Option<u16> {
+        match self {
+            RawService::LlamaCpp(_) => None,
+            RawService::Command(s) => s.private_port,
+        }
+    }
+
     /// The `template` value that selected this variant.
     pub fn template_label(&self) -> &'static str {
         match self {
