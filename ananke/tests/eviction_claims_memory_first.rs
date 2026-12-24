@@ -609,6 +609,41 @@ async fn an_eviction_elsewhere_does_not_extend_the_wait_for_a_busy_peer() {
     card.finish(&["busy", "evictor"]).await;
 }
 
+/// The same when the start could evict someone, but not enough. The peer that
+/// can be evicted must not hide the one that cannot.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_busy_peer_is_named_even_if_another_could_be_evicted() {
+    let card = Card::new(vec![
+        service("busy", 12, 60),
+        service("victim", 2, 40),
+        service("evictable", 2, 40),
+        service("evictor", 10, 60),
+        service("blocked", 8, 60),
+    ])
+    .await;
+    for name in ["victim", "evictable", "busy"] {
+        card.start(name).await;
+    }
+    let busy = card.keep_busy("busy");
+    let busy_victim = card.keep_busy("victim");
+    let evictor = card.request("evictor").await;
+    assert_eq!(card.state_of("victim"), ServiceState::Draining);
+    assert_eq!(card.state_of("evictable"), ServiceState::Running);
+
+    let blocked = card.request("blocked").await;
+    let refused = tokio::time::timeout(Duration::from_secs(15), blocked)
+        .await
+        .expect("the grace should run out")
+        .unwrap()
+        .unwrap_err();
+    assert!(refused.contains("Blocked"), "{refused}");
+    assert!(refused.contains("busy\""), "{refused}");
+
+    drop((busy, busy_victim));
+    evictor.await.unwrap().unwrap();
+    card.finish(&["busy", "evictable", "evictor"]).await;
+}
+
 /// A victim with more memory than its evictor takes is still a peer to wait
 /// for. It is leaving, so the wait beside its evictor costs no grace either.
 #[tokio::test(flavor = "current_thread", start_paused = true)]

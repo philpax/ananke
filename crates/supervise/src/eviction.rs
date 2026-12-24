@@ -264,13 +264,15 @@ impl RunLoop {
             Err(err) => {
                 let _ = self.packed_for_spawn.take();
                 // A start making room can be evicted as soon as it has a child
-                // to stop, so its memory is worth waiting for.
+                // to stop, so its memory is worth waiting for. Any other peer
+                // that stands in the way is watched along with it, or the wait
+                // would seem to be for the eviction alone.
                 let busy_peers: Vec<_> = candidates
                     .iter()
-                    .filter(|c| c.priority <= my_priority && self.is_making_room(&c.name))
+                    .filter(|c| !c.idle && c.priority <= my_priority && !self.may_evict(c, &svc))
                     .map(|c| c.name.clone())
                     .collect();
-                if !busy_peers.is_empty() {
+                if busy_peers.iter().any(|peer| self.is_making_room(peer)) {
                     info!(service = %svc.name, ?busy_peers, "waiting for a start that is making room");
                     return Err(RetryPackFailure::WaitForBusy { busy_peers });
                 }
