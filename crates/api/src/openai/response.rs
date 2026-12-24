@@ -98,9 +98,9 @@ impl MessageBody {
     }
 }
 
-/// Token counts. Emitted in the final chunk of a stream when the client
-/// asked for `stream_options.include_usage`, and always on a
-/// non-streamed body.
+/// Token counts. Emitted in the final chunk of a stream when the request
+/// set `stream_options.include_usage`, which the OpenAI listener does for a
+/// client that did not choose, and always on a non-streamed body.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Usage {
     /// Prompt tokens billed, cached prefix included.

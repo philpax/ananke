@@ -301,6 +301,15 @@ set_params = { max_tokens = 4096 }       # Force these JSON key/value pairs
 
 > **Note:** `openai_proxy.upstream_model` (for command services) overrides any `filters.set_params.model`, because the model rewrite happens *after* filters are applied. Filters can still strip or set other JSON keys. See [OpenAI Proxy](#openai-proxy).
 
+After the filters, ananke sets `stream_options.include_usage` to `true` on a streaming completion request that leaves it unset, so that the request's token counts are recorded. Clients then receive a final usage chunk that they may not have asked for. To opt a service out, set the field with a filter:
+
+```toml
+[service.filters]
+set_params = { stream_options = { include_usage = false } }
+```
+
+This replaces the whole `stream_options` object, including for a client that asks for usage. It also adds the object to requests that do not stream, which some upstreams reject. Listing `stream_options` in `strip_params` does not opt out, because ananke then finds the field unset. See [Streaming](api.md#streaming).
+
 <!-- fields: RawFilters -->
 
 | Field | Type | Default | Description |
