@@ -69,9 +69,22 @@ struct Inner {
     unreachable: bool,
     /// When set, every query fails as though the binary were not installed.
     not_installed: bool,
+    /// What `wait` does once its scripted outcomes run out.
+    unscripted_wait: UnscriptedWait,
     /// Every executable an engine handle was requested for, in order.
     requested_executables: Vec<String>,
     listed_under: Vec<Option<String>>,
+}
+
+/// See [`Inner::unscripted_wait`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UnscriptedWait {
+    /// The container exits with 0 at once.
+    ExitZero,
+    /// The container runs until something stops it.
+    Run,
+    /// The runtime cannot say whether the container is still running.
+    Unanswered,
 }
 
 struct Slot {
@@ -130,6 +143,7 @@ impl FakeContainerEngine {
                 remove_outcomes: Vec::new(),
                 unreachable: false,
                 not_installed: false,
+                unscripted_wait: UnscriptedWait::ExitZero,
                 requested_executables: Vec::new(),
                 listed_under: Vec::new(),
             })),
@@ -177,6 +191,20 @@ impl FakeContainerEngine {
 
     pub fn wait_block(&self) {
         self.inner.lock().wait_outcomes.push(None);
+    }
+
+    /// Let containers run until something stops them. For a test that runs a
+    /// supervisor, which waits again after every event it handles and so uses
+    /// up any number of scripted outcomes.
+    pub fn run_until_stopped(&self) {
+        self.inner.lock().unscripted_wait = UnscriptedWait::Run;
+    }
+
+    /// Fail every `wait` from now on, including those under way, as though the
+    /// runtime stopped answering. The containers keep running.
+    pub fn stop_answering_waits(&self) {
+        self.inner.lock().unscripted_wait = UnscriptedWait::Unanswered;
+        self.exited.notify_waiters();
     }
 
     /// Script the next `remove` to fail, so a test can exercise the
@@ -528,8 +556,11 @@ impl ManagedContainer for FakeRunningContainer {
     async fn wait(&self) -> Result<i32, ExpectedError> {
         let outcome = {
             let mut inner = self.engine.inner.lock();
-            // Pop a scripted outcome if any; default to exiting 0.
-            let outcome = inner.wait_outcomes.pop().unwrap_or(Some(0));
+            let unscripted = match inner.unscripted_wait {
+                UnscriptedWait::ExitZero => Some(0),
+                UnscriptedWait::Run | UnscriptedWait::Unanswered => None,
+            };
+            let outcome = inner.wait_outcomes.pop().unwrap_or(unscripted);
             if let Some(code) = outcome
                 && let Some(slot) = inner.slots.iter_mut().find(|s| s.id == self.id)
             {
@@ -554,6 +585,12 @@ impl ManagedContainer for FakeRunningContainer {
                             && let Some(code) = slot.exit_code
                         {
                             return Ok(code);
+                        }
+                        if inner.unscripted_wait == UnscriptedWait::Unanswered {
+                            return Err(ExpectedError::config_unparseable(
+                                std::path::PathBuf::from("<fake>"),
+                                "cannot connect to the container runtime".to_string(),
+                            ));
                         }
                     }
                     waiter.await;

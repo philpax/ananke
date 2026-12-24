@@ -78,6 +78,8 @@ pub struct TestHarness {
     /// assert "service X's child was terminated by the reconciler" inspect
     /// this directly rather than polling OS pids.
     pub process_spawner: Arc<ananke_system::FakeSpawner>,
+    /// Concrete handle to the in-memory container runtime.
+    pub container_engine: Arc<ananke_system::container::FakeContainerEngine>,
     /// Shutdown channel for the reload reconciler task.
     pub reconciler_shutdown: tokio::sync::watch::Sender<bool>,
     /// Join handle for the reload reconciler; awaited in `cleanup`.
@@ -98,6 +100,7 @@ pub async fn build_harness(services: Vec<ServiceConfig>) -> TestHarness {
     let (system, fakes) = ananke_system::SystemDeps::fake();
     let fs_concrete = fakes.fs;
     let fake_spawner = fakes.process_spawner;
+    let container_engine = fakes.container_engine;
 
     let echo_state = echo_server::EchoState::default();
     let (echo_shutdown, _) = tokio::sync::watch::channel(false);
@@ -233,6 +236,7 @@ pub async fn build_harness(services: Vec<ServiceConfig>) -> TestHarness {
         supervisors,
         fs: fs_concrete,
         process_spawner: fake_spawner,
+        container_engine,
         reconciler_shutdown,
         reconciler_join,
     }
