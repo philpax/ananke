@@ -727,6 +727,37 @@ async fn removing_a_reservation_returns_the_pledges_of_services_still_stopping()
     h.cleanup().await;
 }
 
+/// A start that is waiting for its own victims looks idle, but callers are
+/// waiting on it, as they are on one that is loading.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_service_is_evicted_before_a_start_that_is_making_room() {
+    let [mut victim, mut quiet, mut starter] = [("victim", 10), ("quiet", 10), ("starter", 15)]
+        .map(|(name, gib)| drains_only_when_quiet(service(name, gib)));
+    (victim.priority, starter.priority, quiet.priority) = (10, 90, 95);
+    let h = build_harness(vec![victim, quiet, starter]).await;
+    *h.state.snapshot.write() = cpu_snapshot(30);
+    for name in ["victim", "quiet"] {
+        let (st, body) = chat(&h.state, name).await;
+        assert_eq!(st, StatusCode::OK, "{name}: {body}");
+    }
+    // Only `victim` may be evicted for `starter` while both are busy.
+    let busy = ["victim", "quiet"]
+        .map(|name| InflightGuard::new(h.state.inflight.counter(&SmolStr::new(name))));
+    let handle = h.state.registry.get("starter").unwrap();
+    let start = tokio::spawn(async move { handle.ensure(EnsureSource::UserRequest).await });
+    until("starter is making room", || holds(&h.state, "starter")).await;
+    assert_eq!(state_of(&h.state, "starter"), ServiceState::Idle);
+    let [victim, quiet] = busy;
+    drop(quiet);
+
+    // 5 GiB short, which either `quiet` or `starter` would cover.
+    assert_eq!(reserve_now(&h.state, 10).await, vec!["quiet"]);
+
+    drop(victim);
+    assert!(started(start.await.unwrap().unwrap()).await);
+    h.cleanup().await;
+}
+
 /// The reservation's own drain waits for the start it evicts, and that start
 /// for its victim, so the reply still means that the memory is free.
 #[tokio::test(flavor = "multi_thread")]

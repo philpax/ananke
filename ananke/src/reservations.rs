@@ -275,10 +275,14 @@ fn claim_memory(
     let in_use = |name: &str| {
         let handle = state.registry.get(name);
         let name = SmolStr::new(name);
-        // Callers waiting on a start are not in flight until it succeeds.
-        let starting = handle
-            .as_ref()
-            .is_some_and(|handle| handle.peek_state() == ServiceState::Starting);
+        // Callers waiting on a start are not in flight until it succeeds. One
+        // that is still making room is `Idle`, with a pledge.
+        let starting = handle.as_ref().is_some_and(|handle| {
+            matches!(
+                handle.peek_state(),
+                ServiceState::Starting | ServiceState::Idle
+            )
+        });
         CandidateUse {
             stopping: handle.is_some_and(|handle| handle.is_draining()),
             in_flight: state.inflight.current(&name).max(u64::from(starting)),
