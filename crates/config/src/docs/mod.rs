@@ -7,8 +7,10 @@
 
 // ── default constants ───────────────────────────────────────────────────
 
-/// Default idle-before-drain timeout for on-demand services (10 minutes).
-pub const DEFAULT_IDLE_TIMEOUT_MS: u64 = 600_000;
+/// Default idle-before-drain timeout for on-demand services (1 hour). Loading a
+/// large model takes minutes, so a pause between two requests should not cost
+/// that again; whatever else needs the memory can evict the model anyway.
+pub const DEFAULT_IDLE_TIMEOUT_MS: u64 = 3_600_000;
 
 /// Default OpenAI request body limit (64 MiB). Generous so multi-megabyte
 /// base64 vision payloads pass; axum's own default is only 2 MiB, which
