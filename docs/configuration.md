@@ -37,7 +37,7 @@ llama_server = "/opt/llama-build/llama-server" # Default binary for every llama-
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `management_listen` | string | `127.0.0.1:7071` | Bind address for the management API. Non-loopback requires `allow_external_management = true`. |
-| `data_dir` | path | `$XDG_DATA_HOME/ananke` (or `~/.local/share/ananke`) | Directory for the SQLite database and runtime state. |
+| `data_dir` | path | `$XDG_DATA_HOME/ananke` (or `~/.local/share/ananke`) | Directory for the SQLite database and runtime state. A daemon started from a copied or moved directory gets a new identity, and leaves the containers started from the old one alone. |
 | `shutdown_timeout` | duration string | `120s` | Max time to wait for services to drain on daemon shutdown. |
 | `allow_external_management` | bool | `false` | Must be `true` when `management_listen` is non-loopback. The management API is unauthenticated, so only set this on a trusted network. |
 | `allow_external_services` | bool | `false` | Bind per-service reverse proxies on `0.0.0.0` instead of `127.0.0.1`. Controls only the per-service proxies, not the OpenAI multiplexer (which honours `openai_api.listen`). |
@@ -999,6 +999,18 @@ Each run gets its own container named `ananke-<service>-<run-id>`, removed along
 `--rm` is deliberately not used. Auto-removal races the log follower and the exit-status read, and it destroys the evidence a crashed daemon needs, so removal is always an explicit final step and is idempotent.
 
 At startup ananke reconciles what it finds against those records. Every container it creates is labelled with a stable per-installation owner UUID as well as its service and run, and cleanup requires both a persisted identity and a matching owner label, not a name prefix alone. This keeps a second ananke, or an unrelated container that shares a name, from being removed. A container whose ownership cannot be resolved blocks only its own service from reprovisioning, preserving the evidence, while every other service starts normally.
+
+#### Copying or moving the data directory
+
+The owner UUID lives in the database, so a copied `data_dir` arrives with the original's UUID and its records of what was running. ananke stores the directory's path beside the UUID, and compares the two each time it opens the database. If the path has changed, the daemon takes a new UUID, forgets the copied records, and leaves every container and process started from the old directory alone. This makes it safe to run a second daemon from a copy, with its own listen ports, while the first is up.
+
+A move looks the same as a copy, so containers that outlived the daemon before a move are not cleaned up after it. The daemon warns at startup and names each container and process it found, so that you can remove them by hand. Stopping the daemon before the move avoids this, because it leaves none behind.
+
+The path is compared after resolving symlinks, so reaching the same directory through a link changes nothing. A bind mount has a path of its own: opening one directory through two mount points counts as a move each time. The reverse cannot be detected. Two daemons in separate mount namespaces, such as two containers, that each see their own copy at the same path share a UUID and remove each other's containers. Mount the copies at different paths, or clear the UUID in one of them before its daemon first starts:
+
+```sh
+sqlite3 <data_dir>/ananke.sqlite "DELETE FROM installation_metadata"
+```
 
 #### What happens when ananke stops
 

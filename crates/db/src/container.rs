@@ -422,6 +422,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn clearing_the_identity_separates_copies_that_share_one() {
+        // The documented remedy for copies made before directories were
+        // recorded, which nothing here can tell apart.
+        let (db, owner) = populated().await;
+        db.with_connection(|conn| conn.execute("DELETE FROM installation_metadata", []))
+            .unwrap();
+
+        let copy = db.copy_in_memory_to(Path::new(COPY)).await.unwrap();
+
+        assert_ne!(copy.ensure_owner_uuid().await.unwrap(), owner);
+        assert_eq!(stored_dir(&copy).as_deref(), Some(COPY.as_bytes()));
+    }
+
+    #[tokio::test]
     async fn a_corrupt_identity_is_replaced_in_a_copy() {
         // Refusing a corrupt UUID protects the containers this installation
         // labelled. A copy has none.

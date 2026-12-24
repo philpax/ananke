@@ -84,6 +84,12 @@ The audience is an operator deciding whether to upgrade and what they will have 
 
 ### Fixed
 
+- A daemon started from a copy of another daemon's `data_dir` no longer removes the other's containers. The copy is recognised by its path: it gets its own owner UUID, forgets the runs it was copied with, and warns at startup, naming the containers and processes it left alone. A moved directory is treated the same way, so stop the daemon before moving one. See [Copying or moving the data directory](docs/configuration.md#copying-or-moving-the-data-directory).
+
+  An existing installation keeps its UUID and records its current path on the first start. Two copies that already share a UUID therefore cannot be told apart, and both keep it. This affects only directories copied after running a build newer than 0.2.0. To check, compare `sqlite3 <data_dir>/ananke.sqlite "SELECT owner_uuid FROM installation_metadata"` in each. If they match, do this before upgrading either daemon:
+
+  1. Run `sqlite3 <data_dir>/ananke.sqlite "DELETE FROM installation_metadata"` in one of them. If its daemon is running, do this before stopping it, because a daemon that stops with the shared UUID removes the other's containers.
+  2. Restart that daemon, so that its containers carry the new UUID, before restarting the other.
 - The web UI's config editor no longer replaces unsaved edits when the config is reloaded from disk. It keeps them and says the file changed, offering to keep the edits (the next save overwrites the file) or to reload the version on disk.
 - A `}` with nothing to close made the placeholder scanner loop forever, hanging config load.
 - A typo in an `env` or `container.env` value now fails at config load, naming the variable, rather than at the launch it breaks.
