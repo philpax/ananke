@@ -1053,11 +1053,9 @@ A service's placement preview reports `fits` when strict placement succeeds agai
 
 `does_not_fit` means no placement succeeds after all currently eligible peers are removed under that model. Its shortfalls report the remaining device deficits. Fitting on empty hardware alone does not imply `needs_eviction`.
 
-A peer that is serving a request usually cannot be evicted, and can be once the request ends, so a blocked service would otherwise alternate between `does_not_fit` and `needs_eviction` with every request. Once a service computes as `does_not_fit`, a later `needs_eviction` is therefore reported as `does_not_fit`, with its own current shortfalls, until 30 seconds have passed since the last `does_not_fit` computation. In practice the verdict becomes `needs_eviction` once the blocking peer has been idle for 30 seconds. `fits` is never held: it is reported as soon as it is computed and ends the hold.
+For a verdict, a peer counts as busy until 30 seconds after its last request ended, so a service that it blocks reports a steady `does_not_fit` instead of changing with every request. A peer that has served no request counts as idle. Peers that can be evicted while busy, because of their priority or dynamic allocation, are not affected. A start request does not wait for the 30 seconds: it may evict a peer as soon as that peer is idle, so it can succeed while the service still reports `does_not_fit`.
 
-The hold does not cover free memory that hovers exactly at the size a service needs. Such a service can still alternate between `does_not_fit` and `fits`.
-
-The hold affects only what the management API reports. A start request is always planned against current conditions, so it can succeed by evicting an idle peer while the service still reports `does_not_fit`.
+A verdict also follows observed free memory. When that hovers exactly at the size a service needs, the verdict can still change from one sample to the next.
 
 ### Disabled reasons
 

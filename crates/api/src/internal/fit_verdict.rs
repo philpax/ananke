@@ -12,10 +12,9 @@ use utoipa::ToSchema;
 /// Serialised as a `kind`-tagged union so a failing verdict can carry the
 /// per-device numbers that explain it.
 ///
-/// The management API reports a `needs_eviction` verdict as `does_not_fit`
-/// until 30 seconds have passed since the service last computed as
-/// `does_not_fit`, so the verdict stays steady while a blocking peer
-/// alternates between busy and idle. A `fits` verdict is reported at once.
+/// A peer counts as busy until 30 seconds after its last request, so that
+/// the verdict does not change with each request the peer serves. A start
+/// does not wait, and may evict a peer as soon as it is idle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FitVerdict {
