@@ -310,6 +310,8 @@
     "onDisk": "On disk",
     "layers": "Layers",
     "trainedContext": "Trained context",
+    "maxInput": "Max input",
+    "maxOutput": "Max output",
     "shards": "Shards",
     "license": "License",
     "tokensValue": "{{value}} tokens",
