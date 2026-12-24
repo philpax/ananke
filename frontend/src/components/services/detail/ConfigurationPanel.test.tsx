@@ -17,6 +17,15 @@ describe("ConfigurationPanel", () => {
     expect(screen.queryByText(":48202")).not.toBeInTheDocument();
   });
 
+  it("says whether the model list includes the service", () => {
+    const { rerender } = render(
+      <ConfigurationPanel detail={serviceDetail()} />,
+    );
+    expect(screen.getByText("listed")).toBeInTheDocument();
+    rerender(<ConfigurationPanel detail={serviceDetail({ listed: false })} />);
+    expect(screen.getByText("unlisted, reachable by name")).toBeInTheDocument();
+  });
+
   it("shows a command service's settings", () => {
     render(
       <ConfigurationPanel
@@ -32,7 +41,7 @@ describe("ConfigurationPanel", () => {
         })}
       />,
     );
-    expect(screen.getByText("not listed")).toBeInTheDocument();
+    expect(screen.getByText("not available")).toBeInTheDocument();
     expect(screen.getByText("flux")).toBeInTheDocument();
     expect(screen.getByText("/srv/comfy")).toBeInTheDocument();
     expect(screen.getByText("comfy stop")).toBeInTheDocument();

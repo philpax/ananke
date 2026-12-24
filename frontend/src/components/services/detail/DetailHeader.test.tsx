@@ -95,8 +95,17 @@ describe("DetailHeader", () => {
     );
   });
 
+  it("marks an unlisted service and still offers chat", () => {
+    renderHeader(service("qwen", "idle", { listed: false }));
+    expect(screen.getByText("unlisted")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /^Chat/ })).toBeInTheDocument();
+  });
+
   it("does not offer chat for a service outside the OpenAI API", () => {
-    renderHeader(service("comfy", "idle", { openai_compat: false }));
+    renderHeader(
+      service("comfy", "idle", { openai_compat: false, listed: false }),
+    );
+    expect(screen.queryByText("unlisted")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Chat/ })).toBeDisabled();
     expect(
       screen.getByText("Not on the OpenAI API, so it cannot be chatted with."),

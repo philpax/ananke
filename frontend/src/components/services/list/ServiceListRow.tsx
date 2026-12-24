@@ -20,6 +20,7 @@ import { rowVariants } from "../../ui/layout/rowVariants.ts";
 import { stateTone } from "../../ui/status/stateTone.ts";
 import { availableActions } from "../detail/serviceActions.ts";
 import { useServiceAction } from "../detail/useServiceAction.ts";
+import { UnlistedMark } from "../UnlistedMark.tsx";
 import { RowFootprint } from "./RowFootprint.tsx";
 
 export function ServiceListRow({
@@ -172,6 +173,7 @@ export function ServiceListRow({
               <span className="sr-only">embedding</span>
             </span>
           )}
+          <UnlistedMark service={service} />
           {inflight > 0 && (
             <span
               className="inline-flex items-center gap-1"

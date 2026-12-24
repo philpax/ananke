@@ -38,9 +38,7 @@ export function ConfigurationPanel({
           },
           {
             label: t("serviceDetail.openaiApi"),
-            value: detail.openai_compat
-              ? t("serviceDetail.openaiListed")
-              : t("serviceDetail.openaiNotListed"),
+            value: t(`serviceDetail.openaiListing.${openaiListing(detail)}`),
           },
           {
             label: t("serviceDetail.publicPort"),
@@ -81,4 +79,11 @@ export function ConfigurationPanel({
       />
     </Panel>
   );
+}
+
+function openaiListing(
+  detail: ServiceDetail,
+): "listed" | "unlisted" | "unavailable" {
+  if (!detail.openai_compat) return "unavailable";
+  return detail.listed ? "listed" : "unlisted";
 }
