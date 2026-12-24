@@ -110,6 +110,45 @@ fn the_uneven_cards_are_ranked_out_of_id_order() {
     assert_eq!(packer.allowed_gpus, [2, 0, 1]);
 }
 
+/// With equal layers only the counts matter, and those stay driven by headroom:
+/// the freest card fills first, whatever its id.
+#[test]
+fn equal_layers_still_fill_the_freest_card_first() {
+    let (snap, reserved) = uneven_cards();
+    let estimate = trivial_estimate(20, 1024);
+    let packed = pack(&estimate, &gpu_only("equal"), &snap, &reserved).unwrap();
+    assert_eq!(packed.allocation.gpu_ids(), [0, 2]);
+    assert_eq!(packed.args.tensor_split, Some(vec![2, 18, 0]));
+}
+
+/// The child sees only the cards that hold bytes, and reads the split by
+/// position among them.
+#[test]
+fn an_unused_middle_card_does_not_shift_the_split() {
+    let (snap, reserved) = uneven_cards();
+    let mut estimate = trivial_estimate(20, 1024);
+    estimate.layout.non_layer.output_head_bytes = 512 * MIB;
+    let packed = pack(&estimate, &gpu_only("gap"), &snap, &reserved).unwrap();
+    let visible = packed.allocation.gpu_ids();
+    assert_eq!(visible, [0, 2]);
+    let homes = replay_mainline(&packed.args, &visible, 20);
+    let on_last = homes.iter().filter(|home| **home == Some(2)).count();
+    assert!(on_last >= 16, "{homes:?}");
+}
+
+/// The head's bytes keep card 0 visible even when every layer is on card 2.
+#[test]
+fn a_model_on_the_last_card_is_not_split_by_free_memory() {
+    let (snap, reserved) = uneven_cards();
+    let mut estimate = trivial_estimate(8, 1024);
+    estimate.layout.non_layer.output_head_bytes = 512 * MIB;
+    let packed = pack(&estimate, &gpu_only("last"), &snap, &reserved).unwrap();
+    let visible = packed.allocation.gpu_ids();
+    assert_eq!(visible, [0, 2]);
+    let homes = replay_mainline(&packed.args, &visible, 8);
+    assert!(homes.iter().flatten().all(|&gpu| gpu == 2), "{homes:?}");
+}
+
 /// The expert path replays llama.cpp's own arithmetic, so its reservation is
 /// exact rather than merely sufficient.
 #[test]
