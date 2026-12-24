@@ -3,7 +3,7 @@
 // failures go once nothing is. What each panel shows is tested beside the
 // panel.
 
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -121,6 +121,27 @@ describe("a service that is failing", () => {
     expect(lead).toHaveClass("text-danger");
     expect(lead).toHaveTextContent("It stays disabled until you enable it.");
     expect(headings()).not.toContain("Earlier failures");
+  });
+
+  it("announces a failure that happens while the page is open", async () => {
+    const { client, container } = renderDetail({ state: "starting" });
+    // Only a region that was there before is announced when it fills.
+    const region = container.querySelector("[aria-live=polite]");
+    expect(region).toBeEmptyDOMElement();
+    await act(async () => {
+      client.setQueryData(
+        ["service-detail", "muse-glimmer"],
+        serviceDetail({ state: "failed", last_error: latest }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(region).toHaveTextContent("Last error: exited while starting");
+    expect(region).toHaveTextContent(latest.message);
+    // The age of the error changes all the time, which is no news.
+    expect(within(region as HTMLElement).getByText(/ago/)).toHaveAttribute(
+      "aria-live",
+      "off",
+    );
   });
 
   it("says so even without a stored reason", () => {

@@ -1,6 +1,7 @@
 // What the service detail leads with while something is wrong: what happened,
 // when, why, and what to do about it if the daemon has given up. An icon and
-// the heading say so as well as the colour.
+// the heading say so as well as the colour. The pane shows it in a live region,
+// where its age would be announced again and again.
 
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
@@ -31,6 +32,7 @@ export function LastError({ detail }: { readonly detail: ServiceDetail }) {
           </h2>
           {error != null && (
             <time
+              aria-live="off"
               dateTime={new Date(error.at_ms).toISOString()}
               className="font-mono text-xs text-soft tabular-nums"
             >

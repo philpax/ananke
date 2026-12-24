@@ -1,8 +1,9 @@
 // One service's detail pane: the header, what is wrong if something is, its
 // configuration and placement panels, and its activity over the shared time
 // range (history, recent events, and logs). Failures that the service has
-// recovered from are history, and sit with it rather than leading the pane. The pane is its own scroller and container, so the
-// panels go two-up by the pane's width rather than the window's.
+// recovered from are history, and sit with it rather than leading the pane.
+// The pane is its own scroller and container, so the panels go two-up by the
+// pane's width rather than the window's.
 
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
@@ -71,12 +72,12 @@ export function ServiceDetail({
             }
           />
         )}
-        {failing && (
-          <>
-            <LastError detail={d} />
-            <RecentProblems detail={d} />
-          </>
-        )}
+        {/* Always there, because a live region only announces what changes
+            in it, and laid out as if it were not. */}
+        <div aria-live="polite" className="contents">
+          {failing && <LastError detail={d} />}
+        </div>
+        {failing && <RecentProblems detail={d} />}
         {d && (
           <div className="grid grid-cols-1 gap-4 @min-detail-2col/detail:grid-cols-2">
             <PlacementPanel detail={d} />
