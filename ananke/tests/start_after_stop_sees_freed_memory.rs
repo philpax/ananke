@@ -56,6 +56,7 @@ fn snapshot_with_used(used: u64) -> DeviceSnapshot {
             id: 0,
             name: "GPU 0".into(),
             total_bytes: GPU_TOTAL,
+            driver_reserved_bytes: 0,
             free_bytes: GPU_TOTAL - used,
         }],
         cpu: Some(CpuSnapshot {
