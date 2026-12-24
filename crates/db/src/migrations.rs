@@ -146,7 +146,7 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 17,
         name: "service_failures",
         source_path: "migrations/0017_service_failures.sql",
-        digest: "b98919ed54be9a8861565e2d788176f494e446a89a12f5a6112bc6c3b6d47ca2",
+        digest: "4cade5c2ab0f4d69bda867b27b78a71564b1fb63411728be373651786eba3f31",
         sql: include_str!("migrations/0017_service_failures.sql"),
     },
 ];

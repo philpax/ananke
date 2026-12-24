@@ -26,4 +26,3 @@ CREATE TABLE service_failures (
 
 CREATE INDEX idx_service_failures_service
   ON service_failures(service_id, at_ms);
-CREATE INDEX idx_service_failures_at ON service_failures(at_ms);
