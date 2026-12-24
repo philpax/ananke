@@ -44,6 +44,7 @@
     "holders": "Held by",
     "noHolders": "No services hold memory here.",
     "elastic": "elastic",
+    "reserved": "reserved",
     "noDevices": "No devices reported.",
     "summary": {
       "label": "Hardware resources:",

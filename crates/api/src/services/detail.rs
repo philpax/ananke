@@ -433,9 +433,10 @@ pub struct DevicePlacement {
     /// for fixed-size services; larger for a dynamic command service that may
     /// borrow up to its configured maximum.
     pub max_bytes: u64,
-    /// Memory bytes already in use on the device by everything except this
-    /// service (for a running service, its own resident memory is excluded so
-    /// `used_by_others_bytes + bytes` doesn't double-count it).
+    /// Memory bytes on the device that everything except this service uses or
+    /// has pledged, whichever is more. Manual reservations count as pledged.
+    /// For a running service, its own resident memory is excluded so
+    /// `used_by_others_bytes + bytes` doesn't double-count it.
     pub used_by_others_bytes: u64,
     /// Usable memory capacity of the device, in bytes, excluding any
     /// driver-reserved memory. Zero if unknown.

@@ -10,6 +10,7 @@ import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { formatBytes } from "../../../util.ts";
+import { reservationName } from "../../events/eventSummary.ts";
 import { cn } from "../../ui/cn.ts";
 import { DeviceLabel } from "../../ui/device/DeviceLabel.tsx";
 import { Message } from "../../ui/feedback/Message.tsx";
@@ -122,13 +123,22 @@ export function DeviceCells({
                     key={r.service}
                     className="flex min-w-0 items-center gap-2"
                   >
-                    <span className="truncate font-mono">{r.service}</span>
+                    <span className="truncate font-mono">
+                      {r.reservation == null
+                        ? r.service
+                        : reservationName(r.reservation, r.label, t)}
+                    </span>
+                    {r.reservation != null && (
+                      <span className="shrink-0 text-accent">
+                        {t("band.reserved")}
+                      </span>
+                    )}
                     {r.elastic && (
                       <span className="shrink-0 text-accent">
                         {t("band.elastic")}
                       </span>
                     )}
-                    <span className="ml-auto font-mono text-soft tabular-nums">
+                    <span className="ml-auto shrink-0 font-mono text-soft tabular-nums">
                       {formatBytes(r.bytes)}
                     </span>
                   </li>

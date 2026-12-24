@@ -298,6 +298,7 @@ List devices and reservations
   reservations: {
     bytes: number
     elastic: boolean
+    label?: string | null
     reservation?: number | null
     service: string
   }[]
