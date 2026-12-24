@@ -85,3 +85,21 @@ pub fn quoted_list(values: &[&str]) -> String {
         .collect::<Vec<_>>()
         .join(", ")
 }
+
+/// The context-checkpoint cap. ananke renders the first name, which both forks of
+/// llama.cpp accept, and recognises the others in what an operator passes.
+pub mod ctx_checkpoints {
+    /// Every spelling of the flag. Mainline also calls it `--swa-checkpoints` and
+    /// `-ctxcp`; ik's short form is `-ctx-ckpt`. Underscores in a long name are
+    /// normalised to dashes by both.
+    pub const FLAGS: &[&str] = &[
+        "--ctx-checkpoints",
+        "--ctx_checkpoints",
+        "--swa-checkpoints",
+        "--swa_checkpoints",
+        "-ctxcp",
+        "-ctx-ckpt",
+    ];
+    /// The variable mainline reads, which the flag overrides.
+    pub const ENV: &str = "LLAMA_ARG_CTX_CHECKPOINTS";
+}

@@ -277,7 +277,7 @@ pub struct ServingConfig {
     pub cache_ram_bytes: u64,
     /// The context checkpoints kept per slot (`--ctx-checkpoints`), resolved
     /// the way the launch command resolves it. Zero when they are disabled,
-    /// absent when the launch command leaves the runtime's own default.
+    /// absent when the launch command does not set it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ctx_checkpoints: Option<u32>,
     /// Unified KV pool across slots (`--kv-unified`).

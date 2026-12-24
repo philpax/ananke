@@ -6,7 +6,7 @@
 //! which is a property of the configuration, not of the estimate.
 
 use ananke_config::{
-    PlacementPolicy, ServiceConfig, parse::RawLlamaCppService, validate::OffloadMode,
+    PlacementPolicy, ServiceConfig, flags, parse::RawLlamaCppService, validate::OffloadMode,
 };
 use ananke_gguf::GgufType;
 use tracing::warn;
@@ -122,17 +122,6 @@ fn cache_type(service: &str, key: &str, configured: Option<&str>) -> Option<Gguf
 /// underscores normalised to dashes, so `--cache_ram` is valid too.
 const CACHE_RAM_FLAGS: &[&str] = &["--cache-ram", "-cram", "--cache_ram"];
 
-/// Every spelling of the context-checkpoint cap in either fork. Mainline also
-/// calls it `--swa-checkpoints` and `-ctxcp`; ik's short form is `-ctx-ckpt`.
-const CTX_CHECKPOINTS_FLAGS: &[&str] = &[
-    "--ctx-checkpoints",
-    "--ctx_checkpoints",
-    "--swa-checkpoints",
-    "--swa_checkpoints",
-    "-ctxcp",
-    "-ctx-ckpt",
-];
-
 /// The value an operator passed for one of `names` in `extra_args`.
 ///
 /// Returns the **last** occurrence, because that is what llama.cpp uses: a
@@ -168,7 +157,7 @@ pub fn cache_ram_from_extra_args(extra_args: &[String]) -> Option<u32> {
 /// Find a `--ctx-checkpoints` value an operator passed through `extra_args`, by
 /// any of its names. Both forks read a negative cap as checkpoints off.
 pub fn ctx_checkpoints_from_extra_args(extra_args: &[String]) -> Option<u32> {
-    let cap: i32 = extra_arg_value(extra_args, CTX_CHECKPOINTS_FLAGS)?
+    let cap: i32 = extra_arg_value(extra_args, flags::ctx_checkpoints::FLAGS)?
         .parse()
         .ok()?;
     Some(cap.max(0).unsigned_abs())
@@ -256,7 +245,7 @@ port = 11435
         assert_eq!(resolved(""), Some(32));
         assert_eq!(resolved("ctx_checkpoints = 4"), Some(4));
         assert_eq!(resolved(r#"runtime = { kind = "ik-llama" }"#), None);
-        for flag in CTX_CHECKPOINTS_FLAGS {
+        for flag in flags::ctx_checkpoints::FLAGS {
             let args = format!(
                 "ctx_checkpoints = 4\nextra_args = [\"--ctx-checkpoints\", \"9\", \"{flag}\", \"2\"]"
             );

@@ -1845,7 +1845,7 @@ export interface components {
        * Format: int32
        * @description The context checkpoints kept per slot (`--ctx-checkpoints`), resolved
        *     the way the launch command resolves it. Zero when they are disabled,
-       *     absent when the launch command leaves the runtime's own default.
+       *     absent when the launch command does not set it.
        */
       ctx_checkpoints?: number | null;
       /**

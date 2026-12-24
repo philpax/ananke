@@ -1,7 +1,7 @@
 //! Validate the `llama-cpp`-template body of a service: model paths, runtime
 //! flavour, KV cache settings, split mode, and the launcher template.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use ananke_errors::ExpectedError;
 use smol_str::SmolStr;
@@ -166,7 +166,9 @@ pub(crate) fn validate_llama_cpp(
     };
 
     let ctx_checkpoints = lc.ctx_checkpoints.or_else(|| {
-        (runtime.fork() == Runtime::Mainline).then_some(RawLlamaCppService::DEFAULT_CTX_CHECKPOINTS)
+        let default_applies =
+            runtime.fork() == Runtime::Mainline && !sets_ctx_checkpoints_elsewhere(lc);
+        default_applies.then_some(RawLlamaCppService::DEFAULT_CTX_CHECKPOINTS)
     });
 
     Ok(LlamaCppConfig {
@@ -204,6 +206,26 @@ pub(crate) fn validate_llama_cpp(
         binary,
         launcher,
     })
+}
+
+/// Whether the operator already sets the checkpoint cap where a flag from ananke
+/// would override it: in the environment, or in the launcher's own argv. A
+/// launcher entry may hold a whole shell command, so it is searched rather than
+/// compared.
+fn sets_ctx_checkpoints_elsewhere(lc: &RawLlamaCppService) -> bool {
+    let variable = flags::ctx_checkpoints::ENV;
+    let in_env = |env: &Option<BTreeMap<String, String>>| {
+        env.as_ref().is_some_and(|env| env.contains_key(variable))
+    };
+    let in_container = lc.container.as_ref().is_some_and(|container| {
+        let mut passed = container.env_passthrough.iter().flatten();
+        in_env(&container.env) || passed.any(|name| name == variable)
+    });
+    let in_launcher = lc.launcher.iter().flatten().any(|entry| {
+        let mut names = flags::ctx_checkpoints::FLAGS.iter().chain([&variable]);
+        names.any(|name| entry.contains(name))
+    });
+    in_env(&lc.common.env) || in_container || in_launcher
 }
 
 #[cfg(test)]
@@ -305,6 +327,28 @@ port = 11435
         assert_eq!(resolved("ctx_checkpoints = 0"), Some(0));
         assert_eq!(resolved(ik), None);
         assert_eq!(resolved(&format!("{ik}\nctx_checkpoints = 4")), Some(4));
+
+        // A flag would override each of these, so only an explicit key adds one.
+        for elsewhere in [
+            r#"env = { LLAMA_ARG_CTX_CHECKPOINTS = "8" }"#,
+            r#"container = { image = "x", container_port = 8080, env = { LLAMA_ARG_CTX_CHECKPOINTS = "8" } }"#,
+            r#"container = { image = "x", container_port = 8080, env_passthrough = ["LLAMA_ARG_CTX_CHECKPOINTS"] }"#,
+            r#"launcher = ["llama-server", "-m", "${model}", "--ctx-checkpoints", "8", "${args}"]"#,
+            r#"launcher = ["llama-server", "-m", "${model}", "-ctxcp", "8", "${args}"]"#,
+            r#"launcher = ["env", "LLAMA_ARG_CTX_CHECKPOINTS=8", "llama-server", "-m", "${model}", "${args}"]"#,
+            r#"launcher = ["sh", "-c", "exec llama-server --swa-checkpoints 8 \"$@\"", "sh", "-m", "${model}", "${args}"]"#,
+        ] {
+            assert_eq!(resolved(elsewhere), None, "{elsewhere}");
+            let explicit = format!("ctx_checkpoints = 4\n{elsewhere}");
+            assert_eq!(resolved(&explicit), Some(4), "{elsewhere}");
+        }
+        for unrelated in [
+            r#"env = { LLAMA_ARG_CACHE_RAM = "0" }"#,
+            r#"container = { image = "x", container_port = 8080, env_passthrough = ["HF_TOKEN"] }"#,
+            r#"launcher = ["wrapper", "-m", "${model}", "${args}"]"#,
+        ] {
+            assert_eq!(resolved(unrelated), Some(32), "{unrelated}");
+        }
     }
 
     #[test]

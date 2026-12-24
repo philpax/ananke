@@ -232,7 +232,8 @@ fn render_llama_server_flags(
     }
     // Emitted at the default too, so the cap does not follow the build's own.
     // `--ctx-checkpoints` is the one spelling that both forks accept. Skipped for
-    // an operator's own flag, as above, and unset for ik unless configured.
+    // an operator's own flag, as above; validation leaves it unset where the
+    // environment or the launcher sets the cap, and for ik unless configured.
     if let Some(cap) = lc.ctx_checkpoints
         && ctx_checkpoints_from_extra_args(&svc.extra_args).is_none()
     {
