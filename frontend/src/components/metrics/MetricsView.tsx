@@ -1,6 +1,6 @@
 // Stats (`/stats`): the fleet's activity over the shared time range, or one
-// service's. Totals as tiles, then request, token, error and restart,
-// latency, token-rate, and memory charts from `/api/metrics`,
+// service's. Totals as tiles, then request, token, error, latency,
+// token-rate, and memory charts from `/api/metrics`, `/api/failures`,
 // `/api/restarts`, and `/api/devices/samples`, then, across the fleet, each
 // service's output rate ranked and each service's activity charted.
 
@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 
 import {
   useDeviceSamples,
+  useFailures,
   useMetrics,
   useRestarts,
   useServices,
@@ -44,6 +45,7 @@ export function MetricsView() {
   const services = useServices();
   const metrics = useMetrics({ service, since, until, bucket });
   const deviceSamples = useDeviceSamples(undefined, since, until);
+  const failures = useFailures(service, since, until ?? end);
   const restarts = useRestarts(service, since, until ?? end);
 
   const rawBuckets = metrics.data?.buckets ?? [];
@@ -53,9 +55,12 @@ export function MetricsView() {
     groupDeviceSamples(deviceSamples.data ?? []),
   );
   const fleet = services.data ?? [];
-  const errors = [metrics.error, restarts.error, deviceSamples.error].filter(
-    (e) => e !== null,
-  );
+  const errors = [
+    metrics.error,
+    failures.error,
+    restarts.error,
+    deviceSamples.error,
+  ].filter((e) => e !== null);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -104,6 +109,7 @@ export function MetricsView() {
         />
         <StatsCharts
           buckets={buckets}
+          failures={failures.data ?? []}
           restarts={restarts.data ?? []}
           gpuMemory={memory.gpus}
           hostMemory={memory.host}

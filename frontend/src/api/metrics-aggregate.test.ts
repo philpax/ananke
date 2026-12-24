@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import type { MetricBucketResponse } from "./client.ts";
-import { aggregateBuckets, groupByService } from "./metrics-aggregate.ts";
+import type { MetricBucketResponse, ServiceFailureEntry } from "./client.ts";
+import {
+  aggregateBuckets,
+  groupByService,
+  toErrorsData,
+} from "./metrics-aggregate.ts";
 
 function bucket(extra: Partial<MetricBucketResponse>): MetricBucketResponse {
   return {
@@ -57,5 +61,55 @@ describe("rejected requests", () => {
     ]);
     expect(series?.buckets[0]?.timedRequests).toBe(0);
     expect(series?.buckets[0]?.requestCount).toBe(4);
+  });
+});
+
+describe("toErrorsData", () => {
+  const failure = (
+    at_ms: number,
+    kind: ServiceFailureEntry["kind"],
+  ): ServiceFailureEntry => ({ service: "demo", at_ms, kind, message: "" });
+
+  it("bins errors, failed starts, and restarts onto one grid", () => {
+    const data = toErrorsData(
+      aggregateBuckets([
+        bucket({ bucket_start: 60_000, request_count: 5, error_count: 4 }),
+      ]),
+      [failure(65_000, "health_timeout"), failure(119_999, "exited_early")],
+      [{ service: "demo", at_ms: 125_000, trigger: "periodic", detail: "" }],
+      1_000,
+      180_000,
+      60_000,
+    );
+    expect(data).toEqual([
+      [0, 60, 120],
+      [0, 4, 0],
+      [0, 2, 0],
+      [0, 0, 1],
+    ]);
+  });
+
+  it("does not count a crash as a failed start", () => {
+    const [, , failedStarts] = toErrorsData(
+      [],
+      [failure(1_000, "crashed"), failure(2_000, "auto_restart_loop")],
+      [],
+      0,
+      60_000,
+      60_000,
+    );
+    expect(failedStarts).toEqual([0]);
+  });
+
+  it("leaves out what falls outside the range", () => {
+    const [, , failedStarts] = toErrorsData(
+      [],
+      [failure(59_999, "oom"), failure(120_000, "oom")],
+      [],
+      60_000,
+      120_000,
+      60_000,
+    );
+    expect(failedStarts).toEqual([0]);
   });
 });

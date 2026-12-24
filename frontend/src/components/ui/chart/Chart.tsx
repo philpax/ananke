@@ -201,7 +201,7 @@ function Legend({
 }) {
   return (
     <div
-      className="mt-1 grid gap-x-2 gap-y-0.5 font-mono text-xs"
+      className="mt-1 grid items-end gap-x-2 gap-y-0.5 font-mono text-xs"
       style={{
         gridTemplateColumns: `repeat(${series.length + 1}, minmax(0, 1fr))`,
       }}
@@ -215,7 +215,9 @@ function Legend({
               seriesBgClassName[s.color],
             )}
           />
-          <span className="min-w-0 truncate text-muted">{s.label}</span>
+          <span className="line-clamp-2 min-w-0 wrap-anywhere text-muted">
+            {s.label}
+          </span>
         </div>
       ))}
       <div className="truncate text-soft">{time ?? "—"}</div>

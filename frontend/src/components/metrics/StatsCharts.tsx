@@ -4,14 +4,18 @@
 
 import { useTranslation } from "react-i18next";
 
-import type { ServiceRestartEntry } from "../../api/client.ts";
+import type {
+  ServiceFailureEntry,
+  ServiceRestartEntry,
+} from "../../api/client.ts";
 import {
-  toErrorsRestartsData,
+  toErrorsData,
   type AggregatedBucket,
 } from "../../api/metrics-aggregate.ts";
 import type { ChartSeries } from "../ui/chart/Chart.tsx";
 import { deviceSeries } from "../ui/chart/series.ts";
 import { ChartPanel } from "./ChartPanel.tsx";
+import { errorsSeries } from "./errorsSeries.ts";
 import {
   hasSamples,
   hasSplitTps,
@@ -22,6 +26,7 @@ import {
 
 export type StatsChartsProps = {
   readonly buckets: readonly AggregatedBucket[];
+  readonly failures: readonly ServiceFailureEntry[];
   readonly restarts: readonly ServiceRestartEntry[];
   readonly gpuMemory: readonly MemorySeries[];
   readonly hostMemory: readonly MemorySeries[];
@@ -32,6 +37,7 @@ export type StatsChartsProps = {
 
 export function StatsCharts({
   buckets,
+  failures,
   restarts,
   gpuMemory,
   hostMemory,
@@ -84,22 +90,24 @@ export function StatsCharts({
           ]}
           {...bounds}
         />
-        {/* The error storm and the watchdog firing it provokes belong on
-            the same axis. */}
+        {/* The failed start, the error storm after it, and the watchdog
+            firing a storm provokes belong on the same axis. */}
         <ChartPanel
-          heading={t("stats.errorsRestarts")}
-          empty={buckets.length === 0 && restarts.length === 0}
-          data={toErrorsRestartsData(
+          heading={t("stats.errorsChart")}
+          empty={
+            buckets.length === 0 &&
+            failures.length === 0 &&
+            restarts.length === 0
+          }
+          data={toErrorsData(
             buckets,
+            failures,
             restarts,
             sinceMs,
             endMs,
             bucketMs,
           )}
-          series={[
-            { label: t("stats.errors"), color: "danger", fill: true },
-            { label: t("stats.restarts"), color: "warn", fill: true },
-          ]}
+          series={errorsSeries(t)}
           {...bounds}
         />
         <ChartPanel

@@ -25,6 +25,7 @@ import {
   type DeviceSampleResponse,
   type DeviceSummary,
   type EventHistory,
+  type ServiceFailureEntry,
   type ServiceRestartEntry,
   type DisableResponse,
   type EnableResponse,
@@ -158,6 +159,21 @@ export function useRestarts(
     queryKey: ["restarts", service, since, until],
     queryFn: () =>
       api.getRestarts(service, since, until).then((r) => r.restarts),
+    staleTime: METRICS_STALE_MS,
+    refetchInterval: METRICS_STALE_MS,
+    placeholderData: (prev) => prev,
+  });
+}
+
+export function useFailures(
+  service?: string,
+  since?: number,
+  until?: number,
+): UseQueryResult<ServiceFailureEntry[], Error> {
+  return useQuery({
+    queryKey: ["failures", service, since, until],
+    queryFn: () =>
+      api.getFailures(service, since, until).then((r) => r.failures),
     staleTime: METRICS_STALE_MS,
     refetchInterval: METRICS_STALE_MS,
     placeholderData: (prev) => prev,
