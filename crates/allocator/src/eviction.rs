@@ -201,23 +201,6 @@ pub fn plan_fixed_eviction(
     .map(|(_, victims)| victims)
 }
 
-/// Retain planned reclaim credit while checking fresh competing reservations.
-pub fn revalidate_eviction(
-    snapshot: &DeviceSnapshot,
-    planned_table: &AllocationTable,
-    current_table: &AllocationTable,
-    victims: &[SmolStr],
-    want: &BTreeMap<DeviceSlot, u64>,
-    exclude: Option<&SmolStr>,
-) -> Result<(), crate::NoFit> {
-    let (post_snapshot, _) = after_eviction(snapshot, planned_table, victims);
-    let mut remaining = current_table.clone();
-    for victim in victims {
-        remaining.remove(victim);
-    }
-    crate::can_fit(want, &post_snapshot, &remaining, exclude)
-}
-
 /// Credit only selected victims' MiB pledges, capped at each device's total capacity.
 pub fn after_eviction(
     snapshot: &DeviceSnapshot,
@@ -407,12 +390,13 @@ mod tests {
         assert_eq!(victims, vec![SmolStr::new("needed")]);
         let mut current = table.clone();
         current.remove("needed");
-        assert!(revalidate_eviction(&snapshot, &table, &current, &victims, &want, None).is_ok());
+        let (credited, _) = after_eviction(&snapshot, &table, &victims);
+        assert!(crate::can_fit(&want, &credited, &current, None).is_ok());
         current.insert(
             "competitor".into(),
             BTreeMap::from([(DeviceSlot::Gpu(0), 20480)]),
         );
-        assert!(revalidate_eviction(&snapshot, &table, &current, &victims, &want, None).is_err());
+        assert!(crate::can_fit(&want, &credited, &current, None).is_err());
     }
 
     #[test]

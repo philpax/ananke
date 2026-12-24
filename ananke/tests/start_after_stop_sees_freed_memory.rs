@@ -13,93 +13,27 @@
 
 mod common;
 
-use std::{
-    sync::{Arc, atomic::Ordering},
-    time::Duration,
-};
+use std::sync::atomic::Ordering;
 
 use ananke::{
     api::management::router,
-    config::{AllocationMode, CommandConfig, PlacementPolicy, ServiceConfig, TemplateConfig},
     supervise::{
         EnsureSource,
         state::{DisableReason, ServiceState},
     },
 };
 use ananke_api::services::StartResponse;
-use ananke_placement::devices::{CpuSnapshot, DeviceSnapshot, GpuSnapshot};
-use ananke_system::{FakeProcessState, FakeSpawner};
 use axum::{body::to_bytes, http::StatusCode};
-use common::{build_harness, reload, wait_until};
+use common::{
+    build_harness,
+    gpu::{GIB, gpu_service, live_vram, sample_now, spawn_on_demand_sampler},
+    reload, wait_until,
+};
 use tower::util::ServiceExt;
 
-const GIB: u64 = 1024 * 1024 * 1024;
-const GPU_TOTAL: u64 = 24 * GIB;
-/// What one child of the service holds on GPU 0, as NVML would see it.
-const CHILD_VRAM: u64 = 14 * GIB;
-
-/// A command service pinned to GPU 0 with a static 14 GiB reserve: two
-/// copies never fit on the 24 GiB card, one always does.
-fn gpu0_command_service() -> ServiceConfig {
-    let mut s = common::minimal_llama_service("explorer", 0);
-    s.template_config = TemplateConfig::Command(CommandConfig {
-        command: vec!["/fake/explorer".into(), "--port".into(), "{port}".into()],
-        workdir: None,
-        shutdown_command: None,
-        private_port_override: None,
-        openai_proxy: None,
-    });
-    s.placement_override.clear();
-    s.placement_policy = PlacementPolicy::GpuOnly;
-    s.gpu_allow = vec![0];
-    s.allocation_mode = AllocationMode::Static {
-        reserve_mb: 14 * 1024,
-    };
-    s
-}
-
-fn snapshot_with_used(used: u64) -> DeviceSnapshot {
-    DeviceSnapshot {
-        gpus: vec![GpuSnapshot {
-            id: 0,
-            name: "GPU 0".into(),
-            total_bytes: GPU_TOTAL,
-            driver_reserved_bytes: 0,
-            free_bytes: GPU_TOTAL - used,
-        }],
-        cpu: Some(CpuSnapshot {
-            total_bytes: 64 * GIB,
-            available_bytes: 64 * GIB,
-        }),
-        taken_at_ms: ananke_time::now_unix_ms_u64(),
-    }
-}
-
-fn live_vram(spawner: &FakeSpawner) -> u64 {
-    let live = spawner
-        .children()
-        .iter()
-        .filter(|c| matches!(c.state, FakeProcessState::Running))
-        .count() as u64;
-    live * CHILD_VRAM
-}
-
-/// Stands in for the device snapshotter, minus its cadence: it samples only
-/// when asked, so the snapshot stays stale unless a refresh is requested.
-fn spawn_on_demand_sampler(
-    snapshot: ananke_observation::SharedSnapshot,
-    spawner: Arc<FakeSpawner>,
-) -> tokio::task::JoinHandle<()> {
-    let sampler = snapshot.attach_sampler();
-    tokio::spawn(async move {
-        loop {
-            sampler.requested().await;
-            let ticket = sampler.begin();
-            *snapshot.write() = snapshot_with_used(live_vram(&spawner));
-            sampler.served(ticket);
-        }
-    })
-}
+/// What the service holds on the 24 GiB card: two copies never fit, one
+/// always does.
+const CHILD_GIB: u64 = 14;
 
 async fn post(app: &axum::Router, uri: &str) -> (StatusCode, String) {
     let req = axum::http::Request::builder()
@@ -122,21 +56,10 @@ fn assert_started(op: &str, status: StatusCode, body: &str) {
     );
 }
 
-/// Take the sample a cadence tick would, now that a child is running.
-async fn sample_now(h: &common::TestHarness) {
-    assert!(h.state.snapshot.refresh(Duration::from_secs(1)).await);
-    assert_eq!(
-        h.state.snapshot.read().gpus[0].free_bytes,
-        GPU_TOTAL - CHILD_VRAM,
-        "the sampler should see the running child"
-    );
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_then_start_at_once_fits_on_the_freed_gpu() {
-    let h = build_harness(vec![gpu0_command_service()]).await;
-    *h.state.snapshot.write() = snapshot_with_used(0);
-    let sampler = spawn_on_demand_sampler(h.state.snapshot.clone(), h.process_spawner.clone());
+    let h = build_harness(vec![gpu_service("explorer", CHILD_GIB)]).await;
+    let sampler = spawn_on_demand_sampler(&h);
     let app = router(h.state.clone());
 
     let (status, body) = post(&app, "/api/services/explorer/start").await;
@@ -157,9 +80,8 @@ async fn stop_then_start_at_once_fits_on_the_freed_gpu() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn restart_of_a_service_filling_its_gpu_succeeds() {
-    let h = build_harness(vec![gpu0_command_service()]).await;
-    *h.state.snapshot.write() = snapshot_with_used(0);
-    let sampler = spawn_on_demand_sampler(h.state.snapshot.clone(), h.process_spawner.clone());
+    let h = build_harness(vec![gpu_service("explorer", CHILD_GIB)]).await;
+    let sampler = spawn_on_demand_sampler(&h);
     let app = router(h.state.clone());
 
     let (status, body) = post(&app, "/api/services/explorer/start").await;
@@ -170,7 +92,7 @@ async fn restart_of_a_service_filling_its_gpu_succeeds() {
     assert_started("restart", status, &body);
     assert_eq!(
         live_vram(&h.process_spawner),
-        CHILD_VRAM,
+        CHILD_GIB * GIB,
         "exactly one child should be running after the restart"
     );
 
@@ -180,9 +102,8 @@ async fn restart_of_a_service_filling_its_gpu_succeeds() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn start_after_a_health_timeout_fits_on_the_freed_gpu() {
-    let h = build_harness(vec![gpu0_command_service()]).await;
-    *h.state.snapshot.write() = snapshot_with_used(0);
-    let sampler = spawn_on_demand_sampler(h.state.snapshot.clone(), h.process_spawner.clone());
+    let h = build_harness(vec![gpu_service("explorer", CHILD_GIB)]).await;
+    let sampler = spawn_on_demand_sampler(&h);
     let app = router(h.state.clone());
     let handle = h.supervisors[0].clone();
 
@@ -210,10 +131,9 @@ async fn start_after_a_health_timeout_fits_on_the_freed_gpu() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn readding_a_service_removed_while_starting_fits_on_the_freed_gpu() {
-    let h = build_harness(vec![gpu0_command_service()]).await;
+    let h = build_harness(vec![gpu_service("explorer", CHILD_GIB)]).await;
     let explorer = h.state.config.effective().services[0].clone();
-    *h.state.snapshot.write() = snapshot_with_used(0);
-    let sampler = spawn_on_demand_sampler(h.state.snapshot.clone(), h.process_spawner.clone());
+    let sampler = spawn_on_demand_sampler(&h);
     let app = router(h.state.clone());
     let handle = h.supervisors[0].clone();
 
