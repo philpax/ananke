@@ -184,11 +184,11 @@ pub struct SupervisorHandle {
     handed_over: SyncMutex<HandedOver>,
 }
 
-/// What evictors have taken over of the pledge of the run `run_id`, in MiB.
+/// How much of what the run `run_id` uses its evictors' pledges cover, in MiB.
 #[derive(Default)]
 struct HandedOver {
     run_id: Option<i64>,
-    taken: BTreeMap<DeviceSlot, u64>,
+    covered: BTreeMap<DeviceSlot, u64>,
 }
 
 /// Marks a service as leaving for as long as it is held.
@@ -314,14 +314,14 @@ impl SupervisorHandle {
         DrainNotice(self.drains.clone())
     }
 
-    /// Note that an evictor took `taken` out of this service's pledge, so
-    /// that a pledge which follows the service's use is not raised by it
-    /// again. Call it under the hold of the table lock that takes it.
+    /// Note that an evictor's pledge covers `covered` of what this service
+    /// uses, so that a pledge which follows the service's use leaves it out.
+    /// Call it under the hold of the table lock that hands the pledge over.
     ///
     /// It counts for the current run only: a later run has a pledge of its own.
     /// Nothing is noted before the first run has an id, and the memory may then
     /// be pledged twice until the service has stopped.
-    pub(crate) fn note_handed_over(&self, taken: &BTreeMap<DeviceSlot, u64>) {
+    pub(crate) fn note_handed_over(&self, covered: &BTreeMap<DeviceSlot, u64>) {
         let Some(run_id) = self.peek().run_id else {
             return;
         };
@@ -329,22 +329,22 @@ impl SupervisorHandle {
         if handed_over.run_id != Some(run_id) {
             *handed_over = HandedOver {
                 run_id: Some(run_id),
-                taken: BTreeMap::new(),
+                covered: BTreeMap::new(),
             };
         }
-        for (slot, mb) in taken {
-            *handed_over.taken.entry(slot.clone()).or_default() += mb;
+        for (slot, mb) in covered {
+            *handed_over.covered.entry(slot.clone()).or_default() += mb;
         }
     }
 
-    /// How many MiB of the current run's pledge on `slot` evictors took over.
+    /// How many MiB of what the current run uses on `slot` evictors cover.
     pub fn handed_over_mb(&self, slot: &DeviceSlot) -> u64 {
         let run_id = self.peek().run_id;
         let handed_over = self.handed_over.lock();
         if run_id.is_none() || handed_over.run_id != run_id {
             return 0;
         }
-        handed_over.taken.get(slot).copied().unwrap_or(0)
+        handed_over.covered.get(slot).copied().unwrap_or(0)
     }
 
     pub async fn begin_drain(&self, reason: crate::drain::DrainReason) {

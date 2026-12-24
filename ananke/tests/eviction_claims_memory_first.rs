@@ -540,11 +540,12 @@ async fn a_service_that_grows_while_it_stops_is_counted_in_full() {
     card.finish(&["a", "b"]).await;
 }
 
-/// What an evictor took from a dynamic service's pledge is not pledged again
-/// as the service goes on using it, but what it grows by is.
+/// A dynamic service goes on using its memory while it is evicted, and may
+/// grow. The evictor's claim covers it up to the size of the claim, so a start
+/// that fits beside the evictor is still served. Only the rest is pledged.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-async fn a_dynamic_victim_is_pledged_for_what_was_not_taken_from_it() {
-    let card = Card::new(vec![service("evictor", 16, 60)]).await;
+async fn a_dynamic_victim_is_pledged_for_what_its_evictor_does_not_cover() {
+    let card = Card::new(vec![service("evictor", 16, 60), service("small", 8, 30)]).await;
     card.add_dynamic("comfy", 2, 20, 40).await;
     card.start("comfy").await;
     card.observe("comfy", 10).await;
@@ -556,10 +557,17 @@ async fn a_dynamic_victim_is_pledged_for_what_was_not_taken_from_it() {
     card.observe("comfy", 10).await;
     assert_eq!(pledged(&card), (0, 16), "10 GiB, all of it taken over");
     card.observe("comfy", 14).await;
-    assert_eq!(pledged(&card), (4, 16), "grew by 4 GiB");
+    assert_eq!(pledged(&card), (0, 16), "grew into the rest of the claim");
+    *card.h.state.snapshot.write() = snapshot_with_used(14 * GIB);
+    card.request("small").await.await.unwrap().unwrap();
+    card.observe("comfy", 18).await;
+    assert_eq!(pledged(&card), (2, 16), "grew 2 GiB past the claim");
 
     drop(busy);
     evictor.await.unwrap().unwrap();
+    card.handle("small")
+        .begin_drain(DrainReason::UserKilled)
+        .await;
     // The next run owes the evictor nothing. The pause lets the resolver see
     // that the last one is over.
     tokio::time::sleep(Duration::from_secs(5)).await;

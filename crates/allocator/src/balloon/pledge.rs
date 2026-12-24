@@ -101,9 +101,9 @@ pub fn should_update_pledge(current_mb: Option<u64>, desired_mb: u64, min_mb: u6
 /// update. No-op when the service has no row (idle or never started).
 ///
 /// A service that is stopping can still grow, so its pledge follows it to the
-/// end. `handed_over_mb` is what an evictor has taken over of the pledge on a
-/// slot; the evictor's own pledge covers that much, and the service keeps the
-/// rest. It is read under the table lock, where it and the row agree.
+/// end. `handed_over_mb` is how much of its use on a slot is covered by the
+/// pledges of its evictors, and the service keeps the rest. It is read under
+/// the table lock, where it and the row agree.
 pub(crate) fn reconcile_pledge(
     service_name: &SmolStr,
     window: &VecDeque<u64>,

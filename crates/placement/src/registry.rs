@@ -26,8 +26,8 @@ pub trait KillHandle: Send + Sync {
     /// keeps its pledge until it has.
     fn is_draining(&self) -> bool;
 
-    /// How many MiB of its current run's pledge on `slot` have been taken over
-    /// by whatever it is being evicted for.
+    /// How many MiB of what its current run uses on `slot` are covered by the
+    /// pledges of whatever it is being evicted for.
     fn handed_over_mb(&self, slot: &DeviceSlot) -> u64;
 }
 
