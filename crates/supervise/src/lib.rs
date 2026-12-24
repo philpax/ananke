@@ -171,7 +171,7 @@ struct RunLoop {
     /// as [`Self::auto_restart_history`], and has the same limits.
     start_failures: flap::FlapHistory,
     /// When a start last failed, counted or not, which the background watcher
-    /// keeps its distance from.
+    /// keeps its distance from. `None` once a start has worked.
     last_failed_start: Option<tokio::time::Instant>,
     /// The tasks reading the current run's output, awaited when it ends so
     /// that the reason is logged after the last of it.

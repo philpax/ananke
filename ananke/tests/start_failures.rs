@@ -533,6 +533,36 @@ async fn the_background_does_not_wait_after_an_enable() {
     h.cleanup().await;
 }
 
+/// The wait is for a service that cannot start. One that has been healthy since
+/// is only waiting for its memory.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_background_does_not_wait_after_a_healthy_start() {
+    let mut svc = minimal_llama_service("demo", 0);
+    svc.lifecycle = Lifecycle::Persistent;
+    let h = harness(svc).await;
+    let handle = h.supervisors[0].clone();
+    for _ in 0..2 {
+        assert!(request(&handle).await.is_err());
+    }
+    h.echo_state.unhealthy.store(false, Ordering::Relaxed);
+    request(&handle).await.unwrap();
+    handle.begin_drain(DrainReason::Eviction).await;
+
+    let (_stop, stopped) = tokio::sync::watch::channel(false);
+    let watcher = tokio::spawn(persistent_watcher::run_loop(watch_deps(&h), stopped));
+    let evicted = Instant::now();
+    wait_until("the next start", || handle.peek().pid.is_some()).await;
+    assert!(evicted.elapsed() < Duration::from_secs(10));
+
+    // It has not made up for the starts that failed, though.
+    h.echo_state.unhealthy.store(true, Ordering::Relaxed);
+    handle.begin_drain(DrainReason::Eviction).await;
+    assert!(request(&handle).await.is_err());
+    assert_eq!(handle.peek_state(), BY_TIMEOUT);
+    watcher.abort();
+    h.cleanup().await;
+}
+
 fn watch_deps(h: &TestHarness) -> PersistentWatchDeps {
     PersistentWatchDeps {
         config: h.state.config.clone(),

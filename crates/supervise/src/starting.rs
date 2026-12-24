@@ -322,6 +322,9 @@ impl RunLoop {
             Ok(HealthOutcome::Healthy) => {
                 // First, so that whoever sees it running sees no error.
                 self.record_recovery().await;
+                // The background need not keep its distance any longer. The
+                // count of failed starts stays: only an enable resets that.
+                self.last_failed_start = None;
                 let next = transition(&self.read_state(), StateEvent::HealthPassed);
                 self.set_state(next);
                 // The child answered, so its weights are resident and any
