@@ -32,7 +32,8 @@ pub struct ServiceDetail {
     pub priority: u8,
     /// Public port.
     pub port: u16,
-    /// Private (upstream) port.
+    /// Private (upstream) port: the one the running child was launched on, or
+    /// without a child the one for the next start.
     pub private_port: u16,
     /// Template name, e.g. `"llamacpp"` or `"command"`.
     pub template: String,

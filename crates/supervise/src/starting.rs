@@ -142,10 +142,7 @@ impl RunLoop {
         // immediately after spawn.
         if let Some(http_path) = &current.health.http_path {
             let health_cfg = HealthConfig {
-                url: format!(
-                    "http://127.0.0.1:{}{}",
-                    self.init.identity.private_port, http_path
-                ),
+                url: format!("http://127.0.0.1:{}{}", current.private_port, http_path),
                 probe_interval: Duration::from_millis(current.health.probe_interval_ms),
                 timeout: Duration::from_millis(current.health.timeout_ms),
             };

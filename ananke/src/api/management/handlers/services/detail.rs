@@ -110,7 +110,9 @@ pub(crate) async fn service_detail_snapshot(
         lifecycle: svc_cfg.lifecycle,
         priority: svc_cfg.priority,
         port: svc_cfg.port,
-        private_port: svc_cfg.private_port,
+        private_port: state
+            .config
+            .upstream_port(&svc_cfg.name, svc_cfg.private_port),
         template: svc_cfg.template().as_str().to_string(),
         description: svc_cfg.description.clone(),
         openai_compat: svc_cfg.openai_compat,

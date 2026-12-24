@@ -143,6 +143,8 @@ pub async fn serve(
 /// `inflight_counter` is incremented for each in-flight request and
 /// decremented when the response completes; the same counter is reused
 /// inside [`WebSocketLifecycle`] for the long-running splice guard.
+/// `upstream_port` is asked once `before_request` has let a request through,
+/// because the start that it may have waited for can move the upstream.
 ///
 /// When the returned future ends, on `shutdown` or by being dropped, the
 /// listener closes and every accepted connection is told to finish: an idle one
@@ -150,7 +152,7 @@ pub async fn serve(
 /// for them here. A session that was upgraded is no longer HTTP and carries on.
 pub async fn serve_with_activity(
     listen: SocketAddr,
-    upstream_port: u16,
+    upstream_port: Arc<dyn Fn() -> u16 + Send + Sync>,
     mut shutdown: watch::Receiver<bool>,
     before_request: Arc<dyn Fn() -> BoxFuture<'static, Option<ProxyError>> + Send + Sync>,
     inflight_counter: Arc<InflightCounter>,
@@ -160,7 +162,7 @@ pub async fn serve_with_activity(
     let listener = TcpListener::bind(listen)
         .await
         .map_err(|e| ExpectedError::bind_failed(listen.to_string(), e.to_string()))?;
-    info!(%listen, upstream_port, "proxy listening");
+    info!(%listen, upstream_port = upstream_port(), "proxy listening");
 
     let client = Client::builder(TokioExecutor::new()).build_http::<ProxyBody>();
     let ws_lifecycle = WebSocketLifecycle::new(inflight_counter.clone(), activity_ping);
@@ -183,6 +185,7 @@ pub async fn serve_with_activity(
                 };
                 let client = client.clone();
                 let before_request = before_request.clone();
+                let upstream_port = upstream_port.clone();
                 let counter = inflight_counter.clone();
                 let ws_lifecycle = ws_lifecycle.clone();
                 let metrics = metrics.clone();
@@ -204,6 +207,7 @@ pub async fn serve_with_activity(
                         let fut = (before_request)();
                         let counter = counter.clone();
                         let client = client.clone();
+                        let upstream_port = upstream_port.clone();
                         let ws_lifecycle = ws_lifecycle.clone();
                         let metrics = metrics.clone();
                         async move {
@@ -219,7 +223,7 @@ pub async fn serve_with_activity(
                             // pipeline only cares that the counter reaches
                             // zero, not what its peak was.
                             let _guard = InflightGuard::new(counter);
-                            handle(req, client, upstream_port, peer, Some(ws_lifecycle), metrics)
+                            handle(req, client, upstream_port(), peer, Some(ws_lifecycle), metrics)
                                 .await
                         }
                     });

@@ -1097,7 +1097,7 @@ Stop a service
 
 ## Per-service reverse proxy
 
-Each service exposes a per-service reverse proxy on its configured `port`. This proxy forwards HTTP and WebSocket requests to the service's `private_port`, enabling direct access to the upstream (e.g. llama.cpp's web UI, ComfyUI's API) without going through the OpenAI-compatible endpoints.
+Each service exposes a per-service reverse proxy on its configured `port`. This proxy forwards HTTP and WebSocket requests to the `private_port` that the service's child was launched on, enabling direct access to the upstream (e.g. llama.cpp's web UI, ComfyUI's API) without going through the OpenAI-compatible endpoints.
 
 ### Reverse proxy behaviour
 

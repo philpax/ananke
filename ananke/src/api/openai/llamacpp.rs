@@ -168,7 +168,10 @@ async fn passthrough(State(state): State<AppState>, req: Request<Body>) -> Respo
 
     // Invariant: the port is a validated `u16` and the path came from the
     // client's own URI, so the constructed http URL always parses.
-    let uri = format!("http://127.0.0.1:{}{}", target.private_port, path_and_query)
+    let port = state
+        .config
+        .upstream_port(&target.name, target.private_port);
+    let uri = format!("http://127.0.0.1:{port}{path_and_query}")
         .parse::<hyper::Uri>()
         .unwrap_or_else(|_| {
             unreachable!("uri from a validated port and a client-supplied path parses")

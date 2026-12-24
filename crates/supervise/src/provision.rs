@@ -159,7 +159,11 @@ pub async fn provision_service(
         ExpectedError::bind_failed(listen_str.clone(), e.to_string())
     })?;
     let shutdown_rx = deps.shutdown_rx.clone();
-    let upstream = svc.private_port;
+    let upstream: Arc<dyn Fn() -> u16 + Send + Sync> = {
+        let config = deps.supervisor_deps.config.clone();
+        let (name, configured) = (svc.name.clone(), svc.private_port);
+        Arc::new(move || config.upstream_port(&name, configured))
+    };
     let name_for_error = svc.name.clone();
     let inflight_counter = deps.inflight.counter(&svc.name);
     let before_request = make_proxy_before_request(

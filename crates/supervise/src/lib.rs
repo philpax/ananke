@@ -93,11 +93,19 @@ async fn run(
     rx: mpsc::Receiver<SupervisorCommand>,
     mirror: Arc<SyncMutex<MirroredState>>,
 ) {
-    let mut loop_state = RunLoop::new(init, boot_svc, deps, rx, mirror);
+    let mut loop_state = RunLoop::new(init, boot_svc, deps.clone(), rx, mirror);
     loop {
         let step = match loop_state.read_state() {
             state::ServiceState::Idle => loop_state.handle_idle().await,
-            state::ServiceState::Starting => loop_state.handle_active_lifecycle().await,
+            state::ServiceState::Starting => {
+                let svc = loop_state.current_svc();
+                let port = deps.config.hold_port(svc.name, svc.private_port);
+                let step = loop_state.handle_active_lifecycle().await;
+                drop(port);
+                // The service detail reports the port, which can change here.
+                deps.mirror_changed.notify();
+                step
+            }
             state::ServiceState::Failed { retry_count } => {
                 loop_state.handle_failed(retry_count).await
             }

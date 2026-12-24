@@ -81,12 +81,17 @@ impl RunLoop {
     /// than panicking. The returned `ServiceConfig` is cloned so the
     /// arc-swap guard is released before any `.await`.
     pub(crate) fn current_svc(&self) -> ServiceConfig {
-        let eff = self.deps.config.effective();
-        eff.services
+        let config = &self.deps.config;
+        let eff = config.effective();
+        let mut svc = eff
+            .services
             .iter()
             .find(|s| s.name == self.init.identity.name)
             .cloned()
-            .unwrap_or_else(|| self.boot_svc.clone())
+            .unwrap_or_else(|| self.boot_svc.clone());
+        // A child stays on the port it was launched on.
+        svc.private_port = config.upstream_port(&svc.name, svc.private_port);
+        svc
     }
 
     pub(crate) fn set_state(&mut self, new_state: ServiceState) {

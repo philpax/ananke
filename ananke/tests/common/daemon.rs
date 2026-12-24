@@ -52,11 +52,14 @@ pub struct Daemon {
 }
 
 impl Daemon {
-    /// The steps of `daemon::run` that concern services.
     pub async fn boot(h: &TestHarness, services: &[Service]) -> Self {
-        let fs = InMemoryFs::new();
-        fs.write(Path::new(PATH), toml(services).as_bytes())
-            .unwrap();
+        Self::boot_from(h, InMemoryFs::new(), &toml(services)).await
+    }
+
+    /// The steps of `daemon::run` that concern services. `fs` has the models
+    /// that `config` names.
+    pub async fn boot_from(h: &TestHarness, fs: InMemoryFs, config: &str) -> Self {
+        fs.write(Path::new(PATH), config.as_bytes()).unwrap();
         let events = EventBus::new();
         let config = ConfigManager::open_with_fs(PATH.into(), events.clone(), Arc::new(fs))
             .await
@@ -84,8 +87,12 @@ impl Daemon {
     }
 
     pub async fn reload(&self, services: &[Service]) {
+        self.reload_from(toml(services)).await;
+    }
+
+    pub async fn reload_from(&self, config: String) {
         let (_, hash) = self.state.config.raw();
-        self.state.config.apply(toml(services), hash).await.unwrap();
+        self.state.config.apply(config, hash).await.unwrap();
         settle().await;
     }
 

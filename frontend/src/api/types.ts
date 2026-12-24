@@ -1766,7 +1766,8 @@ export interface components {
       priority: number;
       /**
        * Format: int32
-       * @description Private (upstream) port.
+       * @description Private (upstream) port: the one the running child was launched on, or
+       *     without a child the one for the next start.
        */
       private_port: number;
       /**
