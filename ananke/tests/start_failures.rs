@@ -145,25 +145,42 @@ async fn the_third_health_timeout_in_half_an_hour_disables() {
         ));
         assert_eq!(handle.peek_state(), expected);
     }
-    assert_eq!(start_failures(&mut events), [FailureKind::HealthTimeout; 3]);
+    let told: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            Event::StartFailed { kind, message, .. } => Some((kind, message)),
+            _ => None,
+        })
+        .collect();
+    let cause = "the health check on /health did not pass within 5s";
+    let consequence = "disabled after 3 failed starts within 30m";
+    let timed_out = |message: &str| (FailureKind::HealthTimeout, message.to_string());
+    let last = format!("{cause}; {consequence}");
+    assert_eq!(told, [timed_out(cause), timed_out(cause), timed_out(&last)]);
+    let verdict = log(&h).await.pop().unwrap().line;
+    assert_eq!(verdict, format!("health_timeout: {last}"));
+
+    // The detail keeps what happened apart from what the daemon did about it.
     let after = detail(&h).await;
     assert_eq!(after.recent_failures.len(), 3);
     assert_eq!(after.last_error.as_ref(), Some(&after.recent_failures[0]));
-    let (kind, message) = last_error(&h).await.unwrap();
-    assert_eq!(kind, FailureKind::HealthTimeout);
-    assert_eq!(
-        message,
-        "the health check on /health did not pass within 5s; \
-         disabled after 3 failed starts within 30m"
-    );
+    assert_eq!(last_error(&h).await, Some(timed_out(cause)));
+    let consequences = after
+        .recent_failures
+        .iter()
+        .map(|f| f.consequence.as_deref());
+    assert!(consequences.eq([Some(consequence), None, None]));
     assert!(matches!(
         request(&handle).await,
         Err(EnsureFailure::ServiceDisabled(_))
     ));
 
-    // Enabling grants a new budget, but does not explain the failure away.
+    // Enabling grants a new budget, but does not explain the failure away. The
+    // service is not disabled any more, so nothing says that it is.
     handle.enable().await;
-    assert!(last_error(&h).await.is_some());
+    let enabled = detail(&h).await;
+    assert_eq!(last_error(&h).await, Some(timed_out(cause)));
+    assert_eq!(enabled.last_error.unwrap().consequence, None);
+    assert_eq!(enabled.recent_failures[0].consequence, None);
     for _ in 0..2 {
         assert!(request(&handle).await.is_err());
         assert_eq!(handle.peek_state(), ServiceState::Idle);
@@ -175,6 +192,31 @@ async fn the_third_health_timeout_in_half_an_hour_disables() {
     let running = detail(&h).await;
     assert_eq!(running.last_error, None);
     assert_eq!(running.recent_failures.len(), 5);
+    h.cleanup().await;
+}
+
+/// An operator can disable a service on top of what the daemon did, and it is
+/// the operator who keeps it down from then on.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_operators_disable_replaces_the_daemons() {
+    let mut svc = minimal_llama_service("demo", 0);
+    svc.auto_restart.max_restarts = 1;
+    let h = harness(svc).await;
+    let handle = h.supervisors[0].clone();
+    assert!(request(&handle).await.is_err());
+    assert_eq!(handle.peek_state(), BY_TIMEOUT);
+    let error = detail(&h).await.last_error.unwrap();
+    assert_eq!(
+        error.consequence.as_deref(),
+        Some("disabled after 1 failed start within 30m")
+    );
+
+    handle.disable().await;
+    let after = detail(&h).await;
+    assert_eq!(after.disabled_reason, Some(DisableReason::UserDisabled));
+    let error = after.last_error.unwrap();
+    assert_eq!(error.kind, FailureKind::HealthTimeout);
+    assert_eq!(error.consequence, None);
     h.cleanup().await;
 }
 

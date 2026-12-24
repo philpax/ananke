@@ -1052,9 +1052,15 @@ export interface components {
        * @description Wall-clock timestamp of the failure (ms since epoch).
        */
       at_ms: number;
+      /**
+       * @description What the daemon did about it, such as disabling the service. Absent if
+       *     it did nothing, or once that no longer holds because an operator enabled
+       *     or disabled the service since.
+       */
+      consequence?: string | null;
       /** @description What went wrong. */
       kind: components["schemas"]["FailureKind"];
-      /** @description Human-readable reason, which is also the last line of the run's log. */
+      /** @description Human-readable reason, with which the run's log ends. */
       message: string;
       /**
        * Format: int64

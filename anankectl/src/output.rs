@@ -146,8 +146,12 @@ pub fn print_service_detail(detail: &ServiceDetail, recent_logs: &[LogLine]) {
         None => println!("  state:     {}", detail.state),
     }
     if let Some(e) = &detail.last_error {
+        let consequence = match &e.consequence {
+            Some(consequence) => format!("; {consequence}"),
+            None => String::new(),
+        };
         println!(
-            "  error:     {} [{}] {}",
+            "  error:     {} [{}] {}{consequence}",
             format_past_time(e.at_ms),
             e.kind,
             e.message

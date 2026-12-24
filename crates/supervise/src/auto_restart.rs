@@ -87,7 +87,8 @@ impl RunLoop {
             self.record_failure(
                 Some(run_id),
                 FailureKind::AutoRestartLoop,
-                format!("{detail}; disabled after {restarts} auto-restarts"),
+                detail,
+                Some(format!("disabled after {restarts} auto-restarts")),
             )
             .await;
             self.set_state(ServiceState::Disabled {

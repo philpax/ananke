@@ -42,7 +42,7 @@ A `disabled` service says why in `disabled_reason`, which the service list, the 
 
 ### Failures
 
-The service detail explains what went wrong. `last_error` is why the service last failed, and is there until the service next becomes healthy. `recent_failures` lists the newest failures, including those it has recovered from. Both are stored, so they outlast a daemon restart. Each failure has a `kind`:
+The service detail explains what went wrong. `last_error` is why the service last failed, and is there until the service next becomes healthy. `recent_failures` lists the newest failures, including those it has recovered from. Both are stored, so they outlast a daemon restart. If the daemon disabled the service because of the last failure, that failure has a `consequence`, such as `disabled after 3 failed starts within 30m`, until an operator enables or disables the service or the daemon restarts. The event and the run's log have it at the end of the `message`. Each failure has a `kind`:
 
 | Kind | Failed start | Description |
 | --- | --- | --- |

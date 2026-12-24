@@ -16,14 +16,15 @@ impl Database {
         let mut conn = self.conn.lock();
         let tx = conn.transaction().map_err(|e| self.db_err(e))?;
         tx.execute(
-            "INSERT INTO service_failures (service_id, run_id, at_ms, kind, message)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO service_failures (service_id, run_id, at_ms, kind, message, consequence)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 row.service_id,
                 row.run_id,
                 row.at_ms,
                 row.kind.as_str(),
                 row.message,
+                row.consequence,
             ],
         )
         .and_then(|_| {
@@ -115,6 +116,7 @@ mod tests {
             at_ms,
             kind: FailureKind::HealthTimeout,
             message: format!("failure {at_ms}"),
+            consequence: (at_ms % 2 == 0).then(|| "disabled".into()),
         }
     }
 

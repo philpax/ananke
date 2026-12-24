@@ -219,14 +219,25 @@ impl ServiceRestart {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceFailure {
     pub service_id: i64,
-    /// The run whose log ends with the same message.
+    /// The run whose log ends with [`Self::verdict`].
     pub run_id: Option<i64>,
     pub at_ms: i64,
     pub kind: FailureKind,
+    /// What went wrong, which stays true.
     pub message: String,
+    /// What the daemon did about it, which an operator can undo.
+    pub consequence: Option<String>,
 }
 
 impl ServiceFailure {
+    /// Both parts as one sentence, for a record of the moment it happened.
+    pub fn verdict(&self) -> String {
+        match &self.consequence {
+            Some(consequence) => format!("{}; {consequence}", self.message),
+            None => self.message.clone(),
+        }
+    }
+
     pub fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         let kind: String = row.get(3)?;
         Ok(Self {
@@ -241,10 +252,11 @@ impl ServiceFailure {
                 )
             })?,
             message: row.get(4)?,
+            consequence: row.get(5)?,
         })
     }
 
-    pub const COLUMNS: &'static str = "service_id, run_id, at_ms, kind, message";
+    pub const COLUMNS: &'static str = "service_id, run_id, at_ms, kind, message, consequence";
 }
 
 #[derive(Debug, Clone)]

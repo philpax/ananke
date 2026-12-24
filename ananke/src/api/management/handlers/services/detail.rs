@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, num::NonZeroU32};
 
 use ananke_api::{
     services::detail::{ContainerDetail, FailureEvent, RestartEvent, ServiceAlias, ServiceDetail},
-    shared::errors::ApiError,
+    shared::{DisableReason, errors::ApiError},
 };
 use ananke_db::models::ServiceFailure;
 use axum::{
@@ -68,8 +68,6 @@ pub(crate) async fn service_detail_snapshot(
         })
         .collect();
 
-    let history = service_history(state, name).await;
-
     let rc = state.rolling.get(&svc_cfg.name);
     let observed_peak_bytes = state.observation.read_peak(&svc_cfg.name);
 
@@ -90,6 +88,7 @@ pub(crate) async fn service_detail_snapshot(
         .child_port(&svc_cfg.name)
         .unwrap_or(svc_cfg.private_port);
     let (state_kind, disabled_reason) = wire_state(snap.as_ref().map(|s| &s.state));
+    let history = service_history(state, name, disabled_reason).await;
     let context_limits = svc_cfg.context_limits();
     let detail = ServiceDetail {
         name: svc_cfg.name.to_string(),
@@ -167,13 +166,32 @@ struct ServiceHistory {
 
 /// Read a service's history. A query that fails leaves its part empty, since
 /// the rest of the detail is still worth having.
-async fn service_history(state: &AppState, name: &str) -> ServiceHistory {
+///
+/// What the daemon did about the last failure is left out unless that is why
+/// the service is `disabled` now.
+async fn service_history(
+    state: &AppState,
+    name: &str,
+    disabled: Option<DisableReason>,
+) -> ServiceHistory {
     let Some(id) = state.db.resolve_service_id(name).await.ok().flatten() else {
         return ServiceHistory::default();
     };
     let restarts = state.db.recent_service_restarts(id, RECENT_HISTORY).await;
     let last_error = state.db.unresolved_service_failure(id).await;
+    let last_error = last_error.ok().flatten();
     let failures = state.db.recent_service_failures(id, RECENT_HISTORY).await;
+    let by_daemon = disabled.is_some_and(|reason| reason != DisableReason::UserDisabled);
+    let failure_event = |f: ServiceFailure| {
+        let holds = by_daemon && last_error.as_ref() == Some(&f);
+        FailureEvent {
+            at_ms: f.at_ms,
+            kind: f.kind,
+            message: f.message,
+            consequence: f.consequence.filter(|_| holds),
+            run_id: f.run_id,
+        }
+    };
     ServiceHistory {
         restarts: restarts
             .unwrap_or_default()
@@ -185,21 +203,12 @@ async fn service_history(state: &AppState, name: &str) -> ServiceHistory {
                 run_id: r.run_id,
             })
             .collect(),
-        last_error: last_error.ok().flatten().map(failure_event),
+        last_error: last_error.clone().map(failure_event),
         failures: failures
             .unwrap_or_default()
             .into_iter()
             .map(failure_event)
             .collect(),
-    }
-}
-
-fn failure_event(f: ServiceFailure) -> FailureEvent {
-    FailureEvent {
-        at_ms: f.at_ms,
-        kind: f.kind,
-        message: f.message,
-        run_id: f.run_id,
     }
 }
 

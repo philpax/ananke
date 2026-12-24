@@ -202,6 +202,7 @@ fn failure() -> ananke_api::services::detail::FailureEvent {
         at_ms: 1_700_000_000_000,
         kind: ananke_api::shared::FailureKind::HealthTimeout,
         message: "the health check on /health did not pass within 180s".into(),
+        consequence: Some("disabled after 3 failed starts within 30m".into()),
         run_id: Some(7),
     }
 }

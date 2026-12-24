@@ -298,8 +298,13 @@ pub struct FailureEvent {
     pub at_ms: i64,
     /// What went wrong.
     pub kind: FailureKind,
-    /// Human-readable reason, which is also the last line of the run's log.
+    /// Human-readable reason, with which the run's log ends.
     pub message: String,
+    /// What the daemon did about it, such as disabling the service. Absent if
+    /// it did nothing, or once that no longer holds because an operator enabled
+    /// or disabled the service since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consequence: Option<String>,
     /// The run whose log ends with the reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_id: Option<i64>,

@@ -6,9 +6,12 @@
 -- service detail serves the newest ones.
 --
 -- kind:            what went wrong; the names of `FailureKind` in ananke-api.
--- message:         the human-readable reason carried by the event.
--- run_id:          the run whose log ends with the same message; NULL when no
---                  run could be given one.
+-- message:         the human-readable reason.
+-- consequence:     what the daemon did about it, such as disabling the service;
+--                  NULL if nothing. Kept apart because it can stop being true
+--                  while the reason stays: an operator may enable the service.
+-- run_id:          the run whose log ends with both; NULL when no run could be
+--                  given one.
 -- recovered_at_ms: when the service next became healthy; NULL until it has.
 --                  The newest row without one is why the service is down.
 --
@@ -21,6 +24,7 @@ CREATE TABLE service_failures (
   at_ms           INTEGER NOT NULL,
   kind            TEXT NOT NULL,
   message         TEXT NOT NULL,
+  consequence     TEXT,
   recovered_at_ms INTEGER
 ) STRICT;
 

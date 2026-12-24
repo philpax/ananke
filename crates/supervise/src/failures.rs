@@ -104,15 +104,19 @@ impl RunLoop {
         let (consequence, next) = if counts && failures >= limits.max_restarts {
             let starts = if failures == 1 { "start" } else { "starts" };
             let consequence = format!(
-                "; disabled after {failures} failed {starts} within {}",
+                "disabled after {failures} failed {starts} within {}",
                 format_window(window)
             );
             let reason = disable_reason(kind);
-            (consequence, ServiceState::Disabled { reason })
+            (Some(consequence), ServiceState::Disabled { reason })
         } else {
-            (String::new(), after_failed_start(kind, failures))
+            (None, after_failed_start(kind, failures))
         };
-        self.record_failure(run_id, kind, cause.for_operator() + &consequence)
+        let message = match &consequence {
+            Some(consequence) => format!("{}; {consequence}", cause.summary),
+            None => cause.summary.clone(),
+        };
+        self.record_failure(run_id, kind, cause.for_operator(), consequence)
             .await;
         let failure = StartFailure {
             kind: match kind {
@@ -120,7 +124,7 @@ impl RunLoop {
                 FailureKind::Oom => StartFailureKind::Oom,
                 _ => StartFailureKind::LaunchFailed,
             },
-            message: cause.summary + &consequence,
+            message,
         };
         (failure, next)
     }
@@ -165,22 +169,26 @@ impl RunLoop {
         } else {
             FailureKind::ExitUnconfirmed
         };
-        self.record_failure(Some(run_id), kind, cause.for_operator())
+        self.record_failure(Some(run_id), kind, cause.for_operator(), None)
             .await;
     }
 
     /// Persist a failure, append it to the run's log, and publish it if it
     /// was a start that failed. The rest of the daemon learns of the others
     /// from the change of state.
+    ///
+    /// `consequence` is what the daemon does about it. The log and the event
+    /// have it with the message, as a record of what happened. It is stored
+    /// apart, because it stops being true once an operator steps in.
     pub(crate) async fn record_failure(
         &mut self,
         run_id: Option<i64>,
         kind: FailureKind,
         message: String,
+        consequence: Option<String>,
     ) {
         let service = self.init.identity.name.clone();
         let service_id = self.init.service_id;
-        warn!(%service, %kind, ?run_id, %message, "service failed");
 
         // A start that never got a run is given one, or its reason would have
         // no place in the log.
@@ -192,6 +200,16 @@ impl RunLoop {
                 .ok(),
         };
         let at_ms = ananke_time::now_unix_ms();
+        let row = ServiceFailure {
+            service_id,
+            run_id,
+            at_ms,
+            kind,
+            message,
+            consequence,
+        };
+        let message = row.verdict();
+        warn!(%service, %kind, ?run_id, %message, "service failed");
         if let Some(run_id) = run_id {
             self.deps.batcher.push(LogLine {
                 service_id,
@@ -202,13 +220,6 @@ impl RunLoop {
             });
             self.deps.batcher.flush().await;
         }
-        let row = ServiceFailure {
-            service_id,
-            run_id,
-            at_ms,
-            kind,
-            message: message.clone(),
-        };
         if let Err(e) = self.deps.db.insert_service_failure(&row).await {
             warn!(%service, error = %e, "failed to persist a service failure");
         }
