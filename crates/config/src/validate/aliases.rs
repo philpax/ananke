@@ -11,15 +11,29 @@ use crate::{
     validate::{AliasConfig, ServiceConfig, fail, params_to_json},
 };
 
-/// Validate the aliases of the service called `name`.
+/// Validate the aliases of the service called `name`. `openai_compat` is
+/// whether the service is on the OpenAI-compatible API, the only place where
+/// an alias means anything.
 pub(crate) fn validate_aliases(
     name: &SmolStr,
     raw: &[RawAlias],
+    openai_compat: bool,
 ) -> Result<Vec<AliasConfig>, ExpectedError> {
+    if !openai_compat && !raw.is_empty() {
+        return Err(fail(format!(
+            "service {name}: an alias needs the service to be on the OpenAI-compatible API; add a [service.openai_proxy] block or remove the alias"
+        )));
+    }
     raw.iter()
         .map(|alias| {
-            if alias.name.is_empty() {
+            if alias.name.trim().is_empty() {
                 return Err(fail(format!("service {name}: an alias has an empty name")));
+            }
+            if alias.name.trim() != alias.name {
+                return Err(fail(format!(
+                    "service {name}: alias `{}` has whitespace around its name",
+                    alias.name
+                )));
             }
             let context = format!("service {name}: alias `{}` set_params", alias.name);
             let set_params = params_to_json(&context, alias.set_params.as_ref())?;
@@ -131,6 +145,23 @@ mod tests {
             let err = config(&services).unwrap_err();
             assert!(err.contains("is already"), "{services:?}: {err}");
         }
+    }
+
+    #[test]
+    fn a_command_service_needs_the_openai_proxy_for_an_alias() {
+        let command = |extra: &str| {
+            let toml = format!(
+                "[[service]]\nname = \"cmd\"\ntemplate = \"command\"\n\
+                 command = [\"serve\", \"${{port}}\"]\nport = 11500\n\
+                 allocation = {{ mode = \"static\", reserve_gb = 1 }}\n{extra}\n{}",
+                alias("x")
+            );
+            validate(&parse_and_merge(&toml)).map_err(|e| e.to_string())
+        };
+        let err = command("").unwrap_err();
+        assert!(err.contains("openai_proxy"), "{err}");
+        let cfg = command("openai_proxy = { upstream_model = \"m\" }").unwrap();
+        assert_eq!(cfg.resolve_model("x").unwrap().service.name, "cmd");
     }
 
     #[test]

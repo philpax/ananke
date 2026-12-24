@@ -60,6 +60,10 @@ const CORPUS: &[&str] = &[
     "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\nalias = [{ name = \"x\", set_params = { top_p = nan } }]\n",
     "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\nfilters.set_params = { top_p = nan }\n",
     "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\nalias = [{ listed = false }]\n",
+    "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\nalias = [{ name = \" \\t\" }]\n",
+    "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\nalias = [{ name = \" x\" }]\n",
+    "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\nalias = [{ name = \"x\\n\" }]\n",
+    "[[service]]\nname = \"a\"\ntemplate = \"command\"\ncommand = [\"x\"]\nport = 1\nallocation.mode = \"static\"\nallocation.reserve_gb = 1\nalias = [{ name = \"x\" }]\n",
 ];
 /// Path of the pinned rendering, relative to this test file.
 const EXPECTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/validation_messages.txt");

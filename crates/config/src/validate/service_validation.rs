@@ -126,7 +126,6 @@ pub(crate) fn validate_service(
         .map_err(|e| fail(format!("service {name} metadata: {e}")))?;
     let modality = common.modality.unwrap_or_default();
     let listed = common.listed.unwrap_or(RawServiceCommon::DEFAULT_LISTED);
-    let aliases = validate_aliases(&name, common.alias.as_deref().unwrap_or_default())?;
     // llama-cpp always speaks OpenAI. Command services opt in by
     // setting `[service.openai_proxy] upstream_model = ...`; that's
     // also where the model-name rewrite to the upstream lives.
@@ -134,6 +133,11 @@ pub(crate) fn validate_service(
         TemplateConfig::LlamaCpp(_) => true,
         TemplateConfig::Command(cmd) => cmd.openai_proxy.is_some(),
     };
+    let aliases = validate_aliases(
+        &name,
+        common.alias.as_deref().unwrap_or_default(),
+        openai_compat,
+    )?;
 
     let dev = common.devices.clone().unwrap_or_default();
     let n_gpu_layers = match &template_config {

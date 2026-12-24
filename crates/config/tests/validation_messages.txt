@@ -42,3 +42,7 @@
 041|failed to parse config at <config>: service a: alias `x` set_params[top_p]: non-finite float
 042|failed to parse config at <config>: service a filters.set_params[top_p]: non-finite float
 043|failed to parse config at /config.toml: service a: missing field `name`
+044|failed to parse config at <config>: service a: an alias has an empty name
+045|failed to parse config at <config>: service a: alias ` x` has whitespace around its name
+046|failed to parse config at <config>: service a: alias `x\n` has whitespace around its name
+047|failed to parse config at <config>: service a: an alias needs the service to be on the OpenAI-compatible API; add a [service.openai_proxy] block or remove the alias
