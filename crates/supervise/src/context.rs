@@ -16,6 +16,7 @@ use tracing::{info, warn};
 
 use crate::{
     RunLoop,
+    flap::FlapHistory,
     handle::{EnsureSource, MirroredState, SupervisorCommand, SupervisorDeps, SupervisorInit},
     rolling::RollingBase,
     state::ServiceState,
@@ -59,7 +60,7 @@ impl RunLoop {
             oom_attempts: 0,
             rolling_base: RollingBase::default(),
             boot_svc,
-            auto_restart_history: Vec::new(),
+            auto_restart_history: FlapHistory::default(),
             restart_pending: false,
             deferred_ensure: None,
         }

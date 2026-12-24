@@ -34,6 +34,7 @@ mod auto_restart;
 mod context;
 mod dispatch;
 mod eviction;
+mod flap;
 mod idle;
 pub mod launch;
 mod reservation;
@@ -176,12 +177,10 @@ struct RunLoop {
     /// dropped the service (mid-reload). Never mutated — the live
     /// [`ConfigManager`] is always preferred.
     boot_svc: ServiceConfig,
-    /// Monotonic timestamps of recent error-rate auto-restarts, pruned to the
-    /// flap window. Lives on the supervisor (not the run) so it survives the
-    /// drain → respawn cycle and can trip the flap cap. Only the error-rate
-    /// trigger touches this — periodic restarts are intentional maintenance
-    /// and must not count toward the cap.
-    auto_restart_history: Vec<tokio::time::Instant>,
+    /// Recent watchdog restarts. Lives on the supervisor (not the run) so it
+    /// survives the drain → respawn cycle and can trip the flap cap. Periodic
+    /// restarts are intentional maintenance and must not count toward it.
+    auto_restart_history: flap::FlapHistory,
     /// Set by the periodic `on-request` trigger when the interval elapses: the
     /// current run is stale and the next incoming request drives a drain →
     /// respawn (carried through [`Self::deferred_ensure`]) instead of hitting

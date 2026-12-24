@@ -55,12 +55,11 @@ impl RunLoop {
             .then_some(STALL_DRAIN_INFLIGHT_WAIT);
         let now = tokio::time::Instant::now();
         let window = Duration::from_millis(ar.flap_window_ms);
-        self.auto_restart_history
-            .retain(|t| now.duration_since(*t) < window);
-        if self.auto_restart_history.len() as u32 >= ar.max_restarts {
+        let restarts = self.auto_restart_history.count(now, window);
+        if restarts >= ar.max_restarts {
             warn!(
                 service = %self.init.identity.name,
-                restarts = self.auto_restart_history.len(),
+                restarts,
                 trigger,
                 detail = %detail,
                 "auto-restart flap cap reached; disabling instead of restarting"
@@ -89,7 +88,7 @@ impl RunLoop {
             });
             return AutoRestartOutcome::Disabled;
         }
-        self.auto_restart_history.push(now);
+        self.auto_restart_history.record(now);
         warn!(service = %self.init.identity.name, trigger, detail = %detail, "auto-restart: watchdog firing");
         self.emit_auto_restarted(trigger, detail, run_id).await;
         self.drain_now_bounded(
