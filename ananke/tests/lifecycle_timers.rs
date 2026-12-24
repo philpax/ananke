@@ -294,3 +294,34 @@ async fn removing_a_loaded_on_demand_service_counts_too() {
         h.cleanup().await;
     }
 }
+
+/// Nobody was using a model there, so taking a persistent service out of the
+/// config, or renaming it, is no reason to keep the others away.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn removing_a_persistent_service_does_not_count() {
+    for renamed in [false, true] {
+        let mut resident = service("resident");
+        resident.lifecycle = Lifecycle::Persistent;
+        let mut other = minimal_llama_service("other", 0);
+        other.lifecycle = Lifecycle::Persistent;
+        other.placement_override = [(DeviceSlot::Cpu, 100)].into();
+        let (h, handles) = harness(vec![resident, other]).await;
+        let [resident, other] = [&handles[0], &handles[1]];
+        until_loaded(resident, true).await;
+        until_loaded(other, true).await;
+
+        let mut services = h.state.config.effective().services.clone();
+        let mut changed = vec!["other"];
+        if renamed {
+            services[1].name = "another".into();
+            changed.insert(0, "another");
+        } else {
+            services.pop();
+        }
+        common::reload(&h, services, &changed);
+        until_loaded(other, false).await;
+        resident.begin_drain(DrainReason::UserKilled).await;
+        assert_about(until_loaded(resident, true).await, Duration::ZERO);
+        h.cleanup().await;
+    }
+}

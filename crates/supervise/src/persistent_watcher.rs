@@ -25,11 +25,12 @@
 //! Starting/Running, so racing it against a user-driven
 //! `/v1/chat/completions` causes no harm.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use ananke_api::events::Event;
 use ananke_config::{EffectiveConfig, Lifecycle, manager::ConfigManager};
 use ananke_events::EventBus;
+use smol_str::SmolStr;
 use tokio::{
     sync::{broadcast::error::RecvError, watch},
     time::Instant,
@@ -52,6 +53,8 @@ pub struct PersistentWatchDeps {
 
 pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<bool>) {
     let mut events = deps.events.subscribe();
+    let mut lifecycles = Lifecycles::default();
+    lifecycles.learn(&deps.config.effective());
     // When an on-demand service last gave up its memory. `None` until one has,
     // so that nothing waits after the daemon starts.
     let mut last_unload: Option<Instant> = None;
@@ -79,9 +82,16 @@ pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<b
                 // begins and ends between two of them: a start that evicts a
                 // service and then fails, for one.
                 let unloaded = match event {
-                    Ok(event) => is_on_demand_unload(&event, &deps.config.effective()),
+                    Ok(Event::ConfigReloaded { .. }) => {
+                        lifecycles.learn(&deps.config.effective());
+                        false
+                    }
+                    Ok(event) => is_on_demand_unload(&event, &lifecycles),
                     // Waiting for too long does less harm than not waiting.
-                    Err(RecvError::Lagged(_)) => true,
+                    Err(RecvError::Lagged(_)) => {
+                        lifecycles.learn(&deps.config.effective());
+                        true
+                    }
                     Err(RecvError::Closed) => return,
                 };
                 if unloaded {
@@ -90,7 +100,7 @@ pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<b
             }
             _ = tick.tick() => {
                 let effective = deps.config.effective();
-                if any_on_demand_active(&deps.registry, &effective) {
+                if any_on_demand_active(&deps.registry, &lifecycles) {
                     continue;
                 }
                 let delay = Duration::from_millis(effective.daemon.persistent_return_delay_ms);
@@ -102,32 +112,41 @@ pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<b
     }
 }
 
-/// Whether the service is on-demand. One that is not in the config counts,
-/// since a reload may have removed or renamed it while it was loaded. The rule
-/// that makes a persistent service yield takes it the same way.
-fn is_on_demand(effective: &EffectiveConfig, name: &str) -> bool {
-    !effective
-        .services
-        .iter()
-        .any(|s| s.name == name && s.lifecycle == Lifecycle::Persistent)
+/// The last known lifecycle of every service that the config has named. A reload
+/// can remove or rename a service while it is loaded, and what it was still
+/// matters when it unloads after that.
+#[derive(Default)]
+struct Lifecycles(BTreeMap<SmolStr, Lifecycle>);
+
+impl Lifecycles {
+    fn learn(&mut self, effective: &EffectiveConfig) {
+        let known = effective.services.iter();
+        self.0.extend(known.map(|s| (s.name.clone(), s.lifecycle)));
+    }
+
+    /// A service that was never seen counts as on-demand. The rule that makes a
+    /// persistent service yield takes it the same way.
+    fn is_on_demand(&self, name: &str) -> bool {
+        self.0.get(name) != Some(&Lifecycle::Persistent)
+    }
 }
 
 /// Whether the event is an on-demand service giving up its memory. The steps
 /// before that match as well, which is fine: the last one is what counts.
-fn is_on_demand_unload(event: &Event, effective: &EffectiveConfig) -> bool {
+fn is_on_demand_unload(event: &Event, lifecycles: &Lifecycles) -> bool {
     match event {
         Event::StateChanged { service, from, .. } => {
-            from.is_active() && is_on_demand(effective, service)
+            from.is_active() && lifecycles.is_on_demand(service)
         }
         _ => false,
     }
 }
 
-fn any_on_demand_active(registry: &SupervisorRegistry, effective: &EffectiveConfig) -> bool {
+fn any_on_demand_active(registry: &SupervisorRegistry, lifecycles: &Lifecycles) -> bool {
     registry
         .all()
         .into_iter()
-        .any(|(name, handle)| handle.peek_state().is_active() && is_on_demand(effective, &name))
+        .any(|(name, handle)| handle.peek_state().is_active() && lifecycles.is_on_demand(&name))
 }
 
 fn re_ensure_persistent(registry: &SupervisorRegistry, effective: &EffectiveConfig) {
