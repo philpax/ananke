@@ -65,7 +65,7 @@ pub struct RawServiceCommon {
     /// Whether the child process inherits the daemon's environment (`$PATH`,
     /// `$HOME`, locale, …). Per-service `env` entries override individual inherited
     /// keys. Set `false` to start with a clean environment containing only the
-    /// variables in `env` plus `CUDA_VISIBLE_DEVICES`.
+    /// variables in `env` plus `CUDA_VISIBLE_DEVICES` and `CUDA_DEVICE_ORDER`.
     #[config_schema(default = true)]
     pub env_inherit: Option<bool>,
     /// Readiness probe (see [Health Checks](#health-checks)).

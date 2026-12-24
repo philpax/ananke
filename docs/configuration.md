@@ -147,7 +147,7 @@ These fields appear at the top level of every `[[service]]` block, regardless of
 | `extra_args` | array of string | none | Extra argv appended to the service's launch command. |
 | `extra_args_append` | array of string | none | Extra argv appended to the inherited list (use with `extends`; concatenated with parent's list). |
 | `env` | map string → string | none | Environment variables set on the spawned process. Accepts `${port}`, `${gpu_ids}`, `${reserve_mb}`, `${model}`, `${name}` placeholders. |
-| `env_inherit` | bool | `true` | Whether the child process inherits the daemon's environment (`$PATH`, `$HOME`, locale, …). Per-service `env` entries override individual inherited keys. Set `false` to start with a clean environment containing only the variables in `env` plus `CUDA_VISIBLE_DEVICES`. |
+| `env_inherit` | bool | `true` | Whether the child process inherits the daemon's environment (`$PATH`, `$HOME`, locale, …). Per-service `env` entries override individual inherited keys. Set `false` to start with a clean environment containing only the variables in `env` plus `CUDA_VISIBLE_DEVICES` and `CUDA_DEVICE_ORDER`. |
 | `health` | table | none | Readiness probe (see [Health Checks](#health-checks)). |
 | `drain_timeout` | duration string | `30s` | Tail grace after in-flight requests end, before SIGTERM; skipped when drain starts idle. |
 | `stop_grace` | duration string | `10s` | Time from SIGTERM to SIGKILL for running-service stops, evictions, idle expiry and daemon shutdown. Startup and watchdog fast-kill grace periods are unchanged. `daemon.shutdown_timeout` remains the overall daemon shutdown bound. |
@@ -264,7 +264,7 @@ ananke oversubscribes GPU memory by dynamically managing which models are active
   - `static`: Reserves a fixed amount of memory (`reserve_gb`) — host RAM for a cpu-only service, VRAM otherwise. The pre-rename `vram_gb` spelling is still accepted.
   - `dynamic`: Operates within a range (`min_reserve_gb` to `max_reserve_gb`).
 
-For a GPU-placed service the daemon picks, in both modes, the GPU with the most available headroom (subject to `gpu_allow`), preferring one whose free capacity satisfies the upper bound (`reserve_gb` for `static`, `max_reserve_gb` for `dynamic`) so dynamic services have room to grow. The picked GPU id is exported to the spawned child as `CUDA_VISIBLE_DEVICES`, and is also available as the `${gpu_ids}` placeholder in `command` argv. A containerized service instead sets `container.gpu_device`, and ananke injects a CDI device per picked GPU so those are the only ones the container sees. A `placement = "cpu-only"` service skips the pick entirely — its reservation is host RAM, and `${gpu_ids}` substitutes to the empty string.
+For a GPU-placed service the daemon picks, in both modes, the GPU with the most available headroom (subject to `gpu_allow`), preferring one whose free capacity satisfies the upper bound (`reserve_gb` for `static`, `max_reserve_gb` for `dynamic`) so dynamic services have room to grow. The picked GPU id is exported to the spawned child as `CUDA_VISIBLE_DEVICES`, with `CUDA_DEVICE_ORDER=PCI_BUS_ID` beside it, and is also available as the `${gpu_ids}` placeholder in `command` argv. A containerized service instead sets `container.gpu_device`, and ananke injects a CDI device per picked GPU so those are the only ones the container sees. A `placement = "cpu-only"` service skips the pick entirely — its reservation is host RAM, and `${gpu_ids}` substitutes to the empty string.
 
 ```toml
 [service.allocation]
@@ -532,7 +532,7 @@ model = "/srv/models/x.gguf"
 llama_server = "/opt/llama-cuda/llama-server"
 ```
 
-`CUDA_VISIBLE_DEVICES` is set on the spawned process from the picked GPU id(s) in both cases. Wrapper scripts that launch a container should forward this so the container only sees the picked GPU - for example, `podman run --device "nvidia.com/gpu=${CUDA_VISIBLE_DEVICES:-all}" ...`.
+`CUDA_VISIBLE_DEVICES` is set on the spawned process from the picked GPU id(s) in both cases. `CUDA_DEVICE_ORDER=PCI_BUS_ID` is set beside it, because GPU ids here follow the PCI bus while CUDA numbers GPUs fastest first by default. Set `CUDA_DEVICE_ORDER` in the service's `env` to override it. Wrapper scripts that launch a container should forward this so the container only sees the picked GPU - for example, `podman run --device "nvidia.com/gpu=${CUDA_VISIBLE_DEVICES:-all}" ...`.
 
 <!-- fields: RawLlamaCppService -->
 

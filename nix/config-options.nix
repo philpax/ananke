@@ -151,7 +151,7 @@ let
     extra_args = optional (types.listOf string) "Extra argv appended to the service's launch command.";
     extra_args_append = optional (types.listOf string) "Extra argv appended to the inherited list (use with `extends`; concatenated with parent's list).";
     env = optional (types.attrsOf string) "Environment variables set on the spawned process. Accepts `\${port}`, `\${gpu_ids}`, `\${reserve_mb}`, `\${model}`, `\${name}` placeholders.";
-    env_inherit = optional types.bool "Whether the child process inherits the daemon's environment (`$PATH`, `$HOME`, locale, …). Per-service `env` entries override individual inherited keys. Set `false` to start with a clean environment containing only the variables in `env` plus `CUDA_VISIBLE_DEVICES`.";
+    env_inherit = optional types.bool "Whether the child process inherits the daemon's environment (`$PATH`, `$HOME`, locale, …). Per-service `env` entries override individual inherited keys. Set `false` to start with a clean environment containing only the variables in `env` plus `CUDA_VISIBLE_DEVICES` and `CUDA_DEVICE_ORDER`.";
     health = optional RawHealth "Readiness probe (see Health Checks).";
     drain_timeout = optional string "Tail grace after in-flight requests end, before SIGTERM; skipped when drain starts idle.";
     stop_grace = optional string "Time from SIGTERM to SIGKILL for running-service stops, evictions, idle expiry and daemon shutdown. Startup and watchdog fast-kill grace periods are unchanged. `daemon.shutdown_timeout` remains the overall daemon shutdown bound.";

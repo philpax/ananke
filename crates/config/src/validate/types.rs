@@ -142,7 +142,7 @@ pub struct ServiceConfig {
     pub env: BTreeMap<String, String>,
     /// Whether the child process inherits the daemon's environment
     /// (default `true`). When `false`, the child sees only the
-    /// variables in `env` plus `CUDA_VISIBLE_DEVICES`.
+    /// variables in `env` plus `CUDA_VISIBLE_DEVICES` and `CUDA_DEVICE_ORDER`.
     pub env_inherit: bool,
     /// Per-service hints that adjust how the snapshotter attributes
     /// observed VRAM/RSS to this service. See [`TrackingSettings`].
