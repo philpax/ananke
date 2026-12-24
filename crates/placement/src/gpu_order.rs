@@ -201,6 +201,17 @@ fn a_layout_that_only_fits_in_id_order_is_found() {
     assert_eq!(packed.args.tensor_split, Some(vec![2, 2, 1]));
 }
 
+/// When the first-fit counts don't hold as ranges, the cards that first-fit
+/// chose are refilled before any other is brought in. Card 1 has room too, and a
+/// refill in plain id order would spread the model onto it.
+#[test]
+fn a_refill_stays_on_the_cards_first_fit_chose() {
+    let (snap, reserved) = uneven_cards();
+    let packed = pack(&dense_then_heavy(), &gpu_only("refill"), &snap, &reserved).unwrap();
+    assert_eq!(packed.allocation.gpu_ids(), [0, 2]);
+    assert_eq!(packed.args.tensor_split, Some(vec![12, 12, 0]));
+}
+
 /// `gpu_allow` may name a card twice, which must not double its budget.
 #[test]
 fn a_card_allowed_twice_is_filled_once() {
