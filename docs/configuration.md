@@ -382,7 +382,7 @@ name = "big-model-fast"
 set_params = { reasoning_effort = "low" }
 ```
 
-A request to the OpenAI-compatible API whose `model` is an alias is handled as a request for the service: it starts, queues, and fails in the same way, and its metrics count towards the service. Error messages use the name that the client sent, and the metrics store records it on each request.
+A request to the OpenAI-compatible API whose `model` is an alias is handled as a request for the service: it starts, queues, and fails in the same way, and its metrics count towards the service. Error messages use the name that the client sent, and the metrics store records it on each request that the service answers. Requests that were turned away are only counted, under the service.
 
 ananke changes the request body in this order:
 
@@ -540,7 +540,7 @@ When a trigger fires, the service drains (SIGTERM with grace, then SIGKILL) and 
 
 ### Failed starts
 
-A start fails when the model file cannot be read or estimated, when the process or container cannot be launched, when it exits before its health check passes, when the health check does not pass within `health.timeout`, or when the process is OOM-killed shortly after spawning. Stopping, evicting, or disabling a service while it starts is not a failure, and neither is a lack of free memory. A container runtime that stops answering during a start is reported, but does not count.
+A start fails when the model file cannot be read or estimated, when the process or container cannot be launched, when it exits before its health check passes, when the health check does not pass within `health.timeout`, or when the process is OOM-killed shortly after spawning. Stopping, evicting, or disabling a service while it starts is not a failure, and neither is a lack of free memory, whether other services or a manual reservation hold it. A container runtime that stops answering during a start is reported, but does not count.
 
 A failed start does not disable the service at once, because the cause may pass: a cold disk, a busy CPU, or a GPU that needs a moment. The next request starts it again. If the start failed at once, because it could not be planned or launched or because the process exited, the service waits a few seconds first, longer each time, and turns requests away until then. A persistent service is started again in the background after 30 seconds, and then after 5 minutes, without waiting for a request.
 

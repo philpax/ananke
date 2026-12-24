@@ -67,7 +67,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - A Nix flake. `nixosModules.default` provides `services.ananke`, which runs the daemon as a system service with its config written as Nix options. `nix run github:philpax/ananke#anankectl` runs the CLI, and `nix develop` replaces `shell.nix`.
 - A service says why it failed. The service detail reports `last_error`, until the service is healthy again, and `recent_failures`; both are stored, so they outlast a restart of the daemon. A failed start is also a `start_failed` event. The reason names the exit code or signal and repeats the last line that the process wrote, and `anankectl show` prints it. The answer to a request that could not be served leaves that line out.
 - The daemon writes why a run failed at the end of that run's log, on a new `daemon` stream. `anankectl logs` shows it right after the last line of the process, and `--stream daemon` selects it, as does the web UI's log viewer.
-- Requests rejected because their service could not be started are recorded, so the error count and the errors chart include them. They have no latency or tokens, so the averages are unchanged, and they never trigger an auto-restart. `GET /api/metrics` reports how many of a bucket's requests they are as `rejected_count`.
+- Requests rejected because their service could not be started are recorded, so the error count and the errors chart include them. They count for the service, also if they used one of its aliases. They have no latency or tokens, so the averages are unchanged, and they never trigger an auto-restart. `GET /api/metrics` reports how many of a bucket's requests they are as `rejected_count`.
 
 ### Changed
 
