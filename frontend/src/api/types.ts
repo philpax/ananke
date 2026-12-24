@@ -90,6 +90,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/failures": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get service failures */
+    get: operations["get_failures"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/info": {
     parameters: {
       query?: never;
@@ -1081,6 +1098,11 @@ export interface components {
       | "crashed"
       | "exit_unconfirmed"
       | "auto_restart_loop";
+    /** @description `GET /api/failures` response body. */
+    FailuresResponse: {
+      /** @description Failures within the requested window, oldest first. */
+      failures: components["schemas"]["ServiceFailureEntry"][];
+    };
     /**
      * @description Whether a service's estimated placement fits under current conditions.
      *
@@ -1945,6 +1967,34 @@ export interface components {
       /** @description Template name, e.g. `"llamacpp"` or `"command"`. */
       template: string;
     };
+    /**
+     * @description One failure, with the service it belongs to: what the service detail lists
+     *     as `recent_failures`, for views across services.
+     */
+    ServiceFailureEntry: {
+      /**
+       * Format: int64
+       * @description Wall-clock timestamp of the failure (ms since epoch).
+       */
+      at_ms: number;
+      /**
+       * @description What went wrong. `crashed` and `auto_restart_loop` happen to a service
+       *     that was running; every other kind is a start that failed.
+       */
+      kind: components["schemas"]["FailureKind"];
+      /**
+       * @description Human-readable reason, and what the daemon did about it at the time. The
+       *     run's log ends with it.
+       */
+      message: string;
+      /**
+       * Format: int64
+       * @description The run whose log ends with the reason.
+       */
+      run_id?: number | null;
+      /** @description Service name. */
+      service: string;
+    };
     /** @description The memory a service ananke runs has pledged. */
     ServiceReservation: {
       /**
@@ -2469,6 +2519,41 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["EventHistory"];
+        };
+      };
+    };
+  };
+  get_failures: {
+    parameters: {
+      query?: {
+        /** @description Filter to one service name */
+        service?: string;
+        /** @description Earliest at_ms, inclusive (default: 1h ago) */
+        since?: number;
+        /** @description Latest at_ms, inclusive (default: now) */
+        until?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FailuresResponse"];
+        };
+      };
+      /** @description query_failed */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiError"];
         };
       };
     };

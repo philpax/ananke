@@ -39,6 +39,7 @@ The daemon binds to loopback by default. Do **not** expose the management API or
 | `GET` | `/api/devices` | List devices and reservations |
 | `GET` | `/api/devices/samples` | Get device memory samples |
 | `GET` | `/api/events/history` | List recent events |
+| `GET` | `/api/failures` | Get service failures |
 | `GET` | `/api/info` | Get daemon listen addresses and uptime |
 | `GET` | `/api/metrics` | Get request metrics (time-bucketed) |
 | `GET` | `/api/reservations` | List reservations |
@@ -507,6 +508,35 @@ List recent events
       type: "reservation_removed"
     }[]
   since_ms: number
+}
+```
+
+#### GET /api/failures
+
+Get service failures
+
+| Parameter | In | Required | Description |
+| --- | --- | --- | --- |
+| `service` | query | no | Filter to one service name |
+| `since` | query | no | Earliest at_ms, inclusive (default: 1h ago) |
+| `until` | query | no | Latest at_ms, inclusive (default: now) |
+
+| Status | Description | Body |
+| --- | --- | --- |
+| 200 |  | `FailuresResponse` |
+| 500 | query_failed | `ApiError` |
+
+**Response (200)**:
+
+```typescript
+{
+  failures: {
+    at_ms: number
+    kind: "plan_failed" | "launch_failed" | "exited_early" | "health_timeout" | "oom" | "crashed" | "exit_unconfirmed" | "auto_restart_loop"
+    message: string
+    run_id?: number | null
+    service: string
+  }[]
 }
 ```
 
