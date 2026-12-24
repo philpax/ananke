@@ -24,9 +24,9 @@ use ananke_proxy::InflightGuard;
 use axum::{body::Body, http::Request};
 use common::{
     TestHarness, build_harness, build_harness_with_snapshot,
-    gpu::{GIB, gpu_service, one_gpu},
     live::{DEADLINE, Socket, connect, next_message, send},
     minimal_llama_service,
+    single_gpu::{GIB, gpu_service, one_gpu},
 };
 use futures::SinkExt;
 use smol_str::SmolStr;

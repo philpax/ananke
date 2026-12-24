@@ -23,7 +23,7 @@ use axum::{
 };
 use common::{
     TestHarness, build_harness_with_snapshot,
-    gpu::{GIB, gpu_service, one_gpu},
+    single_gpu::{GIB, gpu_service, one_gpu},
 };
 use smol_str::SmolStr;
 use tokio::time::sleep;
