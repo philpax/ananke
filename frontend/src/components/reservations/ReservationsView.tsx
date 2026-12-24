@@ -5,7 +5,7 @@
 // service's row offers a stop as a shortcut, while its page stays the place
 // to manage it.
 
-import { useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
@@ -48,7 +48,14 @@ export function ReservationsView() {
   const reservations = useReservations();
   const devices = useDevices();
   const [formOpen, setFormOpen] = useState(false);
-  const [placed, setPlaced] = useState<string | null>(null);
+  // The button is away while the form is open, and takes the focus back when
+  // it returns, though not when the page first renders.
+  const [formWasOpen, setFormWasOpen] = useState(false);
+  const [placed, setPlaced] = useState<{
+    readonly id: number;
+    readonly text: string;
+  } | null>(null);
+  const manualRef = useRef<HTMLDivElement>(null);
   const budgets = deviceBudgets(devices.data ?? []);
   const manual = reservations.data?.manual ?? [];
   const services = reservations.data?.services ?? [];
@@ -66,9 +73,11 @@ export function ReservationsView() {
             <Button
               tone="primary"
               icon="plus"
+              autoFocus={formWasOpen}
               onClick={() => {
                 setPlaced(null);
                 setFormOpen(true);
+                setFormWasOpen(true);
               }}
             >
               {t("reservations.new")}
@@ -99,29 +108,44 @@ export function ReservationsView() {
             <NewReservation
               budgets={budgets}
               onClose={() => setFormOpen(false)}
-              onPlaced={(text) => {
-                setPlaced(text);
+              onPlaced={(id, text) => {
+                setPlaced({ id, text });
                 setFormOpen(false);
               }}
             />
           )}
-          {placed && (
+          {placed && manual.some((r) => r.id === placed.id) && (
             <p role="status" className="text-sm text-ok">
-              {placed}
+              {placed.text}
             </p>
           )}
           <Panel heading={t("reservations.manual")} padding="none">
-            {reservations.isPending ? (
-              <Message kind="loading" className="px-4" />
-            ) : manual.length === 0 ? (
-              <EmptyState icon="lock" message={t("reservations.noManual")} />
-            ) : (
-              <ul className="divide-y divide-line-subtle">
-                {manual.map((r) => (
-                  <ManualRow key={r.id} reservation={r} />
-                ))}
-              </ul>
-            )}
+            <div
+              ref={manualRef}
+              role="group"
+              aria-label={t("reservations.manual")}
+              tabIndex={-1}
+            >
+              {reservations.isPending ? (
+                <Message kind="loading" className="px-4" />
+              ) : manual.length === 0 ? (
+                <EmptyState icon="lock" message={t("reservations.noManual")} />
+              ) : (
+                <ul className="divide-y divide-line-subtle">
+                  {manual.map((r) => (
+                    <ManualRow
+                      key={r.id}
+                      reservation={r}
+                      // The row goes away with its button, so the focus moves
+                      // to what stays.
+                      onRemove={() =>
+                        manualRef.current?.focus({ preventScroll: true })
+                      }
+                    />
+                  ))}
+                </ul>
+              )}
+            </div>
           </Panel>
           <Panel heading={t("reservations.services")} padding="none">
             {reservations.isPending ? (
@@ -200,8 +224,10 @@ function DeviceAmounts({
 
 function ManualRow({
   reservation,
+  onRemove,
 }: {
   readonly reservation: ManualReservation;
+  readonly onRemove: () => void;
 }) {
   const { t } = useTranslation();
   const remove = useRemoveReservation();
@@ -227,7 +253,10 @@ function ManualRow({
           size="sm"
           icon="trash"
           disabled={remove.isPending}
-          onClick={() => remove.mutate(reservation.id)}
+          onClick={() => {
+            remove.mutate(reservation.id);
+            onRemove();
+          }}
           aria-label={t("reservations.removeNamed", { name })}
         >
           {t("reservations.remove")}
@@ -296,12 +325,16 @@ function NewReservation({
 }: {
   readonly budgets: readonly DeviceBudget[];
   readonly onClose: () => void;
-  readonly onPlaced: (text: string) => void;
+  readonly onPlaced: (id: number, text: string) => void;
 }) {
   const { t } = useTranslation();
   const create = useCreateReservation();
   const [form, setForm] = useState<ReservationForm>(EMPTY_FORM);
   const [problem, setProblem] = useState<FormProblem | null>(null);
+  const problemId = useId();
+  const hasProblem = (device: string) =>
+    problem !== null &&
+    (problem.kind === "no_devices" || problem.device === device);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -319,6 +352,7 @@ function NewReservation({
         onSuccess: ({ reservation, evicted }) => {
           const name = reservationName(reservation.id, reservation.label, t);
           onPlaced(
+            reservation.id,
             evicted.length === 0
               ? t("reservations.placed", { name })
               : t("reservations.placedEvicting", {
@@ -337,6 +371,10 @@ function NewReservation({
         <label className="flex min-w-0 flex-col gap-1 text-sm text-body">
           {t("reservations.label")}
           <TextInput
+            autoFocus
+            // Leaves room for the panel's heading when the form opens above
+            // what is in view.
+            className="scroll-mt-24"
             value={form.label}
             maxLength={200}
             placeholder={t("reservations.labelPlaceholder")}
@@ -360,6 +398,8 @@ function NewReservation({
                 mono
                 placeholder="GiB"
                 aria-label={t("reservations.amountFor", { device: b.id })}
+                aria-invalid={hasProblem(b.id)}
+                aria-describedby={hasProblem(b.id) ? problemId : undefined}
                 onChange={(e) =>
                   setForm({
                     ...form,
@@ -377,10 +417,12 @@ function NewReservation({
         </fieldset>
         <p className="text-xs text-muted">{t("reservations.evictionNote")}</p>
         {problem && (
-          <Message
-            kind="error"
-            text={t(`reservations.problem.${problem.kind}`, problem)}
-          />
+          <div id={problemId}>
+            <Message
+              kind="error"
+              text={t(`reservations.problem.${problem.kind}`, problem)}
+            />
+          </div>
         )}
         {create.error && <Message kind="error" text={create.error.message} />}
         <div className="flex flex-wrap items-center gap-2">

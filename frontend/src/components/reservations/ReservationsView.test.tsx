@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
+import type { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DeviceSummary, ReservationsResponse } from "../../api/client.ts";
@@ -45,6 +46,39 @@ const reservations: ReservationsResponse = {
     },
   ],
 };
+
+/// Answers requests of `method` with `body`; every other request hangs.
+function answer(method: string, status: number, body: unknown) {
+  vi.mocked(fetch).mockImplementation((_, init) =>
+    init?.method === method
+      ? Promise.resolve(
+          new Response(status === 204 ? null : JSON.stringify(body), {
+            status,
+          }),
+        )
+      : new Promise<never>(() => {}),
+  );
+}
+
+async function click(name: string) {
+  const button = screen.getByRole("button", { name });
+  // A pointer focuses the button it presses, and `click` alone does not.
+  await act(async () => {
+    button.focus();
+    button.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+async function setReservations(
+  { client }: { readonly client: QueryClient },
+  data: ReservationsResponse,
+) {
+  await act(async () => {
+    client.setQueryData(["reservations"], data);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
 
 async function renderView(data: ReservationsResponse = reservations) {
   const view = renderLive(<ReservationsView />, {
@@ -104,5 +138,77 @@ describe("ReservationsView", () => {
       "/api/reservations",
       expect.objectContaining({ method: "POST" }),
     );
+  });
+
+  it("keeps the focus on what the operator is doing with the form", async () => {
+    const view = await renderView();
+    const open = () => screen.getByRole("button", { name: "New reservation" });
+    expect(document.body).toHaveFocus();
+
+    await click("New reservation");
+    expect(screen.getByRole("textbox", { name: "Label" })).toHaveFocus();
+    await click("Cancel");
+    expect(open()).toHaveFocus();
+
+    const placed = { ...reservations.manual[0], id: 4, label: "bench" };
+    answer("POST", 201, { reservation: placed, evicted: [] });
+    await click("New reservation");
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "GiB to reserve on gpu:0" }),
+      { target: { value: "2" } },
+    );
+    await click("Reserve");
+    expect(open()).toHaveFocus();
+    view.unmount();
+  });
+
+  it("moves the focus to the list when a reservation is removed", async () => {
+    const view = await renderView();
+    answer("DELETE", 204, null);
+    await click("Remove reservation train");
+    await setReservations(view, { ...reservations, manual: [] });
+    expect(
+      screen.getByRole("group", { name: "Manual reservations" }),
+    ).toHaveFocus();
+  });
+
+  it("says what was placed until it is removed again", async () => {
+    const view = await renderView();
+    const placed = { id: 4, created_at_ms: 0, devices: { "gpu:0": 2 * GIB } };
+    answer("POST", 201, { reservation: placed, evicted: ["qwen"] });
+    await click("New reservation");
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "GiB to reserve on gpu:0" }),
+      { target: { value: "2" } },
+    );
+    await click("Reserve");
+    await setReservations(view, {
+      ...reservations,
+      manual: [...reservations.manual, placed],
+    });
+    const text = "Reserved #4; stopping qwen.";
+    expect(screen.getByText(text)).toBeInTheDocument();
+
+    await setReservations(view, reservations);
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+  });
+
+  it("ties a problem to the field that has it", async () => {
+    await renderView();
+    await click("New reservation");
+    const amount = screen.getByRole("textbox", {
+      name: "GiB to reserve on gpu:0",
+    });
+    expect(amount).toBeValid();
+    for (const [value, problem] of [
+      ["", "Enter an amount for at least one device."],
+      ["x", "The amount for gpu:0 must be a positive number of GiB."],
+      ["25", "The amount for gpu:0 is more than the device holds."],
+    ] as const) {
+      fireEvent.change(amount, { target: { value } });
+      await click("Reserve");
+      expect(amount).toBeInvalid();
+      expect(amount).toHaveAccessibleDescription(problem);
+    }
   });
 });
