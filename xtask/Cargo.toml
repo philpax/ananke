@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 ananke-config = { path = "../crates/config" }
+anankectl = { path = "../anankectl" }
 ananke-config-schema.workspace = true
 clap.workspace = true
 toml_edit.workspace = true

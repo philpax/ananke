@@ -61,7 +61,7 @@ fn read_pages(dir: &Path, pages: &mut Vec<docs::Page>) -> Result<(), String> {
     Ok(())
 }
 
-fn repo_root() -> Result<PathBuf, Box<dyn std::error::Error>> {
+pub fn repo_root() -> Result<PathBuf, Box<dyn std::error::Error>> {
     let metadata = cargo_metadata::MetadataCommand::new()
         .no_deps()
         .exec()

@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 
 mod gen_api_docs;
 mod gen_api_types;
+mod gen_cli_docs;
 mod gen_config;
 mod release;
 mod subset_fonts;
@@ -25,10 +26,12 @@ struct Cli {
 enum Command {
     /// Bump the workspace version, commit the change, and create a v-tag locally.
     Release(release::Args),
-    /// Generate `docs/api.md` from the OpenAPI spec.
+    /// Generate `docs/reference/api.md` from the OpenAPI spec.
     GenApiDocs(gen_api_docs::GenApiDocsArgs),
     /// Generate `frontend/src/api/types.ts` from the OpenAPI spec.
     GenApiTypes(gen_api_types::GenApiTypesArgs),
+    /// Generate `docs/reference/anankectl.md` from the CLI's definition.
+    GenCliDocs(gen_cli_docs::GenCliDocsArgs),
     /// Generate the config field tables under `docs/` and
     /// `nix/config-options.nix` from the config wire format.
     GenConfig(gen_config::GenConfigArgs),
@@ -42,6 +45,7 @@ fn main() -> ExitCode {
         Command::Release(args) => release::run(args).map_err(Into::into),
         Command::GenApiDocs(args) => gen_api_docs::run(args).map_err(Into::into),
         Command::GenApiTypes(args) => gen_api_types::run(args).map_err(Into::into),
+        Command::GenCliDocs(args) => gen_cli_docs::run(args),
         Command::GenConfig(args) => gen_config::run(args),
         Command::SubsetFonts(args) => subset_fonts::run(args).map_err(Into::into),
     };

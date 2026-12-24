@@ -83,6 +83,9 @@ jobs:
           ANANKE_SKIP_FRONTEND_BUILD: "1"
         run: cargo xtask gen-api-docs --check
 
+      - name: Docs check (anankectl)
+        run: cargo xtask gen-cli-docs --check
+
       # Regenerating the frontend's wire types needs both toolchains, and this
       # job is the one that already builds the daemon the spec is dumped from.
       - name: Setup Node.js

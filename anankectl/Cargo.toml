@@ -3,10 +3,6 @@ name = "anankectl"
 version.workspace = true
 edition.workspace = true
 
-[[bin]]
-name = "anankectl"
-path = "src/main.rs"
-
 [dependencies]
 ananke-api.workspace = true
 ananke-config.workspace = true

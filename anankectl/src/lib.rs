@@ -1,12 +1,20 @@
+//! The `anankectl` command line. It is a library so that `cargo xtask
+//! gen-cli-docs` can render the command reference from [`command`].
+
 use std::process::ExitCode;
 
 use ananke_api::internal::log_line::LogStream;
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 
 mod client;
 mod commands;
 mod config;
 mod output;
+
+/// The definition of the command line.
+pub fn command() -> clap::Command {
+    Cli::command()
+}
 
 #[derive(Parser)]
 #[command(name = "anankectl", version)]
@@ -154,7 +162,7 @@ enum Command {
     Chat {
         /// Model (service) name. Omit to pick interactively from enabled services.
         model: Option<String>,
-        /// User prompt.
+        /// User prompt. Omit for an interactive session.
         #[arg(trailing_var_arg = true)]
         prompt: Vec<String>,
         /// System prompt.
@@ -163,8 +171,9 @@ enum Command {
     },
 }
 
+/// Parse the process's arguments and run the command they name.
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
-async fn main() -> ExitCode {
+pub async fn run() -> ExitCode {
     let cli = Cli::parse();
     let endpoint = match config::resolve_endpoint(cli.endpoint) {
         Ok(e) => e,
