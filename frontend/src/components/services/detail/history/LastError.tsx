@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import type { ServiceDetail } from "../../../../api/client.ts";
 import { formatTimestamp, relativeTime } from "../../../../util.ts";
 import { cn } from "../../../ui/cn.ts";
+import { useSteppedNow } from "../../../ui/form/useTimeRange.ts";
 import { Icon } from "../../../ui/icon/Icon.tsx";
 import { needsAttention } from "../../../ui/status/stateTone.ts";
 import { toneBox } from "../../../ui/tone.ts";
@@ -17,6 +18,7 @@ import { problemHeading, problemTone } from "./problems.ts";
 export function LastError({ detail }: { readonly detail: ServiceDetail }) {
   const { t } = useTranslation();
   const headingId = useId();
+  const now = useSteppedNow(1_000);
   const error = detail.last_error;
   const tone = problemTone(detail);
   return (
@@ -37,7 +39,7 @@ export function LastError({ detail }: { readonly detail: ServiceDetail }) {
               className="font-mono text-xs text-soft tabular-nums"
             >
               {t("serviceDetail.failedAt", {
-                ago: relativeTime(error.at_ms),
+                ago: relativeTime(error.at_ms, now),
                 time: formatTimestamp(error.at_ms),
               })}
             </time>

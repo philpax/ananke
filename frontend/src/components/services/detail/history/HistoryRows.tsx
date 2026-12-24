@@ -6,6 +6,7 @@
 import { useTranslation } from "react-i18next";
 
 import { formatTimestamp, relativeTime } from "../../../../util.ts";
+import { useSteppedNow } from "../../../ui/form/useTimeRange.ts";
 import { ColumnHeader } from "../../../ui/layout/ColumnHeader.tsx";
 
 export type HistoryRow = {
@@ -20,6 +21,7 @@ export function HistoryRows({
   readonly rows: readonly HistoryRow[];
 }) {
   const { t } = useTranslation();
+  const now = useSteppedNow(1_000);
   return (
     <div className="flex min-h-0 flex-1 flex-col @min-activity-cols/activity:grid @min-activity-cols/activity:grid-cols-[5.5rem_auto_minmax(0,1fr)] @min-activity-cols/activity:grid-rows-[auto_minmax(0,1fr)]">
       <ColumnHeader className="col-span-full hidden grid-cols-subgrid bg-panel-head @min-activity-cols/activity:grid">
@@ -38,7 +40,7 @@ export function HistoryRows({
               title={formatTimestamp(row.atMs)}
               className="shrink-0 font-mono text-xs text-muted tabular-nums"
             >
-              {relativeTime(row.atMs)}
+              {relativeTime(row.atMs, now)}
             </time>
             <span className="shrink-0 text-xs text-muted">{row.type}</span>
             <span className="min-w-0 basis-full wrap-anywhere text-body @min-activity-cols/activity:basis-auto">
