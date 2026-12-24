@@ -11,7 +11,7 @@ llama-server --version
 
 ## Install ananke
 
-Download the archive for your machine from the [releases page](https://github.com/philpax/ananke/releases), and unpack it. It holds two programs: `ananke`, the daemon, and `anankectl`, which controls it. Put both on your `PATH`:
+On the [releases page](https://github.com/philpax/ananke/releases), download the archive whose name ends in `x86_64-unknown-linux-gnu.zip`, or `aarch64-unknown-linux-gnu.zip` for an ARM machine. The `musl` archive does not work here, because it cannot detect GPUs. The archive holds two programs: `ananke`, the daemon, and `anankectl`, which controls it. Put both on your `PATH`:
 
 ```bash
 unzip ananke-*.zip
@@ -101,6 +101,6 @@ Press Ctrl-C in the first terminal to stop the daemon. It stops its services bef
 
 ## Where to go next
 
-- Add another `[[service]]` with its own name and port. When two models do not fit together, ananke unloads one to make room for the other. [Eviction, priorities, and lifecycles](../explanation/eviction.md) explains how it chooses.
+- Add another `[[service]]` with its own name and port, and restart the daemon. Until then, a service that is already running [can become unreachable](../reference/configuration.md#reloading). When two models do not fit together, ananke unloads one to make room for the other. [Eviction, priorities, and lifecycles](../explanation/eviction.md) explains how it chooses.
 - [Service settings](../reference/services.md) and [`llama-cpp` settings](../reference/llama-cpp.md) list everything a service can set.
 - [Diagnose a failed start](../how-to/failed-start.md) helps when a model does not load.

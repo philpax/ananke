@@ -12,7 +12,7 @@ You do not have to tell it how big a GGUF model is. It reads the file, works out
 
 You need Linux, the NVIDIA driver, and `llama-server` from [llama.cpp](https://github.com/ggml-org/llama.cpp) on your `PATH`. Without the driver, ananke only uses the CPU.
 
-Download a binary from the [releases page](https://github.com/philpax/ananke/releases), and put `ananke` and `anankectl` on your `PATH`. On NixOS, [use the flake's module](docs/how-to/nixos.md).
+Download a `gnu` archive from the [releases page](https://github.com/philpax/ananke/releases), as the `musl` one cannot detect GPUs, and put `ananke` and `anankectl` on your `PATH`. On NixOS, [use the flake's module](docs/how-to/nixos.md).
 
 ### Building from source
 
