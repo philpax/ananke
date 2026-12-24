@@ -116,6 +116,41 @@ migrate_from = "a"
     }
 
     #[test]
+    fn migrate_from_belongs_to_the_service_that_sets_it() {
+        let mut cfg = parse(
+            r#"
+[[service]]
+name = "base"
+template = "llama-cpp"
+model = "/m/x.gguf"
+port = 12000
+migrate_from = "old-base"
+
+[[service]]
+name = "child"
+extends = "base"
+template = "llama-cpp"
+port = 12001
+migrate_from = "old-child"
+
+[[service]]
+name = "plain"
+extends = "base"
+template = "llama-cpp"
+port = 12002
+"#,
+        );
+        resolve_inheritance(&mut cfg).unwrap();
+        let migrations = resolve_migrations(&mut cfg).unwrap();
+        let mut renames: Vec<_> = migrations
+            .iter()
+            .map(|m| (m.old_name.as_str(), m.new_name.as_str()))
+            .collect();
+        renames.sort();
+        assert_eq!(renames, [("old-base", "base"), ("old-child", "child")]);
+    }
+
+    #[test]
     fn migrate_from_missing_source_is_warning_not_error() {
         let mut cfg = parse(
             r#"
