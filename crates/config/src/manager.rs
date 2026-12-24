@@ -31,8 +31,9 @@ pub struct ConfigManager {
     renames: Mutex<Renames>,
     /// See [`Self::hold_port`].
     running_ports: RunningPorts,
-    /// Held for the whole of a reload. The next config is worked out from the
-    /// one in force, so two reloads at once could assign one port twice.
+    /// Held from before a new config is checked until it is in force, so that
+    /// what comes into force is what was checked, against the config that it
+    /// replaces.
     reloading: Mutex<()>,
     fs: Arc<dyn ananke_fs::Fs>,
 }
@@ -240,6 +241,7 @@ impl ConfigManager {
         new_toml: String,
         if_match: ConfigHash,
     ) -> Result<(), ApplyError> {
+        let _reloading = self.reloading.lock();
         {
             let (current_raw, current_hash) = self.raw();
             if current_hash != if_match {
@@ -252,10 +254,12 @@ impl ConfigManager {
             }
         }
 
-        self.validate(&new_toml).map_err(ApplyError::Invalid)?;
+        let loaded = self
+            .load(&new_toml)
+            .map_err(|e| ApplyError::Invalid(validation_errors(&e)))?;
         persist_atomically(self.fs.as_ref(), &self.path, &new_toml)
             .map_err(ApplyError::PersistFailed)?;
-        self.reload_from_disk();
+        self.install(new_toml, loaded);
         Ok(())
     }
 
@@ -275,15 +279,20 @@ impl ConfigManager {
                 return;
             }
         }
-        let live = self.live_ports();
-        let loaded = reload_config_with_fs(&self.path, self.fs.as_ref(), &raw, live);
-        let (effective, migrations) = match loaded {
-            Ok(v) => v,
-            Err(e) => {
-                warn!(error = %e, "config reload: validate failed; keeping live config");
-                return;
-            }
-        };
+        match self.load(&raw) {
+            Ok(loaded) => self.install(raw, loaded),
+            Err(e) => warn!(error = %e, "config reload: validate failed; keeping live config"),
+        }
+    }
+
+    /// Load `raw` as the config that comes after the one in force.
+    fn load(&self, raw: &str) -> Result<(EffectiveConfig, Vec<Migration>), ExpectedError> {
+        reload_config_with_fs(&self.path, self.fs.as_ref(), raw, self.live_ports())
+    }
+
+    /// Put a config in force that [`Self::load`] made of `raw`. The caller holds
+    /// `reloading` for both.
+    fn install(&self, raw: String, (effective, migrations): (EffectiveConfig, Vec<Migration>)) {
         let previous = self.effective.load_full();
         let changed = diff_services(&previous, &effective);
         *self.raw.write() = raw;
@@ -470,12 +479,16 @@ fn validate_toml(
     // directly so we don't need a sibling tempfile.
     match reload_config_with_fs(path, fs, content, live) {
         Ok(_) => Ok(()),
-        Err(e) => Err(vec![ValidationError {
-            line: 0,
-            column: 0,
-            message: e.to_string(),
-        }]),
+        Err(e) => Err(validation_errors(&e)),
     }
+}
+
+fn validation_errors(e: &ExpectedError) -> Vec<ValidationError> {
+    vec![ValidationError {
+        line: 0,
+        column: 0,
+        message: e.to_string(),
+    }]
 }
 
 fn diff_services(old: &EffectiveConfig, new: &EffectiveConfig) -> Vec<smol_str::SmolStr> {

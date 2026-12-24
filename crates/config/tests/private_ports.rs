@@ -1,13 +1,15 @@
 //! Which private port each service gets as the config changes.
 
 use std::{
+    io,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use ananke_config::manager::{ApplyError, ConfigManager};
 use ananke_events::EventBus;
-use ananke_fs::{Fs, InMemoryFs};
+use ananke_fs::{Fs, InMemoryFs, SeekRead};
+use parking_lot::Mutex;
 use pretty_assertions::assert_eq;
 
 const FIRST: u16 = 50_000;
@@ -195,4 +197,91 @@ async fn validation_answers_for_the_live_config_and_changes_nothing() {
     assert_eq!((manager.raw(), &*ports(&manager)), (before, "a0 b1"));
     reload(&manager, (0, 2), "a b d").await;
     assert_eq!(ports(&manager), "a0 b1 d2");
+}
+
+/// A filesystem that calls `on_model` whenever a model is about to be read,
+/// which is what takes a reload long enough for something else to happen.
+struct SlowModels {
+    files: InMemoryFs,
+    on_model: Mutex<Box<dyn FnMut() -> io::Result<()> + Send>>,
+}
+
+impl Fs for SlowModels {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.files.read(path)
+    }
+
+    fn open(&self, path: &Path) -> io::Result<Box<dyn SeekRead>> {
+        (self.on_model.lock())()?;
+        self.files.open(path)
+    }
+
+    fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.files.write(path, bytes)
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        self.files.rename(from, to)
+    }
+
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        self.files.remove_file(path)
+    }
+
+    fn exists(&self, path: &Path) -> bool {
+        self.files.exists(path)
+    }
+
+    fn writable(&self, path: &Path) -> bool {
+        self.files.writable(path)
+    }
+}
+
+/// As [`boot`], with one llama-cpp service besides `services`. The caller adds
+/// [`LLAMA_CPP`] to the configs that it applies.
+async fn boot_with_model(services: &str) -> (Arc<ConfigManager>, Arc<SlowModels>) {
+    let path = PathBuf::from("/cfg/ananke.toml");
+    let mut model = b"GGUF\x03\0\0\0".to_vec();
+    model.extend(0u64.to_le_bytes()); // Tensors.
+    model.extend(1u64.to_le_bytes()); // Metadata entries.
+    let string = |s: &str| [&(s.len() as u64).to_le_bytes()[..], s.as_bytes()].concat();
+    model.extend(string("general.architecture"));
+    model.extend(8u32.to_le_bytes()); // The value is a string.
+    model.extend(string("qwen3"));
+    let config = toml((0, 9), services) + LLAMA_CPP;
+    let fs = Arc::new(SlowModels {
+        files: InMemoryFs::new().with("/m.gguf", model).with(&path, config),
+        on_model: Mutex::new(Box::new(|| Ok(()))),
+    });
+    let manager = ConfigManager::open_with_fs(path, EventBus::new(), fs.clone());
+    (manager.await.unwrap(), fs)
+}
+
+const LLAMA_CPP: &str = "[[service]]\nname = \"z\"\nport = 12000\ntemplate = \"llama-cpp\"\n\
+    model = \"/m.gguf\"\ndevices.placement = \"cpu-only\"\n";
+
+/// What an edit is checked against can change while it is applied. If it is then
+/// no longer good, the caller has to hear about it, and the file stays.
+#[tokio::test]
+async fn an_edit_is_either_in_force_or_refused() {
+    let (manager, fs) = boot_with_model("a").await;
+    for good_reads in 0..3 {
+        let (before, hash) = manager.raw();
+        let mut left = good_reads;
+        *fs.on_model.lock() = Box::new(move || {
+            left -= 1;
+            if left < 0 {
+                return Err(io::Error::other("the model is being replaced"));
+            }
+            Ok(())
+        });
+        let edited = toml(
+            (0, 9),
+            &format!("a {}", ["b", "c", "d"][good_reads as usize]),
+        );
+        let result = manager.apply(edited + LLAMA_CPP, hash).await;
+        let on_disk = fs.files.read_to_string(manager.path()).unwrap();
+        assert_eq!(manager.raw().0, on_disk, "after {good_reads} good reads");
+        assert_eq!(result.is_ok(), on_disk != before, "{result:?}");
+    }
 }
