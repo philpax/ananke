@@ -298,6 +298,12 @@ impl SupervisorHandle {
         }
     }
 
+    /// Whether the supervisor's task is over, however it ended. Whatever its
+    /// state or a pledge still says about the service is out of date then.
+    pub fn has_ended(&self) -> bool {
+        self.tx.is_closed()
+    }
+
     /// Non-blocking full snapshot of the supervisor's state, pid, and run_id.
     /// Always succeeds — the data lives in an always-present mirror cell,
     /// not in the supervisor task's local variables.

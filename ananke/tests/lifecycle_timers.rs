@@ -20,6 +20,7 @@ use ananke::{
     },
 };
 use ananke_api::{
+    events::Event,
     reservations::CreateReservationRequest,
     services::detail::{ReturnWait, ServiceDetail},
 };
@@ -299,6 +300,8 @@ async fn visitor_making_room() -> (TestHarness, Vec<Arc<SupervisorHandle>>, Infl
     let mut visitor = sized("visitor", 11, 70);
     visitor.lifecycle = Lifecycle::OnDemand;
     visitor.idle_timeout_ms = Some(600_000);
+    // For a process that a test makes ignore the signal to stop.
+    visitor.stop_grace_ms = 200_000;
     let services = vec![
         sized("low", 3, 40),
         sized("busy", 6, 50),
@@ -477,6 +480,87 @@ async fn removing_a_loaded_on_demand_service_counts_too() {
         common::reload(&h, services, &changed);
         assert_about(until_loaded(resident, true).await, 5 * MINUTE);
         assert!(h.state.registry.get("visitor").is_none());
+        h.cleanup().await;
+    }
+}
+
+/// A reload takes a removed service out of the registry at once. It keeps its
+/// memory until it has stopped, which can take longer than the whole wait, whether
+/// it is loaded or still making room.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_removed_service_counts_until_it_has_stopped() {
+    for (loaded, renamed) in [(false, false), (false, true), (true, false), (true, true)] {
+        let case = format!("loaded: {loaded}, renamed: {renamed}");
+        let (h, handles, answering) = visitor_making_room().await;
+        let [small, visitor] = [2, 3].map(|i| &handles[i]);
+        set_return_delay(&h, MINUTE);
+        h.process_spawner.set_ignore_sigterm(loaded);
+        let mut answering = Some(answering);
+        let asked = asked_for(visitor);
+        until_loaded(small, false).await;
+        if loaded {
+            answering = None;
+            assert!(matches!(asked.await.unwrap(), EnsureOutcome::Ready { .. }));
+            h.process_spawner.set_ignore_sigterm(false);
+        }
+        // Its start counts as well, so let more than the wait pass since then.
+        sleep(2 * MINUTE).await;
+        assert_eq!(visitor.peek_state().is_active(), loaded, "{case}");
+
+        let mut services = h.state.config.effective().services.clone();
+        let mut changed = vec!["visitor"];
+        if renamed {
+            services[3].name = "guest".into();
+            changed.insert(0, "guest");
+        } else {
+            services.pop();
+        }
+        common::reload(&h, services, &changed);
+        sleep(3 * MINUTE).await;
+        let holds_memory = || h.state.allocations.lock().contains_key("visitor");
+        assert!(h.state.registry.get("visitor").is_none(), "{case}");
+        assert!(holds_memory(), "the premise of this test; {case}");
+        assert!(!small.peek_state().is_active(), "{case}");
+        let waits = return_wait(&h, "small").await;
+        assert_eq!(waits, Some(ReturnWait::OnDemandLoaded), "{case}");
+
+        drop(answering);
+        wait_until("the removed service to stop", || !holds_memory()).await;
+        assert_about(until_loaded(small, true).await, MINUTE);
+        h.cleanup().await;
+    }
+}
+
+/// Nobody is left to release such a pledge, so it would keep them away for good.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_pledge_without_a_supervisor_does_not_count() {
+    for removed in [false, true] {
+        let mut services = resident_and_visitor();
+        services[1].placement_override = [(DeviceSlot::Cpu, 100)].into();
+        let (h, handles) = harness(services).await;
+        let [resident, visitor] = [&handles[0], &handles[1]];
+        request(visitor).await;
+        resident.begin_drain(DrainReason::UserKilled).await;
+        visitor.shutdown().await;
+        // As if it had ended without giving its memory back.
+        let pledge = [(DeviceSlot::Cpu, 100)].into();
+        h.state.allocations.lock().insert("visitor".into(), pledge);
+        h.state.events.publish(Event::AllocationChanged {
+            service: "visitor".into(),
+            reservations: [("cpu".to_string(), 100 << 20)].into(),
+            at_ms: 0,
+        });
+        sleep(Duration::from_secs(1)).await;
+        if removed {
+            let mut services = h.state.config.effective().services.clone();
+            services.pop();
+            common::reload(&h, services, &["visitor"]);
+        }
+        assert_about(
+            until_loaded(resident, true).await,
+            5 * MINUTE - Duration::from_secs(1),
+        );
+        assert!(h.state.allocations.lock().contains_key("visitor"));
         h.cleanup().await;
     }
 }

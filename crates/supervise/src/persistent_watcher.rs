@@ -18,7 +18,8 @@
 //! nothing is brought back: whoever was using that model may well return to it,
 //! and should not find its memory taken. A start holds its memory from the moment
 //! it claims it, which can be minutes before it is loaded, if a service that it
-//! displaces has requests to finish.
+//! displaces has requests to finish. A service that a config reload removes holds
+//! it until it has stopped.
 //!
 //! Only this loop waits. The start at boot or on a config reload, a request, and
 //! an operator's start do not go through it. Nor does it call off a start of its
@@ -31,11 +32,7 @@
 //! Starting/Running, so racing it against a user-driven
 //! `/v1/chat/completions` causes no harm.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use ananke_allocator::AllocationTable;
 use ananke_api::{events::Event, services::detail::ReturnWait};
@@ -49,7 +46,7 @@ use tokio::{
 };
 use tracing::debug;
 
-use crate::{registry::SupervisorRegistry, state::ServiceState};
+use crate::{handle::SupervisorHandle, registry::SupervisorRegistry, state::ServiceState};
 
 const TICK: Duration = Duration::from_secs(5);
 
@@ -80,8 +77,8 @@ pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<b
     let mut events = deps.events.subscribe();
     let mut lifecycles = Lifecycles::default();
     lifecycles.learn(&deps.config.effective());
-    // The on-demand services that have pledged memory, to tell when one stops.
-    let mut pledged = on_demand_pledges(&deps, &lifecycles);
+    let mut pledged = Pledged::default();
+    pledged.catch_up(&deps, &lifecycles);
     // When an on-demand service last gave up its memory. `None` until one has,
     // so that nothing waits after the daemon starts.
     let mut last_unload: Option<Unload> = None;
@@ -120,9 +117,9 @@ pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<b
                         if lifecycles.is_on_demand(&service) =>
                     {
                         if reservations.is_empty() {
-                            pledged.remove(&service)
+                            pledged.0.remove(&service).is_some()
                         } else {
-                            pledged.insert(service);
+                            pledged.add(&deps, service);
                             false
                         }
                     }
@@ -130,7 +127,7 @@ pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<b
                     // Waiting for too long does less harm than not waiting.
                     Err(RecvError::Lagged(_)) => {
                         lifecycles.learn(&deps.config.effective());
-                        pledged = on_demand_pledges(&deps, &lifecycles);
+                        pledged.catch_up(&deps, &lifecycles);
                         true
                     }
                     Err(RecvError::Closed) => return,
@@ -138,10 +135,10 @@ pub async fn run_loop(deps: PersistentWatchDeps, mut shutdown: watch::Receiver<b
                 if unloaded {
                     last_unload = Some(Unload::now());
                 }
-                *deps.hold.0.lock() = return_wait(&deps, &lifecycles, last_unload);
+                *deps.hold.0.lock() = return_wait(&deps, &lifecycles, &pledged, last_unload);
             }
             _ = tick.tick() => {
-                let wait = return_wait(&deps, &lifecycles, last_unload);
+                let wait = return_wait(&deps, &lifecycles, &pledged, last_unload);
                 *deps.hold.0.lock() = wait;
                 if wait.is_none() {
                     re_ensure_persistent(&deps.registry, &deps.config.effective());
@@ -172,9 +169,10 @@ impl Unload {
 fn return_wait(
     deps: &PersistentWatchDeps,
     lifecycles: &Lifecycles,
+    pledged: &Pledged,
     last_unload: Option<Unload>,
 ) -> Option<ReturnWait> {
-    if any_on_demand_holds_memory(deps, lifecycles) {
+    if any_on_demand_holds_memory(deps, lifecycles, pledged) {
         return Some(ReturnWait::OnDemandLoaded);
     }
     let delay_ms = deps.config.effective().daemon.persistent_return_delay_ms;
@@ -214,25 +212,53 @@ fn is_on_demand_unload(event: &Event, lifecycles: &Lifecycles) -> bool {
     }
 }
 
+/// The on-demand services that have pledged memory, to tell when one gives it up.
+/// Each has its supervisor, because a config reload takes a removed service out of
+/// the registry before it has stopped.
+#[derive(Default)]
+struct Pledged(BTreeMap<SmolStr, Arc<SupervisorHandle>>);
+
+impl Pledged {
+    /// Add a service that has pledged memory. One that is no longer in the
+    /// registry stays as it is.
+    fn add(&mut self, deps: &PersistentWatchDeps, name: SmolStr) {
+        if let Some(handle) = deps.registry.get(&name) {
+            self.0.insert(name, handle);
+        }
+    }
+
+    /// Make up for events that were missed. The table also has the manual
+    /// reservations, which belong to no service.
+    fn catch_up(&mut self, deps: &PersistentWatchDeps, lifecycles: &Lifecycles) {
+        let table = deps.allocations.lock().clone();
+        self.0.retain(|name, _| table.contains_key(name));
+        for name in table.into_keys() {
+            if lifecycles.is_on_demand(&name) {
+                self.add(deps, name);
+            }
+        }
+    }
+}
+
 /// Whether an on-demand service is loaded, or has claimed the memory to be. The
 /// state alone does not tell: one that has reserved nothing is loaded without a
 /// pledge, and one that is making room is idle with one.
-fn any_on_demand_holds_memory(deps: &PersistentWatchDeps, lifecycles: &Lifecycles) -> bool {
+///
+/// A pledge counts only while there is a supervisor to release it, or one that
+/// was left behind would keep persistent services away for good.
+fn any_on_demand_holds_memory(
+    deps: &PersistentWatchDeps,
+    lifecycles: &Lifecycles,
+    pledged: &Pledged,
+) -> bool {
     let table = deps.allocations.lock();
-    deps.registry.all().into_iter().any(|(name, handle)| {
-        lifecycles.is_on_demand(&name)
-            && (handle.peek_state().is_active() || table.contains_key(&name))
+    let registered = deps.registry.all();
+    let registered = registered.iter().map(|(name, handle)| (name, handle));
+    registered.chain(&pledged.0).any(|(name, handle)| {
+        lifecycles.is_on_demand(name)
+            && !handle.has_ended()
+            && (handle.peek_state().is_active() || table.contains_key(name))
     })
-}
-
-/// The on-demand services with a pledge. The table also has the manual
-/// reservations, which belong to no service.
-fn on_demand_pledges(deps: &PersistentWatchDeps, lifecycles: &Lifecycles) -> BTreeSet<SmolStr> {
-    let table = deps.allocations.lock();
-    let names = table
-        .keys()
-        .filter(|name| deps.registry.get(name).is_some() && lifecycles.is_on_demand(name));
-    names.cloned().collect()
 }
 
 fn re_ensure_persistent(registry: &SupervisorRegistry, effective: &EffectiveConfig) {
