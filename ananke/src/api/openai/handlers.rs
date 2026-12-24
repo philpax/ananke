@@ -120,14 +120,18 @@ pub async fn list_models(State(state): State<AppState>) -> Response {
         if !svc.openai_compat {
             continue;
         }
-        // A service without a supervisor has just been added by a reload, and
-        // will be idle once it has one. It is listed meanwhile, so that an
-        // alias that moves to it does not disappear for the time in between.
-        let service_state = state.registry.get(&svc.name).map(|h| h.peek_state());
-        if !matches!(
-            service_state,
-            None | Some(ServiceState::Idle | ServiceState::Starting | ServiceState::Running)
-        ) {
+        let available = match state.registry.get(&svc.name) {
+            Some(handle) => matches!(
+                handle.peek_state(),
+                ServiceState::Idle | ServiceState::Starting | ServiceState::Running
+            ),
+            // A reload has just added the service. Once it has a supervisor it
+            // will be idle, or disabled if the operator disabled it before. An
+            // idle one is listed already, so that an alias that moves to it
+            // does not disappear for the time in between.
+            None => !route::starts_disabled(&state.db, &svc.name).await,
+        };
+        if !available {
             continue;
         }
         // Routing does not read `listed`: a request that names an unlisted
@@ -249,7 +253,7 @@ async fn forward_json_post(
     // From here on, `model` is the name the client used, which errors and
     // metrics report, and `svc.name` is the service behind it.
     let eff = state.config.effective();
-    let Route { target, handle } = match route::resolve(&eff, &state.registry, path, &model) {
+    let Route { target, handle } = match route::resolve(&eff, &state, path, &model).await {
         Ok(route) => route,
         Err(error) => return error.into_response(),
     };

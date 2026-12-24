@@ -10,9 +10,12 @@ use ananke::{
     config::{AliasConfig, EffectiveConfig, ServiceConfig},
 };
 use ananke_api::{events::Event, shared::Modality};
-use ananke_config::validate::{
-    ContextLimits, OpenAiProxyConfig,
-    test_fixtures::{expect_command, minimal_command_service},
+use ananke_config::{
+    Migration,
+    validate::{
+        ContextLimits, OpenAiProxyConfig,
+        test_fixtures::{expect_command, minimal_command_service},
+    },
 };
 use axum::{
     body::{Body, to_bytes},
@@ -376,6 +379,49 @@ async fn an_alias_survives_the_replacement_of_its_service() {
     let sent = forwarded(&h, CHAT, json!({"model": "agent"})).await;
     assert_eq!(sent["model"], "new");
     assert_eq!(listed_ids(&h).await, ["new", "agent"]);
+    h.cleanup().await;
+}
+
+/// One reload renames a disabled service, keeps its old name as an alias, and
+/// removes a service that is slow to stop. The new name has no supervisor until
+/// that one is gone, but it will be disabled as well, so it is not offered as a
+/// model that will soon be ready.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_disabled_service_stays_disabled_while_a_reload_renames_it() {
+    let mut slow = minimal_llama_service("slow", 0);
+    slow.stop_grace_ms = 20_000;
+    let h = build_harness(vec![llama_with("old", vec![]), slow]).await;
+    h.process_spawner.set_ignore_sigterm(true);
+    forwarded(&h, CHAT, json!({"model": "slow"})).await;
+    h.supervisors[0].disable().await;
+    assert_eq!(listed_ids(&h).await, ["slow"]);
+
+    h.state.config.requeue_renames(vec![Migration {
+        old_name: "old".into(),
+        new_name: "new".into(),
+    }]);
+    let renamed = llama_with("new", vec![alias("old", json!({}))]);
+    common::reload(&h, vec![renamed], &["new", "old", "slow"]);
+    let set_up = || h.state.registry.get("new").is_some();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!set_up(), "the premise of this test");
+
+    for drained in [false, true] {
+        if drained {
+            common::wait_until("the reload", set_up).await;
+        }
+        assert_eq!(listed_ids(&h).await, [""; 0], "drained: {drained}");
+        for path in [CHAT, "/tokenize"] {
+            for name in ["old", "new"] {
+                let (status, body) = post(&h, path, json!({"model": name})).await;
+                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+                let error = &body["error"];
+                assert_eq!(error["code"], "service_disabled", "drained: {drained}");
+                let message = format!("model `{name}` is disabled: service disabled");
+                assert_eq!(error["message"], message, "drained: {drained}");
+            }
+        }
+    }
     h.cleanup().await;
 }
 

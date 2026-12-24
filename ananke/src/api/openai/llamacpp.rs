@@ -152,7 +152,7 @@ async fn passthrough(State(state): State<AppState>, req: Request<Body>) -> Respo
         Err(e) => return errors::bad_request(format!("read request body: {e}")),
     };
 
-    let target = match select_target(&state, &path_and_query, &body_bytes) {
+    let target = match select_target(&state, &path_and_query, &body_bytes).await {
         Ok(t) => t,
         Err(code) => return code.into_response(),
     };
@@ -273,7 +273,7 @@ fn remove_hop_by_hop_headers(headers: &mut HeaderMap) {
 /// llama-cpp service when exactly one is configured. Every other case is an
 /// error that names the fix. Carries [`ApiErrorCode`] rather than a rendered
 /// `Response` so the happy path stays cheap to return.
-fn select_target(
+async fn select_target(
     state: &AppState,
     endpoint: &str,
     body_bytes: &[u8],
@@ -283,7 +283,7 @@ fn select_target(
         Some(model) => model,
         None => sole_llama_cpp_service(&eff)?.to_string(),
     };
-    let Route { target, handle } = route::resolve(&eff, &state.registry, endpoint, &model)?;
+    let Route { target, handle } = route::resolve(&eff, state, endpoint, &model).await?;
     let svc = target.service;
     if svc.template() != Template::LlamaCpp {
         let error = ApiErrorCode::InvalidRequest {

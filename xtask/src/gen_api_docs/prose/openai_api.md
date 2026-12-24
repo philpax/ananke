@@ -23,7 +23,7 @@ The OpenAI-compatible API (`/v1/*`) is the primary inference surface. Ananke act
 
 ### Model listing
 
-`GET /v1/models` lists each service on this API under its name, and under each of its aliases, while the service is idle, starting, or running. A service or an alias whose config sets `listed = false` is left out, and neither setting affects the other. Requests that use an unlisted name are still routed, with the same errors as for a listed one. A service that a config reload has just added is listed before it is set up, and a request for it can be answered with `service_not_ready` until then.
+`GET /v1/models` lists each service on this API under its name, and under each of its aliases, while the service is idle, starting, or running. A service or an alias whose config sets `listed = false` is left out, and neither setting affects the other. Requests that use an unlisted name are still routed, with the same errors as for a listed one. A service that a config reload has just added is listed before it is set up, unless the operator has disabled it, and a request for it can be answered with `service_not_ready` until then.
 
 An entry has some fields that the OpenAI API does not define, and each is left out when it has nothing to say: `modality` for a chat model, `max_input_tokens` and `max_tokens` for a service that does not declare them, and `ananke_metadata` for a service without metadata.
 
