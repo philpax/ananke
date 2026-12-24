@@ -347,6 +347,10 @@ mod tests {
         fn is_draining(&self) -> bool {
             false
         }
+
+        fn handed_over_mb(&self, _slot: &DeviceSlot) -> u64 {
+            0
+        }
     }
 
     /// Strict numeric priority always wins: an on-demand requester at

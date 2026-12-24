@@ -96,6 +96,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - A service using `extends` can override its parent's `modality` and `tracking`, and can set `migrate_from`. The child's value was dropped. If services that use `extends` name each other in `migrate_from`, the config now fails with a cycle error, as it already did for other services.
 - Chained `migrate_from` renames at startup, such as `chat` to `chat-old` and `chat-new` to `chat` in one edit, move each service's history to its new name, provided that `chat-old` has no history yet. They were applied in the wrong order, which gave one history to the wrong service and dropped the other. If `chat-old` has a history already, as in a second promotion, every name keeps the history that it has. A `migrate_from` that matches no service logs a warning.
 - A type error or unknown key in a `[[service]]` names the service, rather than pointing at the first service in the file.
+- Starting a service while it, or another one, is stopping no longer goes wrong. A service that was stopped, disabled, or evicted while still starting could not be used again until the daemon restarted. A start or restart right after a stop could fail with "weights do not fit" on an empty GPU. A service removed from the config and added back, or renamed, could lose its port until the daemon restarted. A service that evicts others now reserves their memory before they stop, so nothing else can be started in it meanwhile.
 
 ### Notes
 
