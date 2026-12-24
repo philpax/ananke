@@ -32,13 +32,20 @@ export function shortDeviceName(name: string): string {
   return name.replace(/^NVIDIA\s+(?:GeForce\s+)?/, "").trim() || name;
 }
 
+/// A duration in the units it needs and no others: "1h", "1h30m", "1.5s".
+/// Fractions are only for less than a minute.
 export function formatDuration(ms: number): string {
   if (ms < 1) return "0ms";
   if (ms < 1000) return `${Math.round(ms)}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  const m = Math.floor(ms / 60_000);
-  const s = Math.round((ms % 60_000) / 1000);
-  return `${m}m${s}s`;
+  const tenths = Math.round(ms / 100) / 10;
+  if (tenths < 60) return `${tenths}s`;
+  const s = Math.round(ms / 1000);
+  const units = [
+    [Math.floor(s / 3600), "h"],
+    [Math.floor(s / 60) % 60, "m"],
+    [s % 60, "s"],
+  ] as const;
+  return units.map(([n, unit]) => (n > 0 ? `${n}${unit}` : "")).join("");
 }
 
 export function formatTimestamp(ms: number): string {

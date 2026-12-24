@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   HUE_BAND_BASE,
   HUE_BAND_SPAN,
+  formatDuration,
   hashHue,
   shortDeviceName,
 } from "./util.ts";
@@ -14,6 +15,25 @@ describe("shortDeviceName", () => {
 
   it("keeps a name with no known prefix", () => {
     expect(shortDeviceName("CPU")).toBe("CPU");
+  });
+});
+
+describe("formatDuration", () => {
+  it.each([
+    [0, "0ms"],
+    [250, "250ms"],
+    [1_500, "1.5s"],
+    [30_000, "30s"],
+    [59_990, "1m"],
+    [90_000, "1m30s"],
+    [119_900, "2m"],
+    [600_000, "10m"],
+    [3_600_000, "1h"],
+    [5_400_000, "1h30m"],
+    [3_601_000, "1h1s"],
+    [86_400_000, "24h"],
+  ])("shows %i ms as %s, without units that are zero", (ms, shown) => {
+    expect(formatDuration(ms)).toBe(shown);
   });
 });
 
