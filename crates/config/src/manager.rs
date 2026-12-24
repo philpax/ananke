@@ -9,7 +9,7 @@ use ananke_errors::ExpectedError;
 use ananke_events::EventBus;
 use arc_swap::ArcSwap;
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
-use parking_lot::{Mutex, RwLock};
+use parking_lot::RwLock;
 use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
@@ -25,7 +25,7 @@ pub struct ConfigManager {
     path: PathBuf,
     events: EventBus,
     _watcher: RwLock<Option<notify::RecommendedWatcher>>,
-    boot_migrations: Mutex<Option<Vec<Migration>>>,
+    migrations: RwLock<Vec<Migration>>,
     fs: Arc<dyn ananke_fs::Fs>,
 }
 
@@ -90,7 +90,7 @@ impl ConfigManager {
             path: path.clone(),
             events,
             _watcher: RwLock::new(None),
-            boot_migrations: Mutex::new(Some(migrations)),
+            migrations: RwLock::new(migrations),
             fs,
         });
         this.spawn_watcher();
@@ -107,7 +107,7 @@ impl ConfigManager {
             path: std::path::PathBuf::from("<in-memory>"),
             events,
             _watcher: RwLock::new(None),
-            boot_migrations: Mutex::new(Some(Vec::new())),
+            migrations: RwLock::new(Vec::new()),
             fs: Arc::new(ananke_fs::InMemoryFs::new()),
         })
     }
@@ -154,12 +154,10 @@ impl ConfigManager {
         validate_toml(self.fs.as_ref(), &self.path, toml)
     }
 
-    /// Take the migrations that were produced at boot. Returns them exactly
-    /// once; subsequent calls return an empty vec. This lets `daemon::run`
-    /// apply the initial migrations without `ConfigManager::open` needing to
-    /// return them directly.
-    pub fn take_boot_migrations(&self) -> Vec<Migration> {
-        self.boot_migrations.lock().take().unwrap_or_default()
+    /// The renames that the current config's `migrate_from` fields ask for,
+    /// whether or not they have been applied.
+    pub fn migrations(&self) -> Vec<Migration> {
+        self.migrations.read().clone()
     }
 
     /// Validate the new TOML, hash-check it against `if_match`, persist it
@@ -203,7 +201,8 @@ impl ConfigManager {
                 return;
             }
         }
-        let (effective, _migs) = match load_config_with_fs(&self.path, self.fs.as_ref(), &raw) {
+        let (effective, migrations) = match load_config_with_fs(&self.path, self.fs.as_ref(), &raw)
+        {
             Ok(v) => v,
             Err(e) => {
                 warn!(error = %e, "config reload: validate failed; keeping live config");
@@ -212,6 +211,7 @@ impl ConfigManager {
         };
         let changed = diff_services(&self.effective.load(), &effective);
         *self.raw.write() = raw;
+        *self.migrations.write() = migrations;
         self.effective.store(Arc::new(effective));
         info!(?changed, "config reloaded");
         self.events.publish(Event::ConfigReloaded {

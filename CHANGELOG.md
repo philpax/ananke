@@ -94,6 +94,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - `[defaults] start_queue_depth`, `[openai_api] enabled`, and `[openai_api] max_request_duration` take effect. They were documented and parsed, but nothing read them.
 - `[openai_api] allow_cors` defaults to `true`, as documented. It was off in a config without an `[openai_api]` section. Set `allow_cors = false` to keep blocking cross-origin browser access.
 - A service using `extends` can override its parent's `modality` and `tracking`. The child's value was dropped.
+- A service renamed with `migrate_from` while the daemon runs keeps its logs, metrics, and disabled state. Only a restart applied the rename before, by which time the new name had a history of its own.
 - A type error or unknown key in a `[[service]]` names the service, rather than pointing at the first service in the file.
 
 ### Notes

@@ -1053,3 +1053,5 @@ migrate_from = "old-gemma-31b"
 port = 8200
 model = "/models/gemma-4-31B.gguf"
 ```
+
+The logs, the metrics, and an operator's disable follow the service to its new name. Set `migrate_from` in the same edit as the new name: the rename happens when the daemon first sees that name, at boot or on a config reload. The setting can stay in the config afterwards.

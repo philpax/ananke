@@ -18,7 +18,7 @@ use ananke::{
 };
 use ananke_api::events::Event;
 use axum::{body::to_bytes, http::StatusCode};
-use common::{build_harness, minimal_llama_service};
+use common::{build_harness, minimal_llama_service, wait_until};
 use smol_str::SmolStr;
 use tower::util::ServiceExt;
 
@@ -37,6 +37,33 @@ async fn post(app: &axum::Router, uri: &str) -> String {
 async fn disabled_at(h: &common::TestHarness, name: &str) -> Option<i64> {
     let id = h.state.db.resolve_service_id(name).await.unwrap().unwrap();
     h.state.db.service_disabled_at(id).await.unwrap()
+}
+
+/// Config text for on-demand services, each with the name it is renamed from.
+fn config_toml(services: &[(&str, u16, Option<&str>)]) -> String {
+    let mut toml = String::new();
+    for (name, port, migrate_from) in services {
+        toml += &format!(
+            r#"
+[[service]]
+name = "{name}"
+template = "command"
+command = ["fake"]
+port = {port}
+allocation = {{ mode = "static", reserve_gb = 1 }}
+"#
+        );
+        if let Some(old) = migrate_from {
+            toml += &format!("migrate_from = \"{old}\"\n");
+        }
+    }
+    toml
+}
+
+/// Save `toml` as the config editor does, which reloads it.
+async fn save_config(h: &common::TestHarness, toml: String) {
+    let (_, hash) = h.state.config.raw();
+    h.state.config.apply(toml, hash).await.unwrap();
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -133,6 +160,34 @@ async fn stored_disable_keeps_a_provisioned_persistent_service_from_starting() {
     let body = post(&app, "/api/services/beta/enable").await;
     assert!(body.contains("\"enabled\""), "{body}");
     assert_eq!(disabled_at(&h, "beta").await, None);
+
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_rename_by_reload_keeps_the_disable() {
+    let h = build_harness(vec![]).await;
+    let app = router(h.state.clone());
+    let port = common::free_port();
+
+    save_config(&h, config_toml(&[("old", port, None)])).await;
+    wait_until("old provisioned", || h.state.registry.get("old").is_some()).await;
+    post(&app, "/api/services/old/disable").await;
+    let id = h.state.db.resolve_service_id("old").await.unwrap();
+
+    save_config(&h, config_toml(&[("new", port, Some("old"))])).await;
+    wait_until("new provisioned", || h.state.registry.get("new").is_some()).await;
+    assert_eq!(
+        h.state.registry.get("new").unwrap().peek_state(),
+        ServiceState::Disabled {
+            reason: DisableReason::UserDisabled
+        }
+    );
+    assert_eq!(h.state.db.resolve_service_id("new").await.unwrap(), id);
+    assert_eq!(h.state.db.resolve_service_id("old").await.unwrap(), None);
+
+    post(&app, "/api/services/new/enable").await;
+    assert_eq!(disabled_at(&h, "new").await, None);
 
     h.cleanup().await;
 }

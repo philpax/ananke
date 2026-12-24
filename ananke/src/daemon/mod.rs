@@ -18,12 +18,15 @@ use tokio::{net::TcpListener, sync::watch};
 use tracing::{info, warn};
 
 use crate::{
-    config::{Migration, manager::ConfigManager},
+    config::manager::ConfigManager,
     daemon::{
         app_state::AppState,
         signals::{ShutdownKind, await_shutdown},
     },
-    supervise::{SupervisorHandle, orphans::reconcile, registry::SupervisorRegistry},
+    supervise::{
+        SupervisorHandle, orphans::reconcile, provision::apply_migrations,
+        registry::SupervisorRegistry,
+    },
 };
 
 pub async fn run() -> Result<(), ExpectedError> {
@@ -35,10 +38,10 @@ pub async fn run() -> Result<(), ExpectedError> {
 
     let events = ananke_events::EventBus::new();
     let config = ConfigManager::open(config_path.clone(), events.clone()).await?;
-    let migrations = config.take_boot_migrations();
     let effective = config.effective().clone();
     let db = Database::open(&effective.daemon.data_dir.join("ananke.sqlite")).await?;
-    apply_migrations(&db, &migrations).await;
+    let registry = SupervisorRegistry::new();
+    apply_migrations(&db, &config, &registry).await;
 
     let probe: Option<Arc<dyn GpuProbe>> = match NvmlProbe::init() {
         Ok(p) => {
@@ -87,7 +90,6 @@ pub async fn run() -> Result<(), ExpectedError> {
 
     let rolling = ananke_tracking::rolling::RollingTable::with_events(events.clone());
     let observation = ananke_observation::ObservationTable::new();
-    let registry = SupervisorRegistry::new();
 
     let shared_snapshot = ananke_observation::new_shared();
     let snapshotter_join = ananke_devices::snapshotter::spawn(
@@ -389,17 +391,6 @@ fn parse_cli_config_arg() -> Option<PathBuf> {
         }
     }
     None
-}
-
-async fn apply_migrations(db: &Database, migs: &[Migration]) {
-    let now = ananke_time::now_unix_ms();
-    for m in migs {
-        if let Err(e) = db.reparent(&m.old_name, &m.new_name, now).await {
-            warn!(old = %m.old_name, new = %m.new_name, error = %e, "migrate_from failed");
-        } else {
-            info!(old = %m.old_name, new = %m.new_name, "migrated service");
-        }
-    }
 }
 
 fn init_tracing() {

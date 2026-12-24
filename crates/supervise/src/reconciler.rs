@@ -12,6 +12,9 @@
 //!   refused, and idle ones close. A response in flight is not waited for:
 //!   it has until the child exits, `stop_grace` at most, and its
 //!   connection closes after it.
+//! - Services **renamed** with `migrate_from`: a removal and an addition,
+//!   with [`provision::apply_migrations`] in between to hand the old name's
+//!   database rows to the new one.
 //! - Services **added** to the config: the reconciler calls
 //!   [`provision::provision_service`] to spawn a supervisor, bind the
 //!   proxy listener, spawn the balloon resolver if the service is
@@ -101,6 +104,10 @@ async fn handle_reload(
             prov.proxies.close(name).await;
         }
         handle.shutdown().await;
+    }
+
+    if let Some(prov) = provisioning {
+        crate::provision::apply_migrations(&prov.db, config, registry).await;
     }
 
     for name in changed {
