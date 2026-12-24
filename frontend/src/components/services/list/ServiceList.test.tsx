@@ -288,6 +288,38 @@ describe("ServiceList with groups", () => {
     ]);
   });
 
+  it("counts the services that need attention in a collapsed group", () => {
+    renderLive(<ServiceList selected={undefined} />, {
+      route: "/",
+      services: [
+        ...grouped,
+        service("broken", "disabled", {
+          group: "Qwen4",
+          disabled_reason: "oom",
+        }),
+        service("off", "disabled", {
+          group: "Muse",
+          disabled_reason: "user_disabled",
+        }),
+      ],
+    });
+    // Open, the rows say it themselves, except those in the groups that are
+    // still collapsed.
+    expect(header(/^Qwen4/)).toHaveAccessibleName("Qwen4 1 of 4 running");
+    act(() => header(/^Long context/).click());
+    expect(header(/^Long context/)).toHaveAccessibleName(
+      "Long context 1 service needs attention 0 of 2 running",
+    );
+    expect(header(/^Qwen4/)).toHaveAccessibleName("Qwen4 1 of 4 running");
+
+    act(() => header(/^Qwen4/).click());
+    expect(header(/^Qwen4/)).toHaveAccessibleName(
+      "Qwen4 2 services need attention 1 of 4 running",
+    );
+    act(() => header(/^Muse/).click());
+    expect(header(/^Muse/)).toHaveAccessibleName("Muse 0 of 2 running");
+  });
+
   it("opens collapsed groups for a search and closes them after it", () => {
     renderGrouped();
     act(() => header(/^Qwen4/).click());

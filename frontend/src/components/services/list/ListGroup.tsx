@@ -1,13 +1,20 @@
 // A configured group in the service list: a header that collapses it, its own
-// services, then the groups nested in it.
+// services, then the groups nested in it. A collapsed group's header counts the
+// services in it that need attention, because their rows are out of sight.
 
 import type { ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ServiceSummary } from "../../../api/client.ts";
-import { UNGROUPED, type ServiceGroup } from "../../../api/serviceGroups.ts";
+import {
+  UNGROUPED,
+  servicesInOrder,
+  type ServiceGroup,
+} from "../../../api/serviceGroups.ts";
 import { cn } from "../../ui/cn.ts";
 import { Icon } from "../../ui/icon/Icon.tsx";
+import { StatusDot } from "../../ui/status/StatusDot.tsx";
+import { needsAttention } from "../../ui/status/stateTone.ts";
 import { groupItem } from "./listGrouping.ts";
 
 type ListGroupProps = {
@@ -36,6 +43,9 @@ export function ListGroup({
   const open = !collapsed.has(group.path);
   const ungrouped = group.path === UNGROUPED;
   const path = ungrouped ? t("services.ungrouped") : group.path;
+  const attention = open
+    ? 0
+    : servicesInOrder([group]).filter(needsAttention).length;
   return (
     <div>
       <button
@@ -50,8 +60,9 @@ export function ListGroup({
         className={cn(
           "flex w-full items-start gap-1.5 border-y border-l-4 border-y-line bg-detail px-2 py-1.5 text-left text-sm -outline-offset-2 hover:bg-hover",
           // Only the outermost header sticks, so deep nesting cannot fill
-          // the list with headers.
-          !nested && "sticky top-0 z-10",
+          // the list with headers. Either is positioned, to contain the text
+          // for screen readers, which would otherwise stretch the list.
+          nested ? "relative" : "sticky top-0 z-10",
           item === selectedItem ? "border-l-accent" : "border-l-transparent",
         )}
       >
@@ -70,6 +81,18 @@ export function ListGroup({
         >
           {ungrouped ? path : group.name}
         </span>
+        {attention > 0 && (
+          <span
+            className="flex shrink-0 items-center gap-1 text-xs text-danger tabular-nums"
+            title={t("nav.attentionServices", { count: attention })}
+          >
+            <StatusDot tone="danger" />
+            <span aria-hidden="true">{attention}</span>
+            <span className="sr-only">
+              {t("nav.attentionServices", { count: attention })}
+            </span>
+          </span>
+        )}
         <span className="shrink-0 text-xs text-muted tabular-nums">
           {t("services.list.groupRunning", {
             running: group.running,
