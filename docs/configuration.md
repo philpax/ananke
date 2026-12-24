@@ -355,9 +355,11 @@ max_input_tokens = 114688
 max_tokens = 16384
 ```
 
-`max_input_tokens` is the largest prompt that the runtime accepts, and `max_tokens` is the largest completion that it generates. Each is optional, and an undeclared limit is left out of every response. Both appear in the service's `GET /v1/models` entry, in `GET /api/services/{name}`, and in the web UI's service detail. ananke reports the values as declared: it does not check them against the runtime or apply them to requests.
+`max_input_tokens` is the largest prompt that the runtime accepts, and `max_tokens` is the largest completion that it generates. Each is optional, and an undeclared limit is left out of every response. Both appear in `GET /api/services/{name}` and in the web UI's service detail. They also appear in the service's `GET /v1/models` entry, which it has only with an [`openai_proxy`](#openai-proxy) block. ananke reports the values as declared: it does not check them against the runtime or apply them to requests.
 
 A runtime can enforce one cap over the prompt and the completion together, as vLLM's `--max-model-len` does. Declare two numbers that fit under that cap, because a client budgets its prompt and its completion separately. The example above divides a cap of 131072 tokens.
+
+A child service inherits both limits through `extends`. It can replace an inherited limit, but it cannot remove one. Declare a limit that not every child shares on the children themselves, and not on the service that they extend.
 
 A `llama-cpp` service that sets either field is rejected.
 
