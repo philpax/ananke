@@ -1002,7 +1002,7 @@ At startup ananke reconciles what it finds against those records. Every containe
 
 #### Copying or moving the data directory
 
-The owner UUID lives in the database, so a copied `data_dir` arrives with the original's UUID and its records of what was running. ananke stores the directory's path beside the UUID, and compares the two each time it opens the database. If the path has changed, the daemon takes a new UUID, forgets the copied records, and leaves every container and process started from the old directory alone. A second daemon can then run from the copy, with its own listen ports, while the first is up.
+The owner UUID lives in the database, so a copied `data_dir` arrives with the original's UUID and its records of what was running. ananke stores the directory's path beside the UUID, and compares the two each time it opens the database. If the path has changed, the daemon takes a new UUID, forgets the copied records, and leaves every container and process started from the old directory alone. A second daemon can then run from the copy while the first is up. Give it listen ports of its own, and a range of private ports that does not overlap (`private_port_start` and `private_port_end`, and any `private_port` that a service sets). A daemon only keeps its own services off each other's private ports, so with the same range, requests to one daemon can reach a model that the other one runs.
 
 Everything else in the database comes along: service history, logs, and metrics, the services that an operator disabled, and manual reservations. Remove a reservation from the copy if the copy runs on another machine, because the job that it is for does not run there.
 
