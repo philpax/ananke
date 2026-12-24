@@ -27,17 +27,18 @@ use crate::{
     output::{StateTone, state_label, state_rank, state_tone},
 };
 
-/// Fetch services, intersect with `/v1/models`, and let the user pick
+/// Fetch services, keep those that chat can reach, and let the user pick
 /// one interactively. Returns `Ok(Some(name))` on confirm, `Ok(None)`
 /// on user-cancel (Esc/Ctrl+C), and short-circuits when there's nothing
 /// meaningful to pick:
 ///   - no OpenAI-accessible services → usage error,
 ///   - exactly one OpenAI-accessible service → returns it without showing the UI.
 ///
-/// `/v1/models` is the canonical "what can chat actually accept" list:
-/// the daemon filters it to services whose template speaks OpenAI and
-/// are currently enabled (`Idle` / `Starting` / `Running`). We still hit
-/// `/api/services` so the picker can show running/idle state per row.
+/// `/v1/models` is the canonical "what can chat actually accept" list for
+/// listed services: the daemon filters it to services whose template speaks
+/// OpenAI and are currently enabled (`Idle` / `Starting` / `Running`).
+/// `/api/services` supplies the unlisted ones, which this operator tool still
+/// offers, and the running/idle state per row.
 pub async fn pick_service(client: &ApiClient) -> Result<Option<String>, ApiClientError> {
     let resp: ServicesResponse = client.get_json("/api/services").await?;
     let openai_url = openai_url_from(&client.endpoint, resp.openai_api_port)?;
@@ -46,7 +47,7 @@ pub async fn pick_service(client: &ApiClient) -> Result<Option<String>, ApiClien
     let mut candidates: Vec<ServiceSummary> = resp
         .services
         .into_iter()
-        .filter(|s| openai_models.contains(&s.name))
+        .filter(|s| openai_models.contains(&s.name) || is_available_unlisted(s))
         .collect();
 
     // Hot models first — running, then idle, then everything else.
@@ -76,6 +77,17 @@ pub async fn pick_service(client: &ApiClient) -> Result<Option<String>, ApiClien
         .map_err(|e| ApiClientError::Usage(format!("picker panicked: {e}")))?
 }
 
+/// Whether `service` is missing from `/v1/models` only because its config says
+/// `listed = false`. Applies the daemon's other conditions for a listing.
+fn is_available_unlisted(service: &ServiceSummary) -> bool {
+    !service.listed
+        && service.openai_compat
+        && matches!(
+            service.state,
+            ServiceStateKind::Idle | ServiceStateKind::Starting | ServiceStateKind::Running
+        )
+}
+
 /// Derive the OpenAI-compatible base URL from the management endpoint
 /// by swapping the port. Mirrors the daemon's listener split.
 fn openai_url_from(mgmt: &reqwest::Url, port: u16) -> Result<reqwest::Url, ApiClientError> {
@@ -86,7 +98,7 @@ fn openai_url_from(mgmt: &reqwest::Url, port: u16) -> Result<reqwest::Url, ApiCl
     Ok(openai)
 }
 
-/// Fetch the set of model IDs the daemon will actually accept on
+/// Fetch the set of model IDs the daemon offers for
 /// `/v1/chat/completions`. Errors out if the OpenAI API is unreachable —
 /// no chat will work in that state anyway, so a clear failure beats a
 /// picker silently dropping every entry.
@@ -242,6 +254,7 @@ fn render_list(f: &mut Frame, area: Rect, services: &[ServiceSummary], selected:
             Style::default()
         };
         let state_color = state_color(svc.state, svc.disabled_reason);
+        let unlisted = if svc.listed { "" } else { " (unlisted)" };
         let line = Line::from(vec![
             Span::styled(prefix, row_style),
             Span::styled(
@@ -254,6 +267,7 @@ fn render_list(f: &mut Frame, area: Rect, services: &[ServiceSummary], selected:
                 Style::default().fg(Color::DarkGray),
             ),
             Span::styled(svc.name.clone(), row_style),
+            Span::styled(unlisted, Style::default().fg(Color::DarkGray)),
         ]);
         f.render_widget(Paragraph::new(line).style(row_style), rect);
     }
@@ -266,5 +280,41 @@ fn state_color(state: ServiceStateKind, reason: Option<DisableReason>) -> Color 
         StateTone::Quiet => Color::DarkGray,
         StateTone::Fault => Color::Red,
         StateTone::Plain => Color::White,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn service(openai_compat: bool, listed: bool, state: ServiceStateKind) -> ServiceSummary {
+        serde_json::from_value(json!({
+            "name": "demo",
+            "openai_compat": openai_compat,
+            "listed": listed,
+            "state": state,
+            "lifecycle": "on_demand",
+            "priority": 50,
+            "port": 8000,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn unlisted_services_follow_the_listing_rules_otherwise() {
+        for state in [
+            ServiceStateKind::Idle,
+            ServiceStateKind::Starting,
+            ServiceStateKind::Running,
+        ] {
+            assert!(is_available_unlisted(&service(true, false, state)));
+            assert!(!is_available_unlisted(&service(false, false, state)));
+            assert!(!is_available_unlisted(&service(true, true, state)));
+        }
+        for state in [ServiceStateKind::Disabled, ServiceStateKind::Failed] {
+            assert!(!is_available_unlisted(&service(true, false, state)));
+        }
     }
 }
