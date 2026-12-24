@@ -32,6 +32,10 @@ pub enum ApiClientError {
     },
     /// WebSocket connection failure (e.g. from `--follow`).
     WebSocket(String),
+    /// The reservation being waited for was removed by someone else.
+    ReservationRemoved {
+        id: i64,
+    },
 }
 
 impl std::fmt::Display for ApiClientError {
@@ -42,6 +46,9 @@ impl std::fmt::Display for ApiClientError {
             Self::Parse(e) => write!(f, "parse error: {e}"),
             Self::Usage(e) => write!(f, "usage error: {e}"),
             Self::WebSocket(e) => write!(f, "WebSocket error: {e}"),
+            Self::ReservationRemoved { id } => {
+                write!(f, "reservation {id} was removed before its memory was free")
+            }
             Self::InvalidEndpoint { endpoint, cause } => {
                 write!(f, "invalid --endpoint URL `{endpoint}`: {cause}")
             }

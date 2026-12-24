@@ -75,6 +75,9 @@ enum Command {
     Reservations,
     /// Reserve device memory so ananke never places a service into it.
     /// Services in the way are evicted, busy and persistent ones included.
+    ///
+    /// The reservation is in place as soon as its id is printed. Interrupting
+    /// the wait that follows does not remove it.
     Reserve {
         /// One or more `DEVICE=SIZE` amounts, such as `gpu:0=18G` or
         /// `cpu=512M`.
