@@ -357,23 +357,53 @@ async fn an_aborted_start_is_not_a_failure() {
     h.cleanup().await;
 }
 
+/// Requests that arrive together find out together. Each used to plan a start
+/// of its own, so three of them were enough to disable the service.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn requests_at_the_same_time_are_one_failure() {
+    let h = harness(unplannable()).await;
+    let handle = h.supervisors[0].clone();
+    let answers = futures::future::join_all((0..5).map(|_| request(&handle))).await;
+    assert!(
+        answers
+            .iter()
+            .all(|a| matches!(a, Err(EnsureFailure::StartFailed(_)))),
+        "{answers:?}"
+    );
+    assert_eq!(handle.peek_state(), ServiceState::Failed { retry_count: 0 });
+    assert_eq!(detail(&h).await.recent_failures.len(), 1);
+    h.cleanup().await;
+}
+
+/// A service whose model file does not exist, so that no start can be planned.
+fn unplannable() -> ServiceConfig {
+    let mut svc = minimal_llama_service("demo", 0);
+    svc.placement_override.clear();
+    set_model_path(&mut svc, &PathBuf::from("/models/missing.gguf"));
+    svc
+}
+
 /// Nothing is launched for these, so there is no run to log to unless one is
 /// made up.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_start_that_never_gets_a_process_says_why() {
-    // The model file does not exist, so the start cannot be planned.
-    let mut unreadable = minimal_llama_service("demo", 0);
-    unreadable.placement_override.clear();
-    set_model_path(&mut unreadable, &PathBuf::from("/models/missing.gguf"));
-    let h = harness(unreadable).await;
+    let h = harness(unplannable()).await;
     let handle = h.supervisors[0].clone();
-    for expected in [ServiceState::Idle, ServiceState::Idle, BY_LAUNCH] {
+    for expected in [
+        ServiceState::Failed { retry_count: 0 },
+        ServiceState::Failed { retry_count: 1 },
+        BY_LAUNCH,
+    ] {
         assert!(matches!(
             request(&handle).await,
             Err(EnsureFailure::StartFailed(m)) if m.contains("estimator")
         ));
         assert_eq!(handle.peek_state(), expected);
         assert_eq!(last_error(&h).await.unwrap().0, FailureKind::PlanFailed);
+        wait_until("the backoff to end", || {
+            !matches!(handle.peek_state(), ServiceState::Failed { .. })
+        })
+        .await;
     }
     let lines = log(&h).await;
     assert_eq!(lines.len(), 3);

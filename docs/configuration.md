@@ -542,7 +542,7 @@ When a trigger fires, the service drains (SIGTERM with grace, then SIGKILL) and 
 
 A start fails when the model file cannot be read or estimated, when the process or container cannot be launched, when it exits before its health check passes, when the health check does not pass within `health.timeout`, or when the process is OOM-killed shortly after spawning. Stopping, evicting, or disabling a service while it starts is not a failure, and neither is a lack of free memory.
 
-A failed start does not disable the service at once, because the cause may pass: a cold disk, a busy CPU, or a GPU that needs a moment. The next request starts it again. A process that died waits a few seconds first, longer each time. A persistent service is started again in the background after 30 seconds, and then after 5 minutes, without waiting for a request.
+A failed start does not disable the service at once, because the cause may pass: a cold disk, a busy CPU, or a GPU that needs a moment. The next request starts it again. If the start failed at once, because it could not be planned or launched or because the process exited, the service waits a few seconds first, longer each time, and turns requests away until then. A persistent service is started again in the background after 30 seconds, and then after 5 minutes, without waiting for a request.
 
 A service is disabled once `max_restarts` starts have failed within `flap_window`: three within 30 minutes by default. Both are fields of its [`auto_restart`](#auto-restart) block, which count failed starts apart from auto-restarts, and apply even if every trigger is off. A start that works does not reset the count. Enabling the service does.
 

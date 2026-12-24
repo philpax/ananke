@@ -189,22 +189,23 @@ impl RunLoop {
     }
 
     /// Record a start that could not be planned, for a reason that has nothing
-    /// to do with free memory. Returns why, and whether the service is now
-    /// disabled, which ends the Idle loop.
-    async fn fail_plan(&mut self, failure: ReservationFailure) -> (String, bool) {
+    /// to do with free memory, and leave Idle. Returns why.
+    ///
+    /// Leaving is what makes requests that arrive together count as one
+    /// failure: the rest of them find the service backing off instead of each
+    /// planning a start that fails in the same way.
+    async fn fail_plan(&mut self, failure: ReservationFailure) -> String {
         let (failure, next) = self
             .conclude_failed_start(None, FailureKind::PlanFailed, failure.message())
             .await;
-        let disabled = matches!(next, ServiceState::Disabled { .. });
-        if disabled {
-            self.set_state(next);
-        }
-        (failure.message, disabled)
+        self.set_state(next);
+        failure.message
     }
 
     /// Body of an `Ensure` received while Idle. Returns `true` if the state
     /// has moved on (so the Idle loop should break), which it does to Starting
-    /// when the reservation succeeded; `false` if the ensure was rejected and
+    /// when the reservation succeeded and to Failed or Disabled when the start
+    /// could not be planned; `false` if the ensure was rejected and
     /// the loop should keep waiting for the next command.
     pub(crate) async fn handle_idle_ensure(
         &mut self,
@@ -278,11 +279,11 @@ impl RunLoop {
                 }
             }
             Err(other) => {
-                let (message, disabled) = self.fail_plan(other).await;
+                let message = self.fail_plan(other).await;
                 let _ = ack.send(EnsureResponse::Unavailable(EnsureFailure::StartFailed(
                     message,
                 )));
-                return disabled;
+                return true;
             }
         };
 
@@ -499,9 +500,9 @@ impl RunLoop {
                 }
             }
             Err(other) => {
-                let (message, disabled) = self.fail_plan(other).await;
+                let message = self.fail_plan(other).await;
                 self.fail_queue(StartFailureKind::LaunchFailed, message);
-                return disabled;
+                return true;
             }
         };
 

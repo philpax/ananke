@@ -10,7 +10,7 @@ Each service is in exactly one state at any time. The state machine drives lifec
 | `draining` | 3 | Graceful shutdown in progress; in-flight requests completing. |
 | `stopped` | 4 | Process exited cleanly (drain complete or stopped). |
 | `evicted` | 5 | Evicted to free VRAM for a higher-priority service. |
-| `failed` | 6 | The process could not be launched, or exited on its own. Goes `idle` after 2 to 15 seconds. |
+| `failed` | 6 | A start could not be planned or launched, or the process exited on its own. Goes `idle` after 2 to 15 seconds. |
 | `disabled` | 7 | Administratively disabled; will not start until enabled. |
 | `unknown` | 8 | No supervisor handle exists (used in Prometheus only). |
 
@@ -71,6 +71,7 @@ Failed starts count towards the cap that disables a service. Each one is also a 
 - `draining → stopped`: process exited during drain.
 - `stopped → starting`: re-spawn requested.
 - `failed → idle`: the wait is over.
+- `idle → failed`: the start could not be planned.
 - `idle → disabled`: the start could not be planned, and was one too many within the flap window.
 - `disabled → idle`: user enable.
 - `* → disabled`: user disable.

@@ -210,14 +210,16 @@ impl RunLoop {
     }
 }
 
-/// Where a failed start leaves a service that may try again. A process that
-/// died is given a moment, longer each time. A health check that timed out has
-/// taken minutes already, so the next request may try at once.
+/// Where a failed start leaves a service that may try again. One that failed
+/// at once is given a moment, longer each time. A health check that timed out
+/// has taken minutes already, so the next request may try at once.
 fn after_failed_start(kind: FailureKind, failures: u32) -> ServiceState {
     match kind {
-        FailureKind::LaunchFailed | FailureKind::ExitedEarly => ServiceState::Failed {
-            retry_count: u8::try_from(failures.saturating_sub(1)).unwrap_or(u8::MAX),
-        },
+        FailureKind::PlanFailed | FailureKind::LaunchFailed | FailureKind::ExitedEarly => {
+            ServiceState::Failed {
+                retry_count: u8::try_from(failures.saturating_sub(1)).unwrap_or(u8::MAX),
+            }
+        }
         _ => ServiceState::Idle,
     }
 }
@@ -260,12 +262,18 @@ mod tests {
     }
 
     #[test]
-    fn only_a_dead_process_backs_off_and_longer_each_time() {
-        for (failures, retry_count) in [(1, 0), (2, 1), (1000, 255)] {
-            assert_eq!(
-                after_failed_start(FailureKind::ExitedEarly, failures),
-                ServiceState::Failed { retry_count }
-            );
+    fn what_fails_at_once_backs_off_and_longer_each_time() {
+        for kind in [
+            FailureKind::PlanFailed,
+            FailureKind::LaunchFailed,
+            FailureKind::ExitedEarly,
+        ] {
+            for (failures, retry_count) in [(1, 0), (2, 1), (1000, 255)] {
+                assert_eq!(
+                    after_failed_start(kind, failures),
+                    ServiceState::Failed { retry_count }
+                );
+            }
         }
         assert_eq!(
             after_failed_start(FailureKind::HealthTimeout, 1),
