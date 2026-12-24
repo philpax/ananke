@@ -26,6 +26,17 @@ describe("ConfigurationPanel", () => {
     expect(screen.getByText("unlisted, reachable by name")).toBeInTheDocument();
   });
 
+  it("shows the group a service is in, and no row without one", () => {
+    const { rerender } = render(
+      <ConfigurationPanel
+        detail={serviceDetail({ group: "Qwen4 35B/Long context" })}
+      />,
+    );
+    expect(screen.getByText("Qwen4 35B / Long context")).toBeInTheDocument();
+    rerender(<ConfigurationPanel detail={serviceDetail()} />);
+    expect(screen.queryByText("Group")).not.toBeInTheDocument();
+  });
+
   it("shows a command service's settings", () => {
     render(
       <ConfigurationPanel

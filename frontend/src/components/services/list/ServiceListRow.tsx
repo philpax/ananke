@@ -17,17 +17,20 @@ import { Sparkline } from "../../ui/data/Sparkline.tsx";
 import { CopyButton } from "../../ui/feedback/CopyButton.tsx";
 import { Icon } from "../../ui/icon/Icon.tsx";
 import { rowVariants } from "../../ui/layout/rowVariants.ts";
-import { stateTone } from "../../ui/status/stateTone.ts";
+import { StatusDot } from "../../ui/status/StatusDot.tsx";
+import { stateLabelKey, stateTone } from "../../ui/status/stateTone.ts";
 import { availableActions } from "../detail/serviceActions.ts";
 import { useServiceAction } from "../detail/useServiceAction.ts";
 import { UnlistedMark } from "../UnlistedMark.tsx";
 import { RowFootprint } from "./RowFootprint.tsx";
+import { serviceItem } from "./listGrouping.ts";
 
 export function ServiceListRow({
   service,
   href,
   selected,
   current,
+  showState,
   favourite,
   onFavourite,
   spark,
@@ -40,6 +43,8 @@ export function ServiceListRow({
   readonly selected: boolean;
   /// The row holding the list's single tab stop.
   readonly current: boolean;
+  /// Whether to name the state, for a list whose headings do not.
+  readonly showState: boolean;
   readonly favourite: boolean;
   readonly onFavourite: () => void;
   readonly spark: { ts: number[]; counts: number[] } | undefined;
@@ -54,9 +59,13 @@ export function ServiceListRow({
   const tabIndex = current ? 0 : -1;
   const disabled = service.state === "disabled";
   const verdict = disabled ? undefined : service.fit_verdict?.kind;
+  const stateId = useId();
   const verdictId = useId();
   const describesVerdict =
     verdict === "does_not_fit" || verdict === "needs_eviction";
+  const describedBy = [showState && stateId, describesVerdict && verdictId]
+    .filter(Boolean)
+    .join(" ");
   const shortfalls =
     service.fit_verdict?.kind === "does_not_fit"
       ? service.fit_verdict.shortfalls
@@ -114,8 +123,8 @@ export function ServiceListRow({
           to={href}
           tabIndex={tabIndex}
           aria-current={selected ? "page" : undefined}
-          aria-describedby={describesVerdict ? verdictId : undefined}
-          data-service-link=""
+          aria-describedby={describedBy || undefined}
+          data-list-item={serviceItem(service.name)}
           className={cn(
             "min-w-0 flex-1 font-mono text-sm wrap-anywhere",
             verdict === "does_not_fit" ? "text-danger" : "text-ink",
@@ -159,6 +168,15 @@ export function ServiceListRow({
         >
           <Icon name="star" size="3.5" filled={favourite} />
         </button>
+        {showState && (
+          <span
+            id={stateId}
+            className="inline-flex shrink-0 items-center gap-1.5 text-xs text-body"
+          >
+            <StatusDot state={service.state} reason={service.disabled_reason} />
+            {t(stateLabelKey(service.state))}
+          </span>
+        )}
         <RowFootprint service={service} />
         <span className="ml-auto flex shrink-0 items-center gap-2 font-mono text-xs text-soft">
           {service.has_mmproj && (

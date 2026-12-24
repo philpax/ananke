@@ -152,6 +152,13 @@ describe("ServiceList", () => {
     expect(cpuEntry).not.toHaveClass("text-danger");
   });
 
+  it("offers no grouping switch when no service has a group", () => {
+    renderList();
+    expect(
+      screen.queryByRole("group", { name: "Grouping" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("describes a row's verdict only when the service cannot start freely", () => {
     renderLive(<ServiceList selected={undefined} />, {
       route: "/",
@@ -179,6 +186,164 @@ describe("ServiceList", () => {
     expect(screen.getByRole("link", { name: "qwen" })).toHaveAttribute(
       "href",
       "/services/qwen?range=6h",
+    );
+  });
+});
+
+describe("ServiceList with groups", () => {
+  // `useStoredValue` mirrors its writes in memory, which clearing the storage
+  // does not reach, so a group one test collapses is opened here.
+  beforeEach(() => localStorage.setItem("ananke-collapsed-groups", "[]"));
+
+  const grouped = [
+    service("base", "running", { group: "Qwen4" }),
+    service("long", "idle", { group: "Qwen4/Long context" }),
+    service("deep", "failed", { group: "Qwen4/Long context/Experimental" }),
+    service("muse", "idle", { group: "Muse" }),
+    service("loose", "running"),
+  ];
+  const renderGrouped = (selected?: string) =>
+    renderLive(<ServiceList selected={selected} />, {
+      route: "/",
+      services: grouped,
+    });
+  const header = (name: RegExp) => screen.getByRole("button", { name });
+  const items = () =>
+    [...document.querySelectorAll("[data-list-item]")].map((el) =>
+      el.getAttribute("data-list-item"),
+    );
+  const search = (value: string) =>
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: "Search services" }),
+      { target: { value } },
+    );
+
+  it("nests the groups, with ungrouped services last", () => {
+    renderGrouped();
+    expect(items()).toEqual([
+      "group:Muse",
+      "service:muse",
+      "group:Qwen4",
+      "service:base",
+      "group:Qwen4/Long context",
+      "service:long",
+      "group:Qwen4/Long context/Experimental",
+      "service:deep",
+      "group:",
+      "service:loose",
+    ]);
+    expect(header(/^Qwen4/)).toHaveTextContent("1 of 3 running");
+    expect(header(/^Ungrouped/)).toHaveTextContent("1 of 1 running");
+  });
+
+  it("names each row's state, which the headings no longer do", () => {
+    renderGrouped();
+    expect(screen.getByText("failed")).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "deep" }),
+    ).toHaveAccessibleDescription("failed");
+  });
+
+  it("switches to the state groups and remembers it", () => {
+    const { unmount } = renderGrouped();
+    act(() => screen.getByRole("button", { name: "By state" }).click());
+    expect(screen.getByRole("list", { name: "running" })).toBeInTheDocument();
+    unmount();
+    renderGrouped();
+    expect(screen.getByRole("list", { name: "running" })).toBeInTheDocument();
+    act(() => screen.getByRole("button", { name: "By group" }).click());
+    expect(screen.getByRole("list", { name: "Qwen4" })).toBeInTheDocument();
+  });
+
+  it("collapses a group with everything inside it and remembers it", () => {
+    const { unmount } = renderGrouped();
+    act(() => header(/^Qwen4/).click());
+    unmount();
+    renderGrouped();
+    expect(header(/^Qwen4/)).toHaveAttribute("aria-expanded", "false");
+    expect(header(/^Qwen4/)).toHaveTextContent("1 of 3 running");
+    expect(items()).toEqual([
+      "group:Muse",
+      "service:muse",
+      "group:Qwen4",
+      "group:",
+      "service:loose",
+    ]);
+  });
+
+  it("opens collapsed groups for a search and closes them after it", () => {
+    renderGrouped();
+    act(() => header(/^Qwen4/).click());
+    search("o");
+    expect(items()).toEqual([
+      "group:Qwen4",
+      "group:Qwen4/Long context",
+      "service:long",
+      "group:",
+      "service:loose",
+    ]);
+    act(() => header(/^Qwen4/).click());
+    expect(items()).toEqual(["group:Qwen4", "group:", "service:loose"]);
+    search("lo");
+    expect(items()).toContain("service:long");
+    search("");
+    expect(header(/^Qwen4/)).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("combines search and favourites within the groups", () => {
+    renderGrouped();
+    const star = screen.getByRole("button", { name: "Favourite long" });
+    act(() => star.click());
+    act(() =>
+      screen.getByRole("checkbox", { name: "Favourites only" }).click(),
+    );
+    search("o");
+    expect(items()).toEqual([
+      "group:Qwen4",
+      "group:Qwen4/Long context",
+      "service:long",
+    ]);
+    expect(header(/^Qwen4/)).toHaveTextContent("0 of 1 running");
+  });
+
+  it("moves the arrow keys over headers and past collapsed groups", () => {
+    renderGrouped();
+    act(() => header(/^Qwen4/).click());
+    const press = (key: string) => {
+      fireEvent.keyDown(document.activeElement ?? document.body, { key });
+      return document.activeElement?.getAttribute("data-list-item");
+    };
+    screen.getByRole("link", { name: "muse" }).focus();
+    expect(press("ArrowDown")).toBe("group:Qwen4");
+    expect(press("ArrowDown")).toBe("group:");
+    expect(press("End")).toBe("service:loose");
+    expect(press("ArrowDown")).toBe("service:loose");
+    expect(press("Home")).toBe("group:Muse");
+    expect(
+      document.querySelectorAll('[data-list-item][tabindex="0"]'),
+    ).toHaveLength(1);
+  });
+
+  it("puts the tab stop on the collapsed group around the selection", () => {
+    localStorage.setItem("ananke-collapsed-groups", '["Qwen4/Long context"]');
+    renderGrouped("deep");
+    expect(header(/^Long context/)).toHaveAttribute("tabindex", "0");
+    expect(header(/^Long context/)).toHaveAttribute("aria-current", "true");
+    act(() => header(/^Long context/).click());
+    expect(header(/^Long context/)).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("link", { name: "deep" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("moves the tab stop to a header that is clicked", () => {
+    renderGrouped("muse");
+    act(() => header(/^Qwen4/).click());
+    expect(header(/^Qwen4/)).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("link", { name: "muse" })).toHaveAttribute(
+      "tabindex",
+      "-1",
     );
   });
 });

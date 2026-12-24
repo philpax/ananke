@@ -1,0 +1,82 @@
+// A configured group in the service list: a header that collapses it, its own
+// services, then the groups nested in it.
+
+import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+
+import type { ServiceSummary } from "../../../api/client.ts";
+import { UNGROUPED, type ServiceGroup } from "../../../api/serviceGroups.ts";
+import { cn } from "../../ui/cn.ts";
+import { Icon } from "../../ui/icon/Icon.tsx";
+import { groupItem } from "./listGrouping.ts";
+
+type ListGroupProps = {
+  readonly group: ServiceGroup;
+  readonly nested?: boolean;
+  readonly collapsed: ReadonlySet<string>;
+  readonly onToggle: (path: string) => void;
+  /// The item holding the list's single tab stop.
+  readonly current: string | undefined;
+  /// The item standing for the selected service: this group's header when the
+  /// group is collapsed around it.
+  readonly selectedItem: string | undefined;
+  readonly renderRow: (service: ServiceSummary) => ReactNode;
+};
+
+export function ListGroup({
+  group,
+  nested = false,
+  ...shared
+}: ListGroupProps) {
+  const { t } = useTranslation();
+  const { collapsed, onToggle, current, selectedItem, renderRow } = shared;
+  const item = groupItem(group.path);
+  const open = !collapsed.has(group.path);
+  const ungrouped = group.path === UNGROUPED;
+  const path = ungrouped ? t("services.ungrouped") : group.path;
+  return (
+    <div>
+      <button
+        type="button"
+        data-list-item={item}
+        tabIndex={item === current ? 0 : -1}
+        aria-expanded={open}
+        aria-current={item === selectedItem ? "true" : undefined}
+        title={path}
+        onClick={() => onToggle(group.path)}
+        className={cn(
+          "flex w-full items-start gap-1.5 border-y border-l-4 border-y-line bg-detail px-2 py-1.5 text-left text-sm -outline-offset-2 hover:bg-hover",
+          // Only the outermost header sticks, so deep nesting cannot fill
+          // the list with headers.
+          !nested && "sticky top-0 z-10",
+          item === selectedItem ? "border-l-accent" : "border-l-transparent",
+        )}
+      >
+        <Icon
+          name="chevron"
+          size="3.5"
+          className={cn("mt-0.5 text-muted", !open && "-rotate-90")}
+        />
+        <span className="min-w-0 flex-1 font-semibold wrap-anywhere text-body">
+          {ungrouped ? path : group.name}
+        </span>
+        <span className="shrink-0 text-xs text-muted tabular-nums">
+          {t("services.list.groupRunning", {
+            running: group.running,
+            total: group.total,
+          })}
+        </span>
+      </button>
+      {open && group.services.length > 0 && (
+        <ul aria-label={path}>{group.services.map(renderRow)}</ul>
+      )}
+      {open && group.groups.length > 0 && (
+        <div className="ml-3 border-l border-line-strong">
+          {group.groups.map((g) => (
+            <ListGroup key={g.path} group={g} nested {...shared} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
