@@ -293,8 +293,14 @@ mod fake {
         /// spawning real processes with `trap '' TERM`.
         pub fn ignoring_sigterm() -> Self {
             let me = Self::new();
-            me.inner.lock().ignore_sigterm = true;
+            me.set_ignore_sigterm(true);
             me
+        }
+
+        /// Choose whether children spawned from now on drop SIGTERM, for a
+        /// spawner a harness has already built.
+        pub fn set_ignore_sigterm(&self, ignore: bool) {
+            self.inner.lock().ignore_sigterm = ignore;
         }
 
         /// Snapshot every child this spawner has ever produced, in order.

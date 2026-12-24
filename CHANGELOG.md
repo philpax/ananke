@@ -101,6 +101,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - A model whose layers differ in size is reserved on the GPUs that llama.cpp loads them on, which it assigns in ascending id order. Before, ananke reserved them in order of free memory, so one GPU could be promised more than it could hold while another was over-reserved. A partial offload now counts the leading layers as the ones left in host RAM.
 - The draft context of a multi-token-prediction model is reserved on the GPU that holds the model's last layer, rather than on the GPU with the least free memory.
 - A GPU that `gpu_allow` lists twice counts once.
+- Starting a service while it, or another one, is stopping no longer goes wrong. A service that was stopped, disabled, or evicted while still starting could not be used again until the daemon restarted. A start or restart right after a stop could fail with "weights do not fit" on an empty GPU. A service removed from the config and added back, or renamed, could lose its port until the daemon restarted. A service that evicts others now reserves their memory before they stop, so nothing else can be started in it meanwhile.
 
 ### Notes
 

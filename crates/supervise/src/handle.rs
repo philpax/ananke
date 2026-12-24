@@ -2,9 +2,15 @@
 //! exchanged over its mailbox, [`SupervisorHandle`] itself, and
 //! [`spawn_supervisor`], which starts the actor task and returns a handle to it.
 
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
-use ananke_config::validate::ServiceConfig;
+use ananke_config::{DeviceSlot, validate::ServiceConfig};
 use ananke_db::{Database, logs::BatcherHandle};
 use ananke_devices::Allocation;
 use ananke_events::{ChangeSignal, EventBus};
@@ -171,6 +177,27 @@ pub struct SupervisorHandle {
     /// it's safe to call these from inside another supervisor's
     /// `handle_idle_ensure` or the eviction planner.
     mirror: Arc<SyncMutex<MirroredState>>,
+    /// Drains and kills that were asked for and have not finished; see
+    /// [`Self::is_draining`].
+    drains: Arc<AtomicUsize>,
+    /// See [`Self::note_handed_over`].
+    handed_over: SyncMutex<HandedOver>,
+}
+
+/// How much of what the run `run_id` uses its evictors' pledges cover, in MiB.
+#[derive(Default)]
+struct HandedOver {
+    run_id: Option<i64>,
+    covered: BTreeMap<DeviceSlot, u64>,
+}
+
+/// Marks a service as leaving for as long as it is held.
+pub struct DrainNotice(Arc<AtomicUsize>);
+
+impl Drop for DrainNotice {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 impl SupervisorHandle {
@@ -188,6 +215,8 @@ impl SupervisorHandle {
             tx,
             join: tokio::sync::Mutex::new(None),
             mirror: Arc::new(SyncMutex::new(MirroredState::default())),
+            drains: Arc::default(),
+            handed_over: SyncMutex::default(),
         }
     }
 
@@ -205,6 +234,8 @@ impl SupervisorHandle {
                 tx,
                 join: tokio::sync::Mutex::new(None),
                 mirror: Arc::new(SyncMutex::new(MirroredState::default())),
+                drains: Arc::default(),
+                handed_over: SyncMutex::default(),
             },
             rx,
         )
@@ -267,7 +298,57 @@ impl SupervisorHandle {
             .try_send(SupervisorCommand::WatchdogStall { run_id });
     }
 
+    /// Whether the service has been told to stop and has not finished.
+    ///
+    /// The state alone answers too late: a command waits in the mailbox
+    /// while the task is busy launching, and a start being aborted reports
+    /// `Starting` until its child is gone.
+    pub fn is_draining(&self) -> bool {
+        self.drains.load(Ordering::Relaxed) > 0 || self.peek_state() == ServiceState::Draining
+    }
+
+    /// Mark the service as leaving ahead of the [`Self::begin_drain`] that
+    /// makes it so, for a caller that has already given its memory away.
+    pub fn announce_drain(&self) -> DrainNotice {
+        self.drains.fetch_add(1, Ordering::Relaxed);
+        DrainNotice(self.drains.clone())
+    }
+
+    /// Note that an evictor's pledge covers `covered` of what this service
+    /// uses, so that a pledge which follows the service's use leaves it out.
+    /// Call it under the hold of the table lock that hands the pledge over.
+    ///
+    /// It counts for the current run only: a later run has a pledge of its own.
+    /// Nothing is noted before the first run has an id, and the memory may then
+    /// be pledged twice until the service has stopped.
+    pub(crate) fn note_handed_over(&self, covered: &BTreeMap<DeviceSlot, u64>) {
+        let Some(run_id) = self.peek().run_id else {
+            return;
+        };
+        let mut handed_over = self.handed_over.lock();
+        if handed_over.run_id != Some(run_id) {
+            *handed_over = HandedOver {
+                run_id: Some(run_id),
+                covered: BTreeMap::new(),
+            };
+        }
+        for (slot, mb) in covered {
+            *handed_over.covered.entry(slot.clone()).or_default() += mb;
+        }
+    }
+
+    /// How many MiB of what the current run uses on `slot` evictors cover.
+    pub fn handed_over_mb(&self, slot: &DeviceSlot) -> u64 {
+        let run_id = self.peek().run_id;
+        let handed_over = self.handed_over.lock();
+        if run_id.is_none() || handed_over.run_id != run_id {
+            return 0;
+        }
+        handed_over.covered.get(slot).copied().unwrap_or(0)
+    }
+
     pub async fn begin_drain(&self, reason: crate::drain::DrainReason) {
+        let _notice = self.announce_drain();
         let (ack, rx) = tokio::sync::oneshot::channel();
         let _ = self
             .tx
@@ -277,6 +358,7 @@ impl SupervisorHandle {
     }
 
     pub async fn fast_kill(&self, reason: crate::drain::DrainReason) {
+        let _notice = self.announce_drain();
         let (ack, rx) = tokio::sync::oneshot::channel();
         let _ = self
             .tx
@@ -292,6 +374,7 @@ impl SupervisorHandle {
     }
 
     pub async fn disable(&self) -> DisableResult {
+        let _notice = self.announce_drain();
         let (ack, rx) = tokio::sync::oneshot::channel();
         let _ = self.tx.send(SupervisorCommand::Disable { ack }).await;
         rx.await.unwrap_or(DisableResult::AlreadyDisabled)
@@ -302,6 +385,14 @@ impl SupervisorHandle {
 impl KillHandle for SupervisorHandle {
     async fn fast_kill(&self, reason: crate::drain::DrainReason) {
         self.fast_kill(reason).await;
+    }
+
+    fn is_draining(&self) -> bool {
+        self.is_draining()
+    }
+
+    fn handed_over_mb(&self, slot: &DeviceSlot) -> u64 {
+        self.handed_over_mb(slot)
     }
 }
 
@@ -400,8 +491,41 @@ pub fn spawn_supervisor(
         tx,
         join: tokio::sync::Mutex::new(Some(join)),
         mirror,
+        drains: Arc::default(),
+        handed_over: SyncMutex::default(),
     }
 }
 
 /// Mailbox depth for per-supervisor command channels.
 const SUPERVISOR_COMMAND_MAILBOX: usize = 32;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_service_is_draining_from_the_request_until_the_acknowledgement() {
+        let (handle, mut mailbox) = SupervisorHandle::stub_with_mailbox();
+        let handle = Arc::new(handle);
+        assert!(!handle.is_draining());
+
+        let drain = tokio::spawn({
+            let handle = handle.clone();
+            async move {
+                handle
+                    .begin_drain(crate::drain::DrainReason::Eviction)
+                    .await
+            }
+        });
+        let Some(SupervisorCommand::BeginDrain { ack, .. }) = mailbox.recv().await else {
+            panic!("expected a drain");
+        };
+        // The task has not acted on the command, so the state is unchanged.
+        assert_eq!(handle.peek_state(), ServiceState::Idle);
+        assert!(handle.is_draining());
+
+        ack.send(()).unwrap();
+        drain.await.unwrap();
+        assert!(!handle.is_draining());
+    }
+}

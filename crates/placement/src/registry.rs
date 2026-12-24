@@ -7,18 +7,28 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
+use ananke_config::placement::DeviceSlot;
 use parking_lot::RwLock;
 use smol_str::SmolStr;
 
 /// The kill-capable surface of a service handle the allocator depends on.
 ///
 /// The balloon resolver needs to fast-kill a peer on an over-committed
-/// GPU without reaching into the supervise crate; `SupervisorHandle`
-/// implements this trait in supervise.
+/// GPU, and to know which peers are leaving anyway, without reaching into
+/// the supervise crate; `SupervisorHandle` implements this trait in
+/// supervise.
 #[async_trait::async_trait]
 pub trait KillHandle: Send + Sync {
     /// Fast-kill the service (short SIGTERM grace, then SIGKILL).
     async fn fast_kill(&self, reason: DrainReason);
+
+    /// Whether the service has been told to stop and has not finished. It
+    /// keeps its pledge until it has.
+    fn is_draining(&self) -> bool;
+
+    /// How many MiB of what its current run uses on `slot` are covered by the
+    /// pledges of whatever it is being evicted for.
+    fn handed_over_mb(&self, slot: &DeviceSlot) -> u64;
 }
 
 /// Why a service is being drained or killed. Shared between the supervise
@@ -37,10 +47,10 @@ pub enum DrainReason {
 
 /// Convert a `DeviceSlot` to the canonical string key used in
 /// `AllocationChanged` reservations (`"cpu"` or `"gpu:N"`).
-pub fn slot_to_key(slot: &ananke_config::placement::DeviceSlot) -> String {
+pub fn slot_to_key(slot: &DeviceSlot) -> String {
     match slot {
-        ananke_config::placement::DeviceSlot::Cpu => "cpu".to_string(),
-        ananke_config::placement::DeviceSlot::Gpu(n) => format!("gpu:{n}"),
+        DeviceSlot::Cpu => "cpu".to_string(),
+        DeviceSlot::Gpu(n) => format!("gpu:{n}"),
     }
 }
 

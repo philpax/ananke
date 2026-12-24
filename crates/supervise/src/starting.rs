@@ -52,18 +52,13 @@ impl RunLoop {
             Ok(l) => l,
             Err(e) => {
                 error!(error = %e, "launch failed; aborting spawn");
-                if let Some(bus) = self.start_bus_carry.take() {
-                    let _ = bus.send(StartOutcome::Err(StartFailure {
+                self.fail_start(
+                    StartFailure {
                         kind: StartFailureKind::LaunchFailed,
                         message: e.to_string(),
-                    }));
-                }
-                self.deps
-                    .allocations
-                    .lock()
-                    .remove(&self.init.identity.name);
-                self.emit_allocation_changed();
-                self.set_state(ServiceState::Failed { retry_count: 0 });
+                    },
+                    ServiceState::Failed { retry_count: 0 },
+                );
                 return Step::Continue;
             }
         };
@@ -155,11 +150,9 @@ impl RunLoop {
                 timeout: Duration::from_millis(current.health.timeout_ms),
             };
 
-            let cancel_rx_h = self.cancel_rx.clone();
-            let health_task = tokio::spawn(wait_healthy(health_cfg, cancel_rx_h));
-            tokio::pin!(health_task);
+            let mut health_task = tokio::spawn(wait_healthy(health_cfg));
 
-            loop {
+            let step = loop {
                 tokio::select! {
                     exit = workload.wait() => {
                         // A workload that exits on its own never reaches the
@@ -177,36 +170,66 @@ impl RunLoop {
                         } else {
                             self.clear_running_ids();
                         }
-                        return self.on_child_exit_during_start(exit, spawn_time);
+                        break self.on_child_exit_during_start(exit, spawn_time);
                     }
                     outcome = &mut health_task => {
                         match self.on_health_outcome(outcome, &mut workload, run_id).await {
                             StartingOutcome::Continue => {}
-                            StartingOutcome::Break => break,
-                            StartingOutcome::Exit => return Step::Exit,
+                            StartingOutcome::Break => break Step::Continue,
+                            StartingOutcome::Exit => break Step::Exit,
                         }
                     }
                     cmd = self.rx.recv() => {
                         match self.on_starting_command(cmd, &mut workload, run_id).await {
                             StartingOutcome::Continue => {}
-                            StartingOutcome::Break => break,
-                            StartingOutcome::Exit => return Step::Exit,
+                            StartingOutcome::Break => break Step::Continue,
+                            StartingOutcome::Exit => break Step::Exit,
                         }
                     }
                 }
-            }
+            };
+            // Dropping the handle would only detach the probe, which would
+            // then poll the port of whatever run comes next.
+            health_task.abort();
+            step
         } else {
             // No health check: transition to Running immediately.
             match self
                 .on_health_outcome(Ok(HealthOutcome::Healthy), &mut workload, run_id)
                 .await
             {
-                StartingOutcome::Continue => {}
-                StartingOutcome::Break => {}
-                StartingOutcome::Exit => return Step::Exit,
+                StartingOutcome::Continue | StartingOutcome::Break => Step::Continue,
+                StartingOutcome::Exit => Step::Exit,
             }
         }
-        Step::Continue
+    }
+
+    /// Abandon a start whose child is alive: kill the child, end the run, and
+    /// fail the start. Every exit from Starting that finds the child alive
+    /// goes through here, so none can leave the run, its reservation, or a
+    /// waiter behind.
+    pub(crate) async fn abort_start(
+        &mut self,
+        workload: &mut ManagedWorkload,
+        run_id: i64,
+        failure: StartFailure,
+        next: ServiceState,
+    ) {
+        drain::sigterm_then_sigkill(workload, STARTING_SIGTERM_GRACE).await;
+        self.run_shutdown_command().await;
+        self.end_run(run_id).await;
+        self.fail_start(failure, next);
+    }
+
+    /// Fail a start with no child left to kill: release its memory accounting,
+    /// move to `next`, and tell the waiters why. The state moves first, so a
+    /// waiter that reacts at once finds the supervisor already in `next`.
+    fn fail_start(&mut self, failure: StartFailure, next: ServiceState) {
+        self.release_memory();
+        self.set_state(next);
+        if let Some(bus) = self.start_bus_carry.take() {
+            let _ = bus.send(StartOutcome::Err(failure));
+        }
     }
 
     /// Workload exited while we were still in Starting (before the health
@@ -217,12 +240,6 @@ impl RunLoop {
         spawn_time: Instant,
     ) -> Step {
         warn!(?exit, "workload exited during starting");
-        self.deps
-            .allocations
-            .lock()
-            .remove(&self.init.identity.name);
-        self.deps.observation.clear(&self.init.identity.name);
-        self.emit_allocation_changed();
 
         // Detect OOM kill: workload died within 30 s from a SIGKILL (native
         // process only — containers report a numeric code, and runtime OOM is
@@ -234,15 +251,15 @@ impl RunLoop {
             self.oom_attempts += 1;
             if self.oom_attempts >= 2 {
                 warn!(service = %self.init.identity.name, attempts = self.oom_attempts, "OOM retry limit reached; disabling");
-                if let Some(bus) = self.start_bus_carry.take() {
-                    let _ = bus.send(StartOutcome::Err(StartFailure {
+                self.fail_start(
+                    StartFailure {
                         kind: StartFailureKind::Oom,
                         message: "disabled after repeated OOM kills".into(),
-                    }));
-                }
-                self.set_state(ServiceState::Disabled {
-                    reason: DisableReason::Oom,
-                });
+                    },
+                    ServiceState::Disabled {
+                        reason: DisableReason::Oom,
+                    },
+                );
             } else {
                 warn!(service = %self.init.identity.name, "OOM kill detected; bumping rolling factor for retry");
                 self.deps
@@ -250,24 +267,24 @@ impl RunLoop {
                     .bump_for_oom_retry(&self.init.identity.name);
                 // Return to Idle so the next Ensure triggers a re-estimated
                 // start with the bumped safety factor.
-                if let Some(bus) = self.start_bus_carry.take() {
-                    let _ = bus.send(StartOutcome::Err(StartFailure {
+                self.fail_start(
+                    StartFailure {
                         kind: StartFailureKind::Oom,
                         message: "OOM kill; retrying with larger reservation".into(),
-                    }));
-                }
-                self.set_state(ServiceState::Idle);
+                    },
+                    ServiceState::Idle,
+                );
             }
             return Step::Continue;
         }
 
-        if let Some(bus) = self.start_bus_carry.take() {
-            let _ = bus.send(StartOutcome::Err(StartFailure {
+        self.fail_start(
+            StartFailure {
                 kind: StartFailureKind::LaunchFailed,
                 message: "child exited during starting".into(),
-            }));
-        }
-        self.set_state(ServiceState::Failed { retry_count: 0 });
+            },
+            ServiceState::Failed { retry_count: 0 },
+        );
         Step::Continue
     }
 
@@ -310,33 +327,38 @@ impl RunLoop {
             }
             Ok(HealthOutcome::TimedOut) => {
                 warn!(service = %self.init.identity.name, "health timed out; disabling");
-                if let Some(bus) = self.start_bus_carry.take() {
-                    let _ = bus.send(StartOutcome::Err(StartFailure {
+                self.abort_start(
+                    workload,
+                    run_id,
+                    StartFailure {
                         kind: StartFailureKind::HealthTimeout,
                         message: "health check timed out".into(),
-                    }));
-                }
-                self.deps
-                    .allocations
-                    .lock()
-                    .remove(&self.init.identity.name);
-                self.emit_allocation_changed();
-                self.set_state(ServiceState::Disabled {
-                    reason: DisableReason::HealthTimeout,
-                });
-                drain::sigterm_then_sigkill(workload, STARTING_SIGTERM_GRACE).await;
-                self.run_shutdown_command().await;
+                    },
+                    ServiceState::Disabled {
+                        reason: DisableReason::HealthTimeout,
+                    },
+                )
+                .await;
                 StartingOutcome::Break
             }
-            Ok(HealthOutcome::Cancelled) | Err(_) => {
-                self.deps
-                    .allocations
-                    .lock()
-                    .remove(&self.init.identity.name);
-                self.emit_allocation_changed();
-                drain::sigterm_then_sigkill(workload, STARTING_SIGTERM_GRACE).await;
-                self.run_shutdown_command().await;
-                StartingOutcome::Exit
+            // The probe panicked: it is only aborted once this run has left
+            // Starting. The run is over but the supervisor is not, so fail
+            // the start and keep serving the handle. Exiting the task here
+            // would strand every later command.
+            Err(e) => {
+                let detail = format!("health probe failed: {e}");
+                warn!(service = %self.init.identity.name, %detail, "start ended without a health verdict");
+                self.abort_start(
+                    workload,
+                    run_id,
+                    StartFailure {
+                        kind: StartFailureKind::LaunchFailed,
+                        message: detail,
+                    },
+                    ServiceState::Failed { retry_count: 0 },
+                )
+                .await;
+                StartingOutcome::Break
             }
         }
     }

@@ -143,6 +143,11 @@ pub async fn serve(
 /// `inflight_counter` is incremented for each in-flight request and
 /// decremented when the response completes; the same counter is reused
 /// inside [`WebSocketLifecycle`] for the long-running splice guard.
+///
+/// When the returned future ends, on `shutdown` or by being dropped, the
+/// listener closes and every accepted connection is told to finish: an idle one
+/// closes at once, a busy one after the response it is serving. Nothing waits
+/// for them here. A session that was upgraded is no longer HTTP and carries on.
 pub async fn serve_with_activity(
     listen: SocketAddr,
     upstream_port: u16,
@@ -159,6 +164,9 @@ pub async fn serve_with_activity(
 
     let client = Client::builder(TokioExecutor::new()).build_http::<ProxyBody>();
     let ws_lifecycle = WebSocketLifecycle::new(inflight_counter.clone(), activity_ping);
+    // Nothing is ever sent. The sender lives as long as this future, and its
+    // drop is what tells the connections that the listener is gone.
+    let (_listening, listener_gone) = watch::channel(());
 
     loop {
         tokio::select! {
@@ -173,13 +181,25 @@ pub async fn serve_with_activity(
                     Ok(x) => x,
                     Err(e) => { warn!(error = %e, "accept failed"); continue; }
                 };
-                let io = TokioIo::new(stream);
                 let client = client.clone();
                 let before_request = before_request.clone();
                 let counter = inflight_counter.clone();
                 let ws_lifecycle = ws_lifecycle.clone();
                 let metrics = metrics.clone();
+                let mut listener_gone = listener_gone.clone();
                 tokio::spawn(async move {
+                    // A client may connect and never speak, and hyper reports
+                    // such a connection as an error if it is closed from this
+                    // side. There is nothing to serve before the first byte.
+                    let mut first = [0; 1];
+                    tokio::select! {
+                        peeked = stream.peek(&mut first) => {
+                            if !matches!(peeked, Ok(1..)) {
+                                return;
+                            }
+                        }
+                        _ = listener_gone.changed() => return,
+                    }
                     let svc = service_fn(move |req: Request<Incoming>| {
                         let fut = (before_request)();
                         let counter = counter.clone();
@@ -203,10 +223,17 @@ pub async fn serve_with_activity(
                                 .await
                         }
                     });
-                    if let Err(e) = auto::Builder::new(TokioExecutor::new())
-                        .serve_connection_with_upgrades(io, svc)
-                        .await
-                    {
+                    let builder = auto::Builder::new(TokioExecutor::new());
+                    let conn = builder.serve_connection_with_upgrades(TokioIo::new(stream), svc);
+                    tokio::pin!(conn);
+                    let result = tokio::select! {
+                        result = conn.as_mut() => result,
+                        _ = listener_gone.changed() => {
+                            conn.as_mut().graceful_shutdown();
+                            conn.await
+                        }
+                    };
+                    if let Err(e) = result {
                         warn!(error = %e, "conn error");
                     }
                 });
