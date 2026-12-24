@@ -23,7 +23,7 @@ use std::{sync::Arc, time::Duration};
 
 use ananke_config::{Lifecycle, manager::ConfigManager};
 use tokio::sync::watch;
-use tracing::info;
+use tracing::debug;
 
 use crate::{registry::SupervisorRegistry, state::ServiceState};
 
@@ -108,7 +108,9 @@ async fn re_ensure_persistent(deps: &PersistentWatchDeps) {
         let h = handle.clone();
         let name = svc_cfg.name.clone();
         tokio::spawn(async move {
-            info!(service = %name, dormant_state = %peer_state.name(), "re-ensuring persistent service");
+            // An offer, which the supervisor may decline. A start that goes
+            // ahead logs its own change of state.
+            debug!(service = %name, dormant_state = %peer_state.name(), "re-ensuring persistent service");
             // No `enable()` here: a disabled service is never dormant, and
             // enabling would undo an operator's disable that raced the peek.
             let _ = h.ensure(crate::EnsureSource::BackgroundWatcher).await;
