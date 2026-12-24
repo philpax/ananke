@@ -49,9 +49,12 @@ export function ServiceDetail({
     : summary;
 
   return (
+    // `relative` keeps the panels' visually hidden text, which is positioned
+    // absolutely, inside this scroller. Without it, text below the fold makes
+    // the page itself scroll into blank space.
     <section
       aria-labelledby={titleId}
-      className="@container/detail h-full min-h-0 overflow-y-auto bg-canvas"
+      className="@container/detail relative h-full min-h-0 overflow-y-auto bg-canvas"
     >
       {header ? (
         <DetailHeader service={header} titleId={titleId} />
