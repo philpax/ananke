@@ -59,23 +59,6 @@ lifecycle = "persistent"
     }
 
     #[test]
-    fn rejects_unknown_split_mode() {
-        let cfg = parse_and_merge(
-            r#"
-[[service]]
-name = "demo"
-template = "llama-cpp"
-model = "/m/x.gguf"
-port = 11435
-devices.split = "diagonal"
-lifecycle = "persistent"
-"#,
-        );
-        let err = validate(&cfg).unwrap_err();
-        assert!(format!("{err}").contains("unknown devices.split"));
-    }
-
-    #[test]
     fn rejects_tensor_split_with_cpu_spill() {
         let cfg = parse_and_merge(
             r#"

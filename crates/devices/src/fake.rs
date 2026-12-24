@@ -52,6 +52,7 @@ impl GpuProbe for FakeProbe {
             .find(|g| g.info.id == id)
             .map(|g| GpuMemory {
                 total_bytes: g.info.total_bytes,
+                driver_reserved_bytes: g.info.driver_reserved_bytes,
                 free_bytes: g.free_bytes,
             })
     }
@@ -77,6 +78,7 @@ mod tests {
                     id: 0,
                     name: "RTX 4090".into(),
                     total_bytes: 24 * 1024 * 1024 * 1024,
+                    driver_reserved_bytes: 0,
                 },
                 free_bytes: 20 * 1024 * 1024 * 1024,
                 processes: Vec::new(),
@@ -86,6 +88,7 @@ mod tests {
                     id: 1,
                     name: "RTX 4090".into(),
                     total_bytes: 24 * 1024 * 1024 * 1024,
+                    driver_reserved_bytes: 0,
                 },
                 free_bytes: 22 * 1024 * 1024 * 1024,
                 processes: Vec::new(),

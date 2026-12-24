@@ -26,6 +26,12 @@ export function formatParameterCount(n: number): string {
   return `${n}`;
 }
 
+/// Drops the vendor and consumer-line prefix: "NVIDIA GeForce RTX 4090"
+/// becomes "RTX 4090".
+export function shortDeviceName(name: string): string {
+  return name.replace(/^NVIDIA\s+(?:GeForce\s+)?/, "").trim() || name;
+}
+
 export function formatDuration(ms: number): string {
   if (ms < 1) return "0ms";
   if (ms < 1000) return `${Math.round(ms)}ms`;
@@ -197,4 +203,26 @@ export type BucketSize = keyof typeof BUCKET_MS;
 
 export function bucketMsOf(bucket: BucketSize): number {
   return BUCKET_MS[bucket];
+}
+
+// The hue band instance hues are mapped into: [HUE_BAND_BASE, 360) plus
+// [0, 11]. The warm band 12..212 fails at least one accent contrast
+// target in at least one mode (measured by the sweep in
+// styles/tokens.test.ts), and the accent lightness is retuned so the
+// magenta dip at 300..302 passes too. The gap is invisible across
+// instances: none can land in it.
+export const HUE_BAND_BASE = 213;
+export const HUE_BAND_SPAN = 159;
+
+// FNV-1a 32-bit over the name's UTF-8 bytes, mapped into the hue band.
+// The canonical hue source: instance hues hash the hostname (the inline
+// script in index.html carries a copy of the mapping, and boot.test.ts
+// keeps the two in step), model hues hash the model name.
+export function hashHue(name: string): number {
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(name)) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (HUE_BAND_BASE + ((hash >>> 0) % HUE_BAND_SPAN)) % 360;
 }

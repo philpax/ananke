@@ -5,6 +5,7 @@ import {
   filterServices,
   groupByState,
   parseSortOrder,
+  shortfallDevices,
   sortServices,
 } from "./serviceList.ts";
 
@@ -86,5 +87,32 @@ describe("groupByState", () => {
       "evicted",
     ]);
     expect(groups[3]?.services.map((s) => s.name)).toEqual(["i1", "i2"]);
+  });
+});
+
+describe("shortfallDevices", () => {
+  it("names only the devices a does_not_fit verdict came up short on", () => {
+    const tight = service("tight", "idle", {
+      fit_verdict: {
+        kind: "does_not_fit",
+        shortfalls: [
+          { device: "gpu:0", available_bytes: 1, requested_bytes: 2 },
+        ],
+      },
+    });
+    expect(shortfallDevices(tight)).toEqual(new Set(["gpu:0"]));
+    expect(shortfallDevices(service("calm", "idle"))).toEqual(none);
+    expect(
+      shortfallDevices(
+        service("shuffled", "idle", {
+          fit_verdict: {
+            kind: "needs_eviction",
+            shortfalls: [
+              { device: "cpu", available_bytes: 1, requested_bytes: 2 },
+            ],
+          },
+        }),
+      ),
+    ).toEqual(new Set(["cpu"]));
   });
 });

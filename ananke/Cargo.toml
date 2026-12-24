@@ -49,7 +49,6 @@ toml.workspace = true
 toml_edit.workspace = true
 
 utoipa.workspace = true
-utoipa-axum.workspace = true
 
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -72,9 +71,6 @@ rusqlite.workspace = true
 
 rust-embed.workspace = true
 mime_guess.workspace = true
-
-[build-dependencies]
-serde_json.workspace = true
 
 [dev-dependencies]
 # The calibration dataset's schema, for the integration test that replays the

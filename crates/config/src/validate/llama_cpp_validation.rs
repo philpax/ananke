@@ -91,7 +91,9 @@ pub(crate) fn validate_llama_cpp(
         )));
     }
 
-    let flash = lc.flash_attn.unwrap_or(false);
+    let flash = lc
+        .flash_attn
+        .unwrap_or(RawLlamaCppService::DEFAULT_FLASH_ATTN);
     // ik_llama predates mainline's FA-required-for-quantised-KV rule and
     // handles quantised caches without the flag, so the check is
     // mainline-only.

@@ -3,7 +3,6 @@
 import type { Message, StreamStats } from "./state/chatStore.ts";
 
 export type ConversationMeta = {
-  readonly exchanges: number;
   /// The tokens the last reply's request held: its prompt, which carries
   /// the whole history, and its output. `null` before any usage arrives.
   readonly contextTokens: number | null;
@@ -12,13 +11,11 @@ export type ConversationMeta = {
 export function conversationMeta(
   messages: readonly Message[],
 ): ConversationMeta {
-  const exchanges = messages.filter((m) => m.role === "user").length;
   const last = messages.findLast(
     (m) => m.role === "assistant" && m.stats?.promptTokens != null,
   );
   const stats = last?.stats;
   return {
-    exchanges,
     contextTokens:
       stats?.promptTokens != null
         ? stats.promptTokens + (stats.completionTokens ?? 0)

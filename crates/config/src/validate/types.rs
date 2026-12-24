@@ -42,6 +42,8 @@ pub struct DaemonSettings {
     pub allow_external_management: bool,
     /// Whether per-service reverse proxies bind 0.0.0.0 instead of 127.0.0.1.
     pub allow_external_services: bool,
+    /// Whether the multiplexed OpenAI endpoint is enabled at all.
+    pub openai_enabled: bool,
     /// Whether the OpenAI endpoint answers cross-origin browser requests.
     pub openai_allow_cors: bool,
     /// Maximum request body size for the OpenAI endpoints, in bytes.
@@ -61,6 +63,7 @@ impl Default for DaemonSettings {
             shutdown_timeout_ms: 5_000,
             allow_external_management: false,
             allow_external_services: false,
+            openai_enabled: true,
             openai_allow_cors: false,
             openai_max_body_bytes: DEFAULT_OPENAI_MAX_BODY_BYTES,
         }

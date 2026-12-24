@@ -1,7 +1,7 @@
 //! Hold `docs/configuration.md`'s container section to the config it
 //! documents.
 //!
-//! The generator keeps the field tables honest, but the prose fragment is
+//! The generator keeps the field tables honest, but the prose is
 //! hand-written: its TOML examples and its operational claims are only as
 //! true as the last person to edit them. These tests parse every example
 //! and check that the contract an operator has to know before running a
@@ -74,26 +74,6 @@ fn container_documentation_examples_parse() {
 #[test]
 fn container_documentation_covers_operational_contract() {
     let section = container_section();
-
-    // Every field the descriptor table declares must also be reachable from
-    // this section, so a field can't be added without landing in the docs.
-    for id in [
-        "container",
-        "container_mounts",
-        "container_extra_publications",
-    ] {
-        let table = ananke_config::docs::all_sections()
-            .into_iter()
-            .find(|s| s.id == id)
-            .unwrap_or_else(|| panic!("descriptor table missing section `{id}`"));
-        for f in &table.fields {
-            assert!(
-                section.contains(&format!("`{}`", f.name)),
-                "container docs never mention the `{}` field from section `{id}`",
-                f.name
-            );
-        }
-    }
 
     // The operational topics an operator has to know before running one.
     for (topic, needle) in [

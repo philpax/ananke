@@ -181,12 +181,14 @@ fn merge_common(
     take!(priority);
     take!(idle_timeout);
     take!(description);
+    take!(modality);
     take!(drain_timeout);
     take!(stop_grace);
     take!(extended_stream_drain);
     take!(max_request_duration);
     take!(start_queue_depth);
     take!(env_inherit);
+    take!(tracking);
     // auto_restart is a cohesive policy block: a child that sets any
     // auto_restart field replaces the parent's whole block rather than
     // merging field-by-field, mirroring how it overrides `[defaults]`.
@@ -277,9 +279,14 @@ fn deep_merge_strs(
 
 #[cfg(test)]
 mod tests {
-    use crate::merge::{
-        resolve_inheritance,
-        test_support::{find_llama, parse},
+    use ananke_api::shared::{Lifecycle, modality::Modality};
+
+    use crate::{
+        merge::{
+            resolve_inheritance,
+            test_support::{find_llama, parse},
+        },
+        placement::{PlacementPolicy, SplitMode},
     };
 
     #[test]
@@ -414,5 +421,42 @@ env_inherit = true
             Some(true),
             "child env_inherit should override parent"
         );
+    }
+
+    /// An explicit child value wins even when it equals the built-in default.
+    #[test]
+    fn child_overrides_parent_back_to_the_default() {
+        let mut cfg = parse(
+            r#"
+[[service]]
+name = "base"
+template = "llama-cpp"
+model = "/m/a.gguf"
+port = 11000
+lifecycle = "persistent"
+modality = "embedding"
+devices = { placement = "hybrid", split = "tensor" }
+tracking.cgroup_parent = "/parent.slice"
+
+[[service]]
+name = "child"
+template = "llama-cpp"
+extends = "base"
+port = 11001
+lifecycle = "on_demand"
+modality = "chat"
+devices = { placement = "gpu-only", split = "layer" }
+tracking.cgroup_parent = "/child.slice"
+"#,
+        );
+        resolve_inheritance(&mut cfg).unwrap();
+        let child = &find_llama(&cfg, "child").common;
+        assert_eq!(child.lifecycle, Some(Lifecycle::OnDemand));
+        assert_eq!(child.modality, Some(Modality::Chat));
+        let devices = child.devices.as_ref().unwrap();
+        assert_eq!(devices.placement, Some(PlacementPolicy::GpuOnly));
+        assert_eq!(devices.split, Some(SplitMode::Layer));
+        let tracking = child.tracking.as_ref().unwrap();
+        assert_eq!(tracking.cgroup_parent.as_deref(), Some("/child.slice"));
     }
 }

@@ -8,6 +8,7 @@ name = "ananke_api"
 path = "src/lib.rs"
 
 [dependencies]
+ananke-config-schema.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 smol_str.workspace = true

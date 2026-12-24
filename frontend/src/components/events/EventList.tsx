@@ -11,7 +11,6 @@ import type { DaemonEvent } from "../../api/client.ts";
 import { formatTimestamp } from "../../util.ts";
 import { cn } from "../ui/cn.ts";
 import { ColumnHeader } from "../ui/layout/ColumnHeader.tsx";
-import { Chip } from "../ui/status/Chip.tsx";
 import { toneRail } from "../ui/tone.ts";
 import { eventService, eventTone, eventTypeLabelKey } from "./eventLog.ts";
 import { summarizeEvent } from "./eventSummary.ts";
@@ -83,8 +82,8 @@ function EventRow({
       >
         {clockTime(event.at_ms, nowMs)}
       </time>
-      <span className="shrink-0">
-        <Chip>{t(eventTypeLabelKey(event.type))}</Chip>
+      <span className="shrink-0 text-xs text-muted">
+        {t(eventTypeLabelKey(event.type))}
       </span>
       <span className="min-w-0 font-mono text-xs wrap-anywhere">
         {service === null ? (

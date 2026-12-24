@@ -9,7 +9,6 @@ import { useLocation } from "react-router-dom";
 import { toggleFavourite, useFavourites } from "../../../api/favourites.ts";
 import { useServices } from "../../../api/hooks.ts";
 import { useStoredValue } from "../../../hooks/useStoredValue.ts";
-import { Button } from "../../ui/button/Button.tsx";
 import { Message } from "../../ui/feedback/Message.tsx";
 import { Checkbox } from "../../ui/form/Checkbox.tsx";
 import { SegmentedToggle } from "../../ui/form/SegmentedToggle.tsx";
@@ -29,10 +28,8 @@ import { useServiceSparklines } from "./useServiceSparklines.ts";
 
 export function ServiceList({
   selected,
-  onHide,
 }: {
   readonly selected: string | undefined;
-  readonly onHide: () => void;
 }) {
   const { t } = useTranslation();
   const { search } = useLocation();
@@ -89,34 +86,6 @@ export function ServiceList({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-col gap-2 border-b border-line px-3 py-2.5">
-        <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold text-ink">
-            {t("services.title")}
-          </h2>
-          <p role="status" className="font-mono text-xs text-muted">
-            {t("services.list.shown", {
-              shown: shown.length,
-              total: all.length,
-            })}
-          </p>
-          <Button
-            tone="quiet"
-            size="icon-sm"
-            icon="hide"
-            aria-label={t("services.list.hide")}
-            title={t("services.list.hide")}
-            onClick={onHide}
-            className="ml-auto max-lg:hidden"
-          />
-        </div>
-        <TextInput
-          type="search"
-          size="sm"
-          aria-label={t("services.list.search")}
-          placeholder={t("services.list.searchPlaceholder")}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <SegmentedToggle
             label={t("services.list.sort")}
@@ -134,6 +103,14 @@ export function ServiceList({
             className="text-xs"
           />
         </div>
+        <TextInput
+          type="search"
+          size="sm"
+          aria-label={t("services.list.search")}
+          placeholder={t("services.list.searchPlaceholder")}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
       </div>
       <div
         ref={listRef}

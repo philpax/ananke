@@ -34,6 +34,7 @@ pub(crate) fn snapshot(free_gpu_gb: &[u64]) -> DeviceSnapshot {
             id: i as u32,
             name: format!("GPU {i}"),
             total_bytes: 24 * 1024 * 1024 * 1024,
+            driver_reserved_bytes: 0,
             free_bytes: gb * 1024 * 1024 * 1024,
         })
         .collect();
