@@ -86,6 +86,9 @@ export function ServiceListRow({
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
           return;
         if ((e.target as Element).closest("a")) return;
+        // Focus the link as clicking it would, so the list's tab stop moves
+        // to this row.
+        e.currentTarget.querySelector("a")?.focus({ preventScroll: true });
         navigate(href);
       }}
       className={cn(

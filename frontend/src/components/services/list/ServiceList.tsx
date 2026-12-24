@@ -3,7 +3,13 @@
 // configured groups share one tab stop; the arrow keys, Home, and End move
 // it, and Tab from a row reaches that row's own controls.
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
 
@@ -23,7 +29,6 @@ import { ListGroup } from "./ListGroup.tsx";
 import { ServiceListRow } from "./ServiceListRow.tsx";
 import {
   GROUPINGS,
-  groupItem,
   itemForService,
   parseCollapsed,
   resolveGrouping,
@@ -92,7 +97,6 @@ export function ServiceList({
     const next = toggled(collapsed, path);
     if (searching) setSearchCollapsed(next);
     else setKeptCollapsed(JSON.stringify([...next]));
-    setFocused(groupItem(path));
   }
 
   // A deep link lands on a service that may be far down the list.
@@ -119,8 +123,14 @@ export function ServiceList({
               : undefined;
     if (target === undefined) return;
     e.preventDefault();
-    setFocused(target.dataset.listItem);
     target.focus();
+  }
+
+  // However an item came to be focused, it takes the tab stop. A focused
+  // control inside a row is not an item and leaves the stop where it is.
+  function onFocus(e: FocusEvent<HTMLDivElement>) {
+    const item = e.target.dataset.listItem;
+    if (item !== undefined) setFocused(item);
   }
 
   const renderRow = (s: ServiceSummary) => (
@@ -188,6 +198,7 @@ export function ServiceList({
       </div>
       <div
         onKeyDown={onKeyDown}
+        onFocus={onFocus}
         // The scroll padding keeps a row that the arrow keys reach clear of
         // the sticky header above it.
         className="min-h-0 flex-1 scroll-pt-10 overflow-y-auto"

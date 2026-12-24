@@ -337,13 +337,27 @@ describe("ServiceList with groups", () => {
     );
   });
 
-  it("moves the tab stop to a header that is clicked", () => {
-    renderGrouped("muse");
-    act(() => header(/^Qwen4/).click());
-    expect(header(/^Qwen4/)).toHaveAttribute("tabindex", "0");
-    expect(screen.getByRole("link", { name: "muse" })).toHaveAttribute(
-      "tabindex",
-      "-1",
-    );
+  it("moves the tab stop to whatever was clicked last", () => {
+    renderGrouped();
+    // A browser focuses what it clicks; jsdom's `click` does not.
+    const click = (element: HTMLElement) =>
+      act(() => {
+        element.focus();
+        element.click();
+      });
+    const tabStops = () =>
+      [...document.querySelectorAll('[data-list-item][tabindex="0"]')].map(
+        (el) => el.getAttribute("data-list-item"),
+      );
+    click(header(/^Qwen4/));
+    expect(tabStops()).toEqual(["group:Qwen4"]);
+    click(screen.getByRole("link", { name: "muse" }));
+    expect(tabStops()).toEqual(["service:muse"]);
+
+    // The rest of a row is not focusable, so the click hands focus over.
+    const loose = screen.getByRole("link", { name: "loose" });
+    act(() => loose.closest("li")?.click());
+    expect(loose).toHaveFocus();
+    expect(tabStops()).toEqual(["service:loose"]);
   });
 });
