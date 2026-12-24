@@ -246,6 +246,54 @@ async fn busy_peer_toggle_does_not_clear_latched_does_not_fit() {
     h.cleanup().await;
 }
 
+/// A held verdict expires with time alone, and nothing announces it. The
+/// sampler notifies on every tick, and a tick that sampled nothing new has to
+/// be enough to publish the change. Only the hold itself runs on paused time,
+/// because the paused clock can overtake a frame still in the socket.
+#[tokio::test(flavor = "current_thread")]
+async fn an_unchanged_sampler_tick_publishes_an_expired_hold() {
+    let h =
+        build_harness_with_snapshot(vec![gpu_service("a"), gpu_service("b")], one_gpu(24 * GIB))
+            .await;
+    let mut services = connect(&h).await;
+    subscribe(&mut services, "s", LiveResource::Services).await;
+
+    post(&h, "/api/services/a/start").await;
+    let guard = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("a")));
+    snapshot_until(&mut services, "s", "a is busy and b does not fit", |d| {
+        service(d, "a").inflight_count == 1
+            && matches!(
+                service(d, "b").fit_verdict,
+                Some(FitVerdict::DoesNotFit { .. })
+            )
+    })
+    .await;
+    drop(guard);
+    snapshot_until(&mut services, "s", "a is idle and b is held", |d| {
+        service(d, "a").inflight_count == 0
+            && matches!(
+                service(d, "b").fit_verdict,
+                Some(FitVerdict::DoesNotFit { .. })
+            )
+    })
+    .await;
+
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(30)).await;
+    tokio::time::resume();
+    let same = h.state.snapshot.read().clone();
+    *h.state.snapshot.write() = same;
+    snapshot_until(&mut services, "s", "b needs an eviction", |d| {
+        matches!(
+            service(d, "b").fit_verdict,
+            Some(FitVerdict::NeedsEviction { .. })
+        )
+    })
+    .await;
+
+    h.cleanup().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn identical_snapshots_are_not_resent() {
     let h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
