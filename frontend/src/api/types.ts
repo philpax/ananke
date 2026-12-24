@@ -1746,6 +1746,11 @@ export interface components {
       elastic_borrower?: string | null;
       estimate?: null | components["schemas"]["EstimateSummary"];
       /**
+       * @description Display group from the service's config: names separated by slashes,
+       *     outermost first, each non-empty and without surrounding whitespace.
+       */
+      group?: string | null;
+      /**
        * Format: int64
        * @description Idle-before-drain timeout.
        */
@@ -1973,6 +1978,11 @@ export interface components {
        *     endpoint is polled every two seconds.
        */
       footprint_devices?: components["schemas"]["DeviceFootprint"][];
+      /**
+       * @description Display group from the service's config: names separated by slashes,
+       *     outermost first, each non-empty and without surrounding whitespace.
+       */
+      group?: string | null;
       /**
        * @description `true` when the service's `[[service.llama_cpp]]` config has a
        *     `mmproj` entry — the standard signal that it supports vision /

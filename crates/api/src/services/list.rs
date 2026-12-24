@@ -30,6 +30,10 @@ pub struct ServiceSummary {
     /// Free-form description from the service's config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Display group from the service's config: names separated by slashes,
+    /// outermost first, each non-empty and without surrounding whitespace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     /// Whether the service is reachable through the OpenAI-compatible API,
     /// and so can be chatted with or embedded against.
     pub openai_compat: bool,
