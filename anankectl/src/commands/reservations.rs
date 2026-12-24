@@ -29,10 +29,7 @@ pub async fn reserve(
     label: Option<String>,
     no_wait: bool,
 ) -> Result<(), ApiClientError> {
-    let devices = devices
-        .iter()
-        .map(|arg| parse_device_amount(arg).map_err(ApiClientError::Usage))
-        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    let devices = parse_devices(devices).map_err(ApiClientError::Usage)?;
     let req = CreateReservationRequest {
         devices,
         label,
@@ -68,6 +65,18 @@ pub async fn unreserve(client: &ApiClient, json: bool, id: i64) -> Result<(), Ap
     Ok(())
 }
 
+/// Parse every `DEVICE=SIZE` argument, refusing a device given twice.
+fn parse_devices(args: &[String]) -> Result<BTreeMap<String, u64>, String> {
+    let mut devices = BTreeMap::new();
+    for arg in args {
+        let (device, bytes) = parse_device_amount(arg)?;
+        if devices.insert(device.clone(), bytes).is_some() {
+            return Err(format!("`{device}` is given twice"));
+        }
+    }
+    Ok(devices)
+}
+
 /// Parse `DEVICE=SIZE`, such as `gpu:0=18G` or `cpu=512MiB`, into the
 /// device id and a byte count. Sizes are binary and need a unit (`M`, `MiB`,
 /// `G`, or `GiB`); fractions are allowed.
@@ -76,11 +85,12 @@ fn parse_device_amount(arg: &str) -> Result<(String, u64), String> {
         .split_once('=')
         .ok_or_else(|| format!("`{arg}`: expected DEVICE=SIZE, such as gpu:0=18G"))?;
     let device = device.trim();
+    // The daemon knows each GPU by one spelling, so `gpu:00` is refused.
     if device != "cpu"
-        && device
+        && !device
             .strip_prefix("gpu:")
             .and_then(|n| n.parse::<u32>().ok())
-            .is_none()
+            .is_some_and(|index| format!("gpu:{index}") == device)
     {
         return Err(format!("`{device}`: expected `cpu` or `gpu:N`"));
     }
@@ -127,5 +137,22 @@ mod tests {
         assert!(parse_device_amount("tpu=1G").is_err());
         assert!(parse_device_amount("gpu:0").is_err());
         assert!(parse_device_amount("gpu:0=5T").is_err());
+        assert!(parse_device_amount("gpu:00=1G").is_err());
+    }
+
+    #[test]
+    fn a_device_given_twice_is_refused() {
+        let args = |args: &[&str]| args.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(
+            parse_devices(&args(&["gpu:0=1G", "gpu:1=2G"])),
+            Ok(BTreeMap::from([
+                ("gpu:0".into(), GIB),
+                ("gpu:1".into(), 2 * GIB)
+            ]))
+        );
+        assert_eq!(
+            parse_devices(&args(&["gpu:0=1G", "gpu:0=2G"])),
+            Err("`gpu:0` is given twice".into())
+        );
     }
 }

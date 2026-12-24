@@ -359,12 +359,15 @@ fn requested_mb(
     Ok(want)
 }
 
-/// Parse a device id (`"cpu"` or `"gpu:N"`).
+/// Parse a device id (`"cpu"` or `"gpu:N"`), in the one spelling the daemon
+/// writes. Accepting `gpu:00` as well would let two entries of a request name
+/// one GPU, and the later amount would replace the earlier.
 fn parse_device(key: &str) -> Option<DeviceSlot> {
     if key == "cpu" {
         return Some(DeviceSlot::Cpu);
     }
-    key.strip_prefix("gpu:")?.parse().ok().map(DeviceSlot::Gpu)
+    let slot = DeviceSlot::Gpu(key.strip_prefix("gpu:")?.parse().ok()?);
+    (ananke_supervise::slot_to_key(&slot) == key).then_some(slot)
 }
 
 fn device_bytes(row: &BTreeMap<DeviceSlot, u64>) -> BTreeMap<String, u64> {
@@ -419,5 +422,7 @@ mod tests {
         assert_eq!(parse_device("gpu:1"), Some(DeviceSlot::Gpu(1)));
         assert_eq!(parse_device("gpu:x"), None);
         assert_eq!(parse_device("GPU0"), None);
+        assert_eq!(parse_device("gpu:00"), None);
+        assert_eq!(parse_device("gpu:+1"), None);
     }
 }

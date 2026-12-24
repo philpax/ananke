@@ -565,3 +565,22 @@ async fn a_dynamic_service_that_is_serving_outlasts_an_idle_one() {
     drop(guard);
     h.cleanup().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_has_one_name_and_one_amount() {
+    let h = build_harness(vec![]).await;
+    *h.state.snapshot.write() = gpu_snapshot(24);
+    for bad in [
+        // `gpu:0` under a second name, alone and beside the first.
+        r#"{"devices":{"gpu:00":1073741824}}"#,
+        r#"{"devices":{"gpu:+0":1073741824}}"#,
+        r#"{"devices":{"gpu:0":8589934592,"gpu:00":1073741824}}"#,
+        r#"{"devices":{"gpu:0":8589934592,"gpu:0":1073741824}}"#,
+    ] {
+        let (st, body) = reserve(&h.state, bad).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}: {body}");
+    }
+    assert!(h.state.allocations.lock().is_empty());
+
+    h.cleanup().await;
+}
