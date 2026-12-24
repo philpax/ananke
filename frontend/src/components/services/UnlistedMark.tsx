@@ -15,7 +15,7 @@ export function UnlistedMark({
   if (!service.openai_compat || service.listed) return null;
   return (
     <span
-      className="inline-flex items-center"
+      className="inline-flex shrink-0 items-center"
       title={t("services.unlistedHint")}
     >
       <Icon name="unlisted" size="3.5" className="text-soft" />

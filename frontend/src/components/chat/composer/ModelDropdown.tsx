@@ -1,5 +1,6 @@
-// The composer's model picker: a button showing the model's state and
-// vision support that opens into a filter field over the chat models.
+// The composer's model picker: a button showing the model's state, vision
+// support, and whether it is unlisted, that opens into a filter field over
+// the chat models.
 // Enter picks the first match and Escape closes.
 
 import { useEffect, useRef, useState } from "react";
@@ -9,6 +10,7 @@ import type { ServiceSummary } from "../../../api/client.ts";
 import { cn } from "../../ui/cn.ts";
 import { fieldVariants } from "../../ui/form/fieldVariants.ts";
 import { TextInput } from "../../ui/form/TextInput.tsx";
+import { UnlistedMark } from "../../services/UnlistedMark.tsx";
 import { Icon } from "../../ui/icon/Icon.tsx";
 import { StatusDot } from "../../ui/status/StatusDot.tsx";
 
@@ -136,6 +138,7 @@ function ModelLabel({ service }: { readonly service: ServiceSummary }) {
           <span className="sr-only">vision</span>
         </span>
       )}
+      <UnlistedMark service={service} />
     </>
   );
 }
