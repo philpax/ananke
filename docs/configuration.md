@@ -1004,11 +1004,13 @@ At startup ananke reconciles what it finds against those records. Every containe
 
 The owner UUID lives in the database, so a copied `data_dir` arrives with the original's UUID and its records of what was running. ananke stores the directory's path beside the UUID, and compares the two each time it opens the database. If the path has changed, the daemon takes a new UUID, forgets the copied records, and leaves every container and process started from the old directory alone. A second daemon can then run from the copy, with its own listen ports, while the first is up.
 
-**This only works if the original has started at least once on this version, or a later one, before you copy it.** That start is what records its path. A copy with no recorded path cannot be recognised: its daemon keeps the original's UUID and removes the original's containers. If the original has not started on this version, or you are not sure, clear the identity in the copy before its daemon first starts. This needs the `sqlite3` command-line tool:
+**This only works if the original has started at least once on this version, or a later one, before you copy it.** That start is what records its path. A copy with no recorded path cannot be recognised: its daemon keeps the original's UUID and removes the original's containers. If the original has not started on this version, or you are not sure, clear the identity in the copy, and the records that came with it, before its daemon first starts. This needs the `sqlite3` command-line tool:
 
 ```sh
-sqlite3 <data_dir>/ananke.sqlite "DELETE FROM installation_metadata"
+sqlite3 <data_dir>/ananke.sqlite "DELETE FROM installation_metadata; DELETE FROM running_services; DELETE FROM container_launch_intents;"
 ```
+
+The daemon then takes a new UUID when it starts. Service history, logs, and metrics are kept.
 
 A daemon that finds a UUID with no recorded path logs a line saying that it recorded the path and kept the UUID. Seeing that line from a copy means it still shares the original's UUID.
 

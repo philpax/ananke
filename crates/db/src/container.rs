@@ -443,16 +443,31 @@ mod tests {
 
     #[tokio::test]
     async fn clearing_the_identity_separates_copies_that_share_one() {
-        // The documented remedy for copies made before directories were
-        // recorded, which nothing here can tell apart.
+        // The remedy documented in docs/configuration.md and the changelog, for
+        // copies made before directories were recorded. Nothing here can tell
+        // those apart, so the copied records have to go by hand as well.
         let (db, owner) = populated().await;
-        db.with_connection(|conn| conn.execute("DELETE FROM installation_metadata", []))
-            .unwrap();
+        db.with_connection(|conn| {
+            conn.execute_batch(
+                "DELETE FROM installation_metadata;
+                 DELETE FROM running_services;
+                 DELETE FROM container_launch_intents;",
+            )
+        })
+        .unwrap();
 
         let copy = db.copy_in_memory_to(Path::new(COPY)).await.unwrap();
 
+        assert!(copy.take_relocation().is_none());
         assert_ne!(copy.ensure_owner_uuid().await.unwrap(), owner);
         assert_eq!(stored_dir(&copy).as_deref(), Some(COPY.as_bytes()));
+        assert!(copy.list_running().await.unwrap().is_empty());
+        assert!(copy.list_launch_intents().await.unwrap().is_empty());
+        assert_eq!(
+            copy.resolve_service_id("demo").await.unwrap(),
+            db.resolve_service_id("demo").await.unwrap(),
+            "the service and its history survive"
+        );
     }
 
     #[tokio::test]
