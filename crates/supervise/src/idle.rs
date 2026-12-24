@@ -510,9 +510,15 @@ impl RunLoop {
     /// it watches is making room, or is on its way out beside one that is. Any
     /// other peer is what really blocks it, and keeps the clock running.
     fn waits_only_for_evictions(&self) -> bool {
+        let leaving = |peer: &SmolStr| {
+            self.deps
+                .registry
+                .get(peer)
+                .is_some_and(|handle| handle.is_draining())
+        };
         let mut watched = self.queued_watch.iter();
         watched.clone().any(|peer| self.has_claim(peer))
-            && watched.all(|peer| self.has_claim(peer) || self.is_leaving(peer))
+            && watched.all(|peer| self.has_claim(peer) || leaving(peer))
     }
 
     /// Fail the queued Ensure because the peers it watches stayed busy for
