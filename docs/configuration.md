@@ -339,7 +339,7 @@ name = "big-model-runtime"
 listed = false
 ```
 
-Only the listing changes. A request that names the service still reaches it, with the same errors as for a listed service, so this setting does not restrict access. The management API, `anankectl`, and the web UI still show the service, and show that it is unlisted. The setting has no effect on a `command` service without an [`openai_proxy`](#openai-proxy) block, which is never listed.
+Only the listing changes. A request that names the service still reaches it, with the same errors as for a listed service, so this setting does not restrict access. A service inherits `listed` through `extends`: hiding a base service also hides each of its children, until the child sets `listed = true`. The management API, `anankectl`, and the web UI still show the service, and show that it is unlisted. The setting has no effect on a `command` service without an [`openai_proxy`](#openai-proxy) block, which is never listed.
 
 ### Tracking
 

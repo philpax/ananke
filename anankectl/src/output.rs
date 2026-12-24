@@ -235,8 +235,9 @@ pub fn state_label(state: ServiceStateKind, reason: Option<DisableReason>) -> St
     }
 }
 
-/// How a service appears on the OpenAI-compatible API: listed in `/v1/models`,
-/// reachable by name only, or a dash when it is not on that API.
+/// How the config offers a service on the OpenAI-compatible API, or a dash for
+/// a service that is not on it. This is the setting and not the current state:
+/// a disabled service still reads `listed`, although `/v1/models` omits it.
 fn openai_listing(openai_compat: bool, listed: bool) -> &'static str {
     match (openai_compat, listed) {
         (true, true) => "listed",
