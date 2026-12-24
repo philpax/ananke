@@ -21,7 +21,9 @@ pub use auto_restart::{
     RawSpecCollapseSettings, RawTtftStallSettings, Toggle,
 };
 pub use command::{RawCommandService, RawOpenAiProxy};
-pub use common::{RawFilters, RawHealth, RawServiceCommon, RawServiceDevices, RawTracking};
+pub use common::{
+    RawAlias, RawFilters, RawHealth, RawServiceCommon, RawServiceDevices, RawTracking,
+};
 pub use container::{RawContainerConfig, RawContainerMount, RawPortPublication};
 pub use llama_cpp::{
     EstimationConfig, RawExpertOffload, RawIkSettings, RawLlamaCppService, RawRuntime,

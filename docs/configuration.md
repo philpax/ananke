@@ -144,6 +144,7 @@ These fields appear at the top level of every `[[service]]` block, regardless of
 | `listed` | bool | `true` | Whether `GET /v1/models` lists the service. An unlisted service still answers requests that name it (see [Model listing](#model-listing)). |
 | `max_input_tokens` | u32 | none | Largest prompt the service accepts, in tokens. `command` services only (see [Context limits](#context-limits)). |
 | `max_tokens` | u32 | none | Largest completion the service generates, in tokens. `command` services only (see [Context limits](#context-limits)). |
+| `alias` | array of table | none | Further model names that the service answers to (see [Aliases](#aliases)). |
 | `filters` | table | none | Changes made to each request before forwarding (see [Request Filters](#request-filters)). |
 | `metadata` | map string → toml value | none | Arbitrary values exposed through the API (see [Metadata](#metadata)). |
 | `devices` | table | none | Which devices the service may use, and how it is split across them (see [Placement](#placement)). |
@@ -304,7 +305,7 @@ set_params = { max_tokens = 4096 }       # Force these JSON key/value pairs
 
 > **Note:** `openai_proxy.upstream_model` (for command services) overrides any `filters.set_params.model`, because the model rewrite happens *after* filters are applied. Filters can still strip or set other JSON keys. See [OpenAI Proxy](#openai-proxy).
 
-After the filters, ananke sets `stream_options.include_usage` to `true` on a streaming completion request that leaves it unset, so that the request's token counts are recorded. Clients can then receive a final usage chunk that they did not ask for. To opt a service out, or to serve an upstream that rejects the field, strip it:
+After the filters and any [alias](#aliases) `set_params`, ananke sets `stream_options.include_usage` to `true` on a streaming completion request that leaves it unset, so that the request's token counts are recorded. Clients can then receive a final usage chunk that they did not ask for. To opt a service out, or to serve an upstream that rejects the field, strip it:
 
 ```toml
 [service.filters]
@@ -333,7 +334,7 @@ These are opaque to the daemon - they exist only to be echoed back to clients (D
 
 ### Model listing
 
-A service on the OpenAI-compatible API appears in `GET /v1/models` while it is idle, starting, or running. Set `listed = false` to keep it out of that list, for example when only one internal client uses it, or when a proxy in front of ananke offers it under another name:
+A service on the OpenAI-compatible API appears in `GET /v1/models` while it is idle, starting, or running. Set `listed = false` to keep it out of that list, for example when only one internal client uses it, or when clients should use its [aliases](#aliases) instead:
 
 ```toml
 [[service]]
@@ -362,6 +363,47 @@ A runtime can enforce one cap over the prompt and the completion together, as vL
 A child service inherits both limits through `extends`. It can replace an inherited limit, but it cannot remove one. Declare a limit that not every child shares on the children themselves, and not on the service that they extend.
 
 A `llama-cpp` service that sets either field is rejected.
+
+### Aliases
+
+A service can answer to further model names. An alias gives clients a name that stays the same when the service behind it is replaced, and several aliases can offer one running model with different request settings:
+
+```toml
+[[service]]
+name = "big-model"
+# ...
+
+[[service.alias]]
+name = "default-agent"
+
+[[service.alias]]
+name = "big-model-fast"
+set_params = { reasoning_effort = "low" }
+```
+
+A request to the OpenAI-compatible API whose `model` is an alias is handled as a request for the service: it starts, queues, and fails in the same way, and its metrics count towards the service. Error messages use the name that the client sent, and the metrics store records it on each request.
+
+ananke changes the request body in this order:
+
+1. `model` becomes the service's name, so that the rest does not depend on which name the client used.
+2. The service's [`filters`](#request-filters) apply.
+3. The alias's `set_params` apply, so an alias can override a filter. Setting `model` here is a config error.
+4. `model` becomes [`openai_proxy.upstream_model`](#openai-proxy), if the service has one.
+5. `stream_options.include_usage` is set on a streaming completion that still leaves it unset, unless the service strips `stream_options`.
+
+An alias cannot share its name with a service or with another alias, because either would make the name ambiguous. This also holds for a reload: a config that adds a service under an existing alias's name is rejected, and the config in force stays. A reload that adds, changes, moves, or removes an alias takes effect on the next request without restarting a service.
+
+`GET /v1/models` lists each alias next to its service, with the same modality, context limits, and metadata. An alias has its own `listed` setting, which is independent of the service's: a service with `listed = false` can be offered only under its aliases.
+
+Aliases are model names on the OpenAI-compatible API. The management API and the service's own port do not know them. The llama.cpp-native endpoints accept an alias to choose the service, and forward the request unchanged, without the alias's `set_params`. A service does not inherit aliases through `extends`.
+
+<!-- fields: RawAlias -->
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | *required* | Model name that clients send. Unique among every service name and alias. |
+| `set_params` | map string → toml value | none | JSON key/value pairs to set on the body of a request that uses this name, after the service's `filters`. Setting `model` is an error. |
+| `listed` | bool | `true` | Whether `GET /v1/models` lists the alias. Independent of the service's own `listed`. |
 
 ### Tracking
 
@@ -1083,6 +1125,7 @@ Merge rules:
 - Scalars: child overrides parent.
 - Sub-tables: deep-merged field-by-field.
 - Arrays: child replaces parent outright.
+- `alias` blocks: never inherited, because an alias names one service.
 - `*_append` fields (e.g., `extra_args_append`): concatenated with parent's list.
 - `name`, `port`, `extends`, and `template` must be overridden in the child.
 - Cross-template inheritance is an error.

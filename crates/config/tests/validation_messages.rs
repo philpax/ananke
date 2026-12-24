@@ -53,6 +53,13 @@ const CORPUS: &[&str] = &[
     "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\nmax_tokens = 1024\n",
     "[[service]]\nname = \"a\"\ntemplate = \"command\"\ncommand = [\"x\"]\nport = 1\nallocation.mode = \"static\"\nallocation.reserve_gb = 1\nmax_input_tokens = 0\n",
     "[[service]]\nname = \"a\"\ntemplate = \"command\"\ncommand = [\"x\"]\nport = 1\nallocation.mode = \"static\"\nallocation.reserve_gb = 1\nmax_tokens = 0\n",
+    "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\nalias = [{ name = \"a\" }]\n",
+    "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\nalias = [{ name = \"x\" }, { name = \"x\" }]\n",
+    "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\nalias = [{ name = \"\" }]\n",
+    "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\nalias = [{ name = \"x\", set_params = { model = \"y\" } }]\n",
+    "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\nalias = [{ name = \"x\", set_params = { top_p = nan } }]\n",
+    "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\nfilters.set_params = { top_p = nan }\n",
+    "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\nalias = [{ listed = false }]\n",
 ];
 /// Path of the pinned rendering, relative to this test file.
 const EXPECTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/validation_messages.txt");

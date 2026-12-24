@@ -706,6 +706,32 @@ lifecycle = "on_demand"
         }
     }
 
+    /// A service added under a name that is already an alias would make that
+    /// name ambiguous, so the config in force stays.
+    #[tokio::test]
+    async fn apply_rejects_a_service_named_like_an_alias() {
+        let (fs, toml, path) = fixture();
+        let manager = ConfigManager::open_with_fs(path, EventBus::new(), fs)
+            .await
+            .unwrap();
+        let aliased = format!("{toml}[[service.alias]]\nname = \"agent\"\n");
+        let (_, hash) = manager.raw();
+        assert!(manager.apply(aliased.clone(), hash).await.is_ok());
+
+        let (_, service) = toml.split_once("[[service]]").unwrap();
+        let service = service
+            .replace("demo\"", "agent\"")
+            .replace("11435", "11436");
+        let (_, hash) = manager.raw();
+        let result = manager
+            .apply(format!("{aliased}[[service]]{service}"), hash)
+            .await;
+        assert!(matches!(result, Err(ApplyError::Invalid(_))));
+        let eff = manager.effective();
+        let target = eff.resolve_model("agent").unwrap();
+        assert_eq!(target.service.name, "demo");
+    }
+
     #[tokio::test]
     async fn apply_rejects_invalid_toml() {
         let (fs, _toml, path) = fixture();

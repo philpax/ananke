@@ -21,7 +21,7 @@ use crate::{
     validate::{
         AllocationMode, DaemonValidationCtx, DeviceSlot, Filters, HealthSettings, PlacementPolicy,
         ServiceConfig, ServiceValidationState, Template, TemplateConfig, build_ananke_metadata,
-        command_uses_port_placeholder, fail, parse_duration_ms, toml_value_to_json,
+        command_uses_port_placeholder, fail, params_to_json, parse_duration_ms, validate_aliases,
         validate_auto_restart, validate_bridge_command_endpoint, validate_command,
         validate_container, validate_llama_cpp, validate_tracking,
     },
@@ -125,7 +125,8 @@ pub(crate) fn validate_service(
     let metadata = build_ananke_metadata(common.metadata.as_ref())
         .map_err(|e| fail(format!("service {name} metadata: {e}")))?;
     let modality = common.modality.unwrap_or_default();
-    let listed = common.listed.unwrap_or(true);
+    let listed = common.listed.unwrap_or(RawServiceCommon::DEFAULT_LISTED);
+    let aliases = validate_aliases(&name, common.alias.as_deref().unwrap_or_default())?;
     // llama-cpp always speaks OpenAI. Command services opt in by
     // setting `[service.openai_proxy] upstream_model = ...`; that's
     // also where the model-name rewrite to the upstream lives.
@@ -386,13 +387,10 @@ pub(crate) fn validate_service(
         if let Some(strip) = &raw_filters.strip_params {
             filters.strip_params = strip.clone();
         }
-        if let Some(set) = &raw_filters.set_params {
-            for (k, v) in set {
-                let json_val = toml_value_to_json(v.clone())
-                    .map_err(|e| fail(format!("service {name} filters.set_params[{k}]: {e}")))?;
-                filters.set_params.insert(k.clone(), json_val);
-            }
-        }
+        filters.set_params = params_to_json(
+            &format!("service {name} filters.set_params"),
+            raw_filters.set_params.as_ref(),
+        )?;
     }
 
     let start_queue_depth = common
@@ -511,6 +509,7 @@ pub(crate) fn validate_service(
         description: common.description.clone(),
         modality,
         listed,
+        aliases,
         start_queue_depth,
         extra_args: all_extra,
         env,

@@ -26,6 +26,35 @@ pub struct EffectiveConfig {
     pub services: Vec<ServiceConfig>,
 }
 
+impl EffectiveConfig {
+    /// The service that `model` names, either by the service's own name or by
+    /// one of its aliases. Validation lets at most one service match.
+    pub fn resolve_model(&self, model: &str) -> Option<ModelTarget<'_>> {
+        self.services.iter().find_map(|service| {
+            if service.name == model {
+                return Some(ModelTarget {
+                    service,
+                    alias: None,
+                });
+            }
+            let alias = service.aliases.iter().find(|a| a.name == model)?;
+            Some(ModelTarget {
+                service,
+                alias: Some(alias),
+            })
+        })
+    }
+}
+
+/// What a request's `model` field resolves to.
+#[derive(Debug, Clone, Copy)]
+pub struct ModelTarget<'a> {
+    /// The service that handles the request.
+    pub service: &'a ServiceConfig,
+    /// The alias the request used, or `None` for the service's own name.
+    pub alias: Option<&'a AliasConfig>,
+}
+
 /// Daemon-global settings resolved from the `[daemon]`, `[openai_api]`,
 /// and `[devices]` blocks.
 #[derive(Debug, Clone)]
@@ -137,6 +166,8 @@ pub struct ServiceConfig {
     /// Whether `GET /v1/models` lists the service under its own name. Requests
     /// that name it are routed the same either way.
     pub listed: bool,
+    /// Further model names that reach this service.
+    pub aliases: Vec<AliasConfig>,
     /// Capacity of the queue for requests arriving while the service is starting.
     pub start_queue_depth: usize,
     /// Extra arguments appended to the resolved command line.
@@ -194,6 +225,20 @@ impl ServiceConfig {
             .map(|cmd| cmd.context_limits)
             .unwrap_or_default()
     }
+}
+
+/// A validated `[[service.alias]]` block.
+#[derive(Debug, Clone)]
+pub struct AliasConfig {
+    /// The model name clients send. Distinct from every service name and from
+    /// every other alias in the config.
+    pub name: SmolStr,
+    /// Fields written to the request body after the service's filters. Never
+    /// contains `model`.
+    pub set_params: BTreeMap<String, serde_json::Value>,
+    /// Whether `GET /v1/models` lists the alias, whatever the service's own
+    /// `listed` says.
+    pub listed: bool,
 }
 
 /// The validated template-specific half of a service config.

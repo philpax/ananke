@@ -52,6 +52,11 @@ let
     allow_cors = optional types.bool "Allow cross-origin requests from browsers. Set to `false` to block browser-based access.";
     max_body_mb = optional types.ints.unsigned "Max request body size in MiB. Raise for large or many images (vision payloads are base64-encoded).";
   };
+  RawAlias = table {
+    name = required string "Model name that clients send. Unique among every service name and alias.";
+    set_params = optional (types.attrsOf types.anything) "JSON key/value pairs to set on the body of a request that uses this name, after the service's `filters`. Setting `model` is an error.";
+    listed = optional types.bool "Whether `GET /v1/models` lists the alias. Independent of the service's own `listed`.";
+  };
   RawAllocation = table {
     mode = optional string "`\"static\"` or `\"dynamic\"`. A `llama-cpp` service has no `allocation` block, because the estimator sizes it.";
     reserve_gb = optional types.number "`static` only. Memory to reserve, in GiB — host RAM for a cpu-only service, VRAM otherwise. Required for `static`. Accepted as `vram_gb` for pre-rename configs.";
@@ -148,6 +153,7 @@ let
     listed = optional types.bool "Whether `GET /v1/models` lists the service. An unlisted service still answers requests that name it (see Model listing).";
     max_input_tokens = optional types.ints.u32 "Largest prompt the service accepts, in tokens. `command` services only (see Context limits).";
     max_tokens = optional types.ints.u32 "Largest completion the service generates, in tokens. `command` services only (see Context limits).";
+    alias = optional (types.listOf RawAlias) "Further model names that the service answers to (see Aliases).";
     filters = optional RawFilters "Changes made to each request before forwarding (see Request Filters).";
     metadata = optional (types.attrsOf types.anything) "Arbitrary values exposed through the API (see Metadata).";
     devices = optional RawServiceDevices "Which devices the service may use, and how it is split across them (see Placement).";

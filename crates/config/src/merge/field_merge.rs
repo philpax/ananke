@@ -177,6 +177,8 @@ fn merge_common(
     // about one service. The chain is resolved here, and the rename later.
     merged.extends = None;
     merged.migrate_from = child.migrate_from.clone();
+    // Nor are aliases: a name has to reach one service.
+    merged.alias = child.alias.clone();
 
     take!(lifecycle);
     take!(priority);
