@@ -51,7 +51,6 @@ impl<'a> Packer<'a> {
 
         let mut gpus = self.allowed_gpus.clone();
         gpus.sort_unstable();
-        gpus.dedup();
         let budgets: Vec<u64> = gpus
             .iter()
             .map(|gpu| self.gpu_remaining.get(gpu).copied().unwrap_or(0))

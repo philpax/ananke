@@ -212,15 +212,26 @@ fn a_refill_stays_on_the_cards_first_fit_chose() {
     assert_eq!(packed.args.tensor_split, Some(vec![12, 12, 0]));
 }
 
-/// `gpu_allow` may name a card twice, which must not double its budget.
+/// `gpu_allow` may name a card twice. That must not double its budget, or give
+/// it a second entry in a split the child reads by position.
 #[test]
-fn a_card_allowed_twice_is_filled_once() {
-    let estimate = trivial_estimate(30, 1024);
+fn a_card_allowed_twice_counts_once() {
     let mut placement = gpu_only("twice");
     placement.gpu_allow = vec![0, 0];
-    let snap = snapshot(&[24]);
-    let error = pack(&estimate, &placement, &snap, &AllocationTable::new()).unwrap_err();
+    let none = AllocationTable::new();
+    let too_big = trivial_estimate(30, 1024);
+    let error = pack(&too_big, &placement, &snapshot(&[24]), &none).unwrap_err();
     assert!(matches!(error, PackError::LayerDoesNotFit { .. }));
+
+    placement.gpu_allow = vec![0, 0, 1];
+    let spans = trivial_estimate(30, 1024);
+    let cards = snapshot(&[24, 24]);
+    let packed = pack(&spans, &placement, &cards, &none).unwrap();
+    assert_eq!(packed.args.tensor_split, Some(vec![22, 8]));
+
+    placement.split_mode = SplitMode::Tensor;
+    let sharded = pack(&spans, &placement, &cards, &none).unwrap();
+    assert_eq!(sharded.args.tensor_split, Some(vec![1, 1]));
 }
 
 /// `-ngl` counts from the end of the model, so a partial offload leaves the

@@ -8,7 +8,8 @@ use smol_str::SmolStr;
 use crate::{AllocationTable, devices::DeviceSnapshot};
 
 /// The GPUs this service may be placed on: every GPU in the snapshot, narrowed
-/// by `gpu_allow` when set, and empty for a `CpuOnly` service.
+/// by `gpu_allow` when set, and empty for a `CpuOnly` service. A GPU that
+/// `gpu_allow` repeats is listed once: every caller counts entries as GPUs.
 pub(super) fn allowed_gpu_list(placement: &PlacementInputs, snapshot: &DeviceSnapshot) -> Vec<u32> {
     if placement.policy == PlacementPolicy::CpuOnly {
         return Vec::new();
@@ -17,12 +18,13 @@ pub(super) fn allowed_gpu_list(placement: &PlacementInputs, snapshot: &DeviceSna
     if placement.gpu_allow.is_empty() {
         all
     } else {
-        placement
-            .gpu_allow
-            .iter()
-            .copied()
-            .filter(|id| all.contains(id))
-            .collect()
+        let mut allowed = Vec::new();
+        for id in &placement.gpu_allow {
+            if all.contains(id) && !allowed.contains(id) {
+                allowed.push(*id);
+            }
+        }
+        allowed
     }
 }
 
