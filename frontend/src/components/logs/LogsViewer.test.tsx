@@ -1,5 +1,5 @@
 // Container output arrives on a third stream. These check that the viewer
-// treats it as its own thing: `both` includes it, `stdout` does not sweep it
+// treats it as its own thing: `all` includes it, `stdout` does not sweep it
 // up, and it renders under its own marker rather than being mistaken for
 // the child's stdout.
 
@@ -21,8 +21,8 @@ const buffer: readonly LogLine[] = [
 ];
 
 describe("logs_viewer_filters_and_labels_combined", () => {
-  it("includes every stream under `both`", () => {
-    expect(filterLines(buffer, "both", null, "")).toHaveLength(3);
+  it("includes every stream under `all`", () => {
+    expect(filterLines(buffer, "all", null, "")).toHaveLength(3);
   });
 
   it("selects only container output under `combined`", () => {
@@ -39,7 +39,7 @@ describe("logs_viewer_filters_and_labels_combined", () => {
   it("composes with the run and search filters", () => {
     expect(filterLines(buffer, "combined", 2, "")).toHaveLength(1);
     expect(filterLines(buffer, "combined", 1, "")).toHaveLength(0);
-    expect(filterLines(buffer, "both", null, "CONTAINER")).toHaveLength(1);
+    expect(filterLines(buffer, "all", null, "CONTAINER")).toHaveLength(1);
   });
 
   it("labels each stream distinctly", () => {

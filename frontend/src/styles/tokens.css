@@ -4,6 +4,13 @@
  * OS unless `data-theme` on <html> pins it. `color-scheme` also makes
  * native controls (date pickers, checkboxes, scrollbars) follow along.
  *
+ * `--theme-h` is the instance hue: the inline script in `index.html`
+ * hashes the hostname into it before first paint (`hashHue` in
+ * `src/util.ts` is the canonical mapping). The model-role colour
+ * expressions are the one exception to "declared once" here: they live
+ * in `theme.css`'s mapped `--color-model*` values, because the
+ * per-message hue needs use-site substitution — see the comment there.
+ *
  * Names match the `ui-redesign` branch so values can be compared side by
  * side. `theme.css` maps them onto Tailwind utilities; `tokens.test.ts`
  * holds the contrast ratios, so check it after changing a value.
@@ -23,12 +30,13 @@
   --theme-h: 269;
   --theme-s: 58%;
 
-  /* Surfaces: neutral graphite; only the selected pair is tinted. */
-  --tone-canvas: light-dark(#f3f3f5, #101114);
-  --tone-sunken: light-dark(#f8f8fa, #0a0b0d);
+  /* Surfaces: the light theme lifts the dark theme's blue graphite into
+   * slate, with the accent reserved for selection and interaction. */
+  --tone-canvas: light-dark(hsl(230 20% 95%), #101114);
+  --tone-sunken: light-dark(hsl(230 20% 97%), #0a0b0d);
   --tone-surface: light-dark(#ffffff, #17181c);
-  --tone-raised: light-dark(#ececf0, #202126);
-  --tone-hover: light-dark(#e3e3e9, #292a31);
+  --tone-raised: light-dark(hsl(230 18% 93%), #202126);
+  --tone-hover: light-dark(hsl(230 18% 89%), #292a31);
   --tone-selected: light-dark(
     hsl(var(--theme-h) 70% 94%),
     hsl(var(--theme-h) 26% 20%)
@@ -38,24 +46,40 @@
     hsl(var(--theme-h) 17% 16%)
   );
 
-  /* Lines. `line-control` is the one at 3:1 for input boundaries. */
-  --line-subtle: light-dark(#e7e7ec, #292a31);
-  --line: light-dark(#d7d7de, #35363e);
-  --line-strong: light-dark(#b4b4bf, #454650);
-  --line-control: light-dark(#8a8a96, #666771);
+  /* The hero and device cells contrast in opposite directions by theme. */
+  --tone-hero: light-dark(hsl(230 20% 95%), #17181c);
+  --tone-device: light-dark(#ffffff, #121317);
+
+  /* Hierarchy surfaces below the hero. Reading down the page in dark mode
+   * gets darker; in light mode each step is lighter, so the deepest panel
+   * content is the lightest. */
+  --tone-nav: light-dark(hsl(230 18% 90%), #191a1f);
+  --tone-list: light-dark(hsl(230 18% 93%), #121317);
+  --tone-detail: light-dark(hsl(230 18% 95%), #0c0d11);
+  --tone-panel-head: light-dark(hsl(230 20% 97%), #07080b);
+  --tone-panel: light-dark(#ffffff, #030405);
+
+  /* Lines. `line-control` is the one at 3:1 for input boundaries;
+   * `line-hover` holds 3:1 in both modes across the hue band. */
+  --line-subtle: light-dark(hsl(230 16% 88%), #292a31);
+  --line: light-dark(hsl(230 14% 80%), #35363e);
+  --line-strong: light-dark(hsl(230 12% 66%), #454650);
+  --line-control: light-dark(hsl(230 10% 50%), #666771);
   --line-hover: light-dark(
-    hsl(var(--theme-h) 25% 60%),
-    hsl(var(--theme-h) 17% 40%)
+    hsl(var(--theme-h) 25% 44%),
+    hsl(var(--theme-h) 17% 48%)
   );
 
-  /* Accent, all derived from the hue. */
+  /* Accent, all derived from the hue. The light side sits one point
+   * darker so magenta keeps 4.5:1 on the canvas; tokens.test.ts sweeps
+   * the band the mapping allows. */
   --accent-strong: hsl(var(--theme-h) var(--theme-s) 48%);
   --accent-data: light-dark(
     hsl(var(--theme-h) 55% 52%),
     hsl(var(--theme-h) 64% 63%)
   );
   --accent: light-dark(
-    hsl(var(--theme-h) 55% 46%),
+    hsl(var(--theme-h) 55% 45%),
     hsl(var(--theme-h) 60% 70%)
   );
   --accent-hover: light-dark(
@@ -121,7 +145,9 @@
   --series-6-fill: color-mix(in srgb, var(--series-6) 12%, transparent);
   --device-cpu: var(--text-soft);
 
-  /* Chat roles. The model side sits 55 degrees round the wheel. */
+  /* Chat roles. The user side sits on the theme hue; the model side's
+   * expressions live in `theme.css`, keyed by the per-message
+   * `--model-h`. */
   --role-user-surface: light-dark(
     hsl(var(--theme-h) 50% 97%),
     hsl(var(--theme-h) 29% 13%)
@@ -134,21 +160,9 @@
     hsl(var(--theme-h) 30% 86%),
     hsl(var(--theme-h) 24% 29%)
   );
-  --role-model-surface: light-dark(
-    hsl(calc(var(--theme-h) - 55) 40% 97%),
-    hsl(calc(var(--theme-h) - 55) 30% 11%)
-  );
-  --role-model-raised: light-dark(
-    hsl(calc(var(--theme-h) - 55) 35% 93%),
-    hsl(calc(var(--theme-h) - 55) 31% 15%)
-  );
-  --role-model-line: light-dark(
-    hsl(calc(var(--theme-h) - 55) 25% 80%),
-    hsl(calc(var(--theme-h) - 55) 25% 27%)
-  );
-  --role-model-accent: light-dark(
-    hsl(calc(var(--theme-h) - 55) 40% 42%),
-    hsl(calc(var(--theme-h) - 55) 38% 54%)
+  --role-user-raised: light-dark(
+    hsl(var(--theme-h) 45% 93%),
+    hsl(var(--theme-h) 30% 17%)
   );
 
   /* Syntax, shared by CodeMirror and highlight.js. */

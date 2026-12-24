@@ -3,145 +3,144 @@
 
 use std::path::PathBuf;
 
+use ananke_config_schema::ConfigSchema;
 use serde::Deserialize;
 use smol_str::SmolStr;
 
 use crate::parse::{RawContainerConfig, RawServiceCommon};
 
 /// A raw `llama-cpp`-template service: model, runtime, and serving knobs.
-#[derive(Debug, Default, Deserialize, Clone)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawLlamaCppService {
     /// Fields shared with every template variant, flattened at top level.
     #[serde(flatten)]
     pub common: RawServiceCommon,
-    /// Serving runtime, as a tagged table:
-    /// `runtime = { kind = "ik-llama", mla = 1, dsa = true, ... }`.
-    /// Absent means mainline llama.cpp. Runtime-specific options live
-    /// inside the table, so fork-only knobs are *unrepresentable* on the
-    /// mainline runtime rather than merely validated away. Fork-only
-    /// behaviour (flag dialect, estimator shapes) keys
-    /// off the variant. Point `llama_server` at a matching binary — the
-    /// validator can't check that, but each runtime rejects the other's
-    /// flags at spawn.
+    /// Serving runtime, tagged by `kind`: `{ kind = "ik-llama", mla = 1, dsa =
+    /// true, attn_max_batch = 512, runtime_repack = false }` selects the
+    /// ik_llama.cpp fork and its options (`-mla`, `-dsa -fidx`, `-amb`, `-rtr`).
+    /// Absent means mainline. `dsa` requires f16 KV. Point `llama_server` at a
+    /// matching binary. ik services use ik's `--spec-type` dialect
+    /// (`"mtp:n_max=4,p_min=0.5"`).
+    #[config_schema(doc_default = "mainline llama.cpp")]
     pub runtime: Option<RawRuntime>,
-    /// Path to the model GGUF.
+    /// Path to the GGUF model file.
+    #[config_schema(doc_default = "*required*")]
     pub model: Option<PathBuf>,
-    /// Path to the multimodal projector GGUF, for vision models.
+    /// Path to an optional vision projector GGUF. Services with an `mmproj` render
+    /// a purple `vision` badge.
     pub mmproj: Option<PathBuf>,
-    /// Context window size in tokens.
+    /// Context window size. If unset, a warning is logged and the estimator
+    /// defaults to 4096 tokens.
+    #[config_schema(default = 4096, doc_default = "`4096` (estimator default)")]
     pub context: Option<u32>,
-    /// Number of GPU layers (negative offloads the last layers to CPU).
+    /// Number of layers to offload to GPU. Negative or unset offloads all layers.
+    /// Must be `0` under `placement = "cpu-only"`.
+    #[config_schema(doc_default = "all layers")]
     pub n_gpu_layers: Option<i32>,
-    /// MoE expert-offload policy: `"off"` (no expert offload — whole-layer CPU
-    /// spill only), `"auto"` (the packer offloads the minimum experts to fit
-    /// live VRAM), or an integer `N` (offload the experts of the N tail-most
-    /// expert layers). Validated into [`crate::OffloadMode`]. Requires
-    /// a CPU-allowing placement (`placement = "hybrid"`) when not `"off"`.
+    /// MoE expert-offload policy (see [MoE Expert Offload](#moe-expert-offload)).
+    #[config_schema(default = crate::flags::expert_offload::OFF)]
     pub expert_offload: Option<RawExpertOffload>,
-    /// Whether to use flash attention.
+    /// Enable flash attention. Required for quantised KV cache types
+    /// (`cache_type_k`/`cache_type_v` other than `f16`) on mainline llama.cpp;
+    /// ik_llama handles quantised caches without this flag.
+    #[config_schema(default = false)]
     pub flash_attn: Option<bool>,
-    /// KV cache quantization format for the K tensors.
+    /// KV cache type for keys. Non-`f16` values require `flash_attn = true`
+    /// (mainline only; ik_llama is exempt).
+    #[config_schema(default = "f16")]
     pub cache_type_k: Option<SmolStr>,
-    /// KV cache quantization format for the V tensors.
+    /// KV cache type for values. Non-`f16` values require `flash_attn = true`
+    /// (mainline only; ik_llama is exempt).
+    #[config_schema(default = "f16")]
     pub cache_type_v: Option<SmolStr>,
-    /// Whether to memory-map the model file.
+    /// Memory-map the model file.
+    #[config_schema(default = true)]
     pub mmap: Option<bool>,
-    /// Whether to lock the model in RAM.
+    /// Lock the model in RAM (prevents swapping).
+    #[config_schema(default = false)]
     pub mlock: Option<bool>,
-    /// Number of parallel decoding slots.
+    /// Request parallelism (`-np`). With a non-unified KV this splits the context
+    /// budget across slots, so each request caps at `context / parallel`.
+    #[config_schema(default = 1)]
     pub parallel: Option<u32>,
-    /// Speculative-decoding type passed to llama-server's `--spec-type`
-    /// (e.g. `"draft-mtp"` for multi-token prediction). When set to
-    /// `"draft-mtp"` and the model carries an MTP head
-    /// (`nextn_predict_layers > 0`), the estimator adds the MTP draft
-    /// context's KV + compute overhead. MTP composes with `parallel > 1`
-    /// and `mmproj` — both are supported by current llama.cpp.
+    /// Speculative-decoding type passed to `--spec-type` (e.g. `"draft-mtp"` for
+    /// multi-token prediction).
     pub spec_type: Option<SmolStr>,
-    /// Maximum number of draft tokens per step, passed to
-    /// `--spec-draft-n-max`. Only meaningful when `spec_type` is set.
+    /// Max draft tokens per step (`--spec-draft-n-max`). Only meaningful when
+    /// `spec_type` is set.
     pub spec_draft_n_max: Option<u32>,
-    /// Separate draft-model GGUF for speculative decoding, passed to
-    /// llama-server's `-md` / `--model-draft`. Used with
-    /// `spec_type = "draft-mtp"` for model families that ship their MTP
-    /// head as a standalone file (e.g. Gemma 4's `gemma4-assistant` head)
-    /// rather than embedded in the target GGUF (Qwen 3.6). When set, the
-    /// estimator reads this file to add the draft model's resident-weight
-    /// plus compute-buffer overhead; its attention layers reuse the
-    /// target's KV cache, so it adds no context-scaling KV. See
-    /// `ananke_estimate::mtp`.
+    /// Separate draft-model GGUF for speculative decoding (`-md` /
+    /// `--model-draft`). Requires `spec_type` to be set.
     pub draft_model: Option<PathBuf>,
-    /// Use a single unified KV cache pool shared across all parallel
-    /// slots (`-kvu` / `--kv-unified`) instead of statically partitioning
-    /// the context window per slot. With `parallel > 1` this lets idle
-    /// slots lend their share to active ones; the total KV footprint is
-    /// unchanged, so the estimate does not depend on it.
+    /// Use a single unified KV cache pool shared across all parallel slots (`-kvu`
+    /// / `--kv-unified`). With `parallel > 1`, idle slots lend their share to
+    /// active ones; total KV footprint is unchanged.
+    #[config_schema(default = false)]
     pub kv_unified: Option<bool>,
-    /// When `false`, pass `--no-cache-idle-slots` so llama-server does not
-    /// retain idle slots' prompt-cache state. Unset leaves llama-server's
-    /// default (idle-slot caching on).
+    /// When `false`, pass `--no-cache-idle-slots` so idle slots' prompt-cache state
+    /// is dropped (a stability mitigation).
+    #[config_schema(default = true)]
     pub cache_idle_slots: Option<bool>,
-    /// Host RAM cap for the server's prompt cache (`-cram`, MiB), which
-    /// holds serialized evicted prompts so a returning conversation skips
-    /// reprocessing. Unset means llama.cpp's 8192 MiB default. The cap is
-    /// always passed through explicitly so the reservation and the runtime
-    /// agree on the same number; `0` disables the cache.
+    /// Host RAM cap for llama-server's prompt cache (`-cram`), which holds
+    /// serialized evicted prompts so a returning conversation skips reprocessing.
+    /// Always passed through explicitly, so the packer's host reservation and the
+    /// runtime's cap are the same number; `0` disables the cache and frees the
+    /// reservation with it.
+    #[config_schema(default = ananke_tuning::DEFAULT_CACHE_RAM_MB)]
     pub cache_ram_mb: Option<u32>,
-    /// Expose the Prometheus `/metrics` endpoint (`--metrics`).
+    /// Expose llama-server's Prometheus `/metrics` endpoint. The generation-stall
+    /// watchdog needs it and passes `--metrics` automatically while active; an
+    /// explicit `metrics = false` suppresses the flag and disables that watchdog.
+    #[config_schema(
+        doc_default = "`false`, but auto-enabled while the `generation_stall` watchdog is on"
+    )]
     pub metrics: Option<bool>,
-    /// Expose the `/slots` introspection endpoint (`--slots`).
+    /// Expose the `/slots` introspection endpoint. Note: reveals prompt contents -
+    /// avoid on network-reachable ports.
+    #[config_schema(default = false)]
     pub slots: Option<bool>,
     /// Context batch size (`-b`).
     pub batch_size: Option<u32>,
     /// Physical batch size (`-ub`).
     pub ubatch_size: Option<u32>,
-    /// CPU threads for prompt processing.
+    /// Number of CPU threads (`-t`).
     pub threads: Option<u32>,
-    /// CPU threads for generation.
+    /// Number of CPU threads for batch processing (`-tb`).
     pub threads_batch: Option<u32>,
-    /// NUMA thread-and-memory placement strategy passed to llama-server's
-    /// `--numa`: `"distribute"` (spread threads and interleave memory across
-    /// all nodes), `"isolate"` (pin to one node), or `"numactl"` (defer to
-    /// an external `numactl` mask). Validated into
-    /// [`crate::NumaStrategy`]. Unset leaves llama-server's default
-    /// (no `--numa` flag).
+    /// NUMA thread-and-memory placement strategy (`--numa`): `"distribute"`,
+    /// `"isolate"`, `"numactl"`. Unset leaves llama.cpp's default.
     pub numa: Option<SmolStr>,
-    /// Whether to use Jinja chat templating.
+    /// Use Jinja chat templates.
+    #[config_schema(default = false)]
     pub jinja: Option<bool>,
-    /// Custom chat-template file override (`--chat-template-file`).
+    /// Path to a custom chat template file.
     pub chat_template_file: Option<PathBuf>,
-    /// Per-tensor overrides of the model's tensor layout.
+    /// Manual tensor placement rules (e.g. `[ ".ffn_(up|down)_exps.=CPU" ]`).
+    /// Incompatible with sharded split modes (`row`/`tensor`).
     pub override_tensor: Option<Vec<String>>,
-    /// Sampling knobs forwarded as llama-server CLI flags.
+    /// Sampling parameters (see [Sampling](#sampling)).
     pub sampling: Option<SamplingConfig>,
-    /// Estimator overrides (compute-buffer headroom, safety factor).
+    /// Estimator overrides (see [Estimation Overrides](#estimation-overrides)).
     pub estimation: Option<EstimationConfig>,
-    /// Per-service override of the llama-server executable. Overrides
-    /// the daemon-level `daemon.llama_server` default. Has no effect
-    /// when `launcher` is set — the launcher's first element is the
-    /// executable in that case.
+    /// Per-service override of the llama-server executable. Has no effect when
+    /// `launcher` is set.
+    #[config_schema(doc_default = "daemon's `llama_server` or `$PATH`")]
     pub llama_server: Option<PathBuf>,
-    /// Full argv template that replaces the default
-    /// `llama-server -m <model> …` invocation. When set, `launcher[0]`
-    /// is the executable and `launcher[1..]` is its argv. Each entry is
-    /// substituted with the standard placeholders (`${model}`,
-    /// `${mmproj}`, `${port}`, `${name}`, `${gpu_ids}`) plus the splat
-    /// `${args}`, which expands to every llama-server flag ananke would
-    /// otherwise have emitted (excluding `-m <model>` — that lives in
-    /// `${model}` so wrappers can position it freely). Lets operators
-    /// front llama-server with a docker/podman wrapper that has its own
-    /// argv shape. Rejected when `[service.container]` is present because
-    /// both replace the host execution boundary.
+    /// Full argv template that replaces the default `llama-server -m <model> ...`
+    /// invocation (see [Custom llama-server Binary or
+    /// Wrapper](#custom-llama-server-binary-or-wrapper)). Rejected alongside
+    /// `[service.container]`.
     pub launcher: Option<Vec<String>>,
-    /// Container configuration for Docker/Podman workloads. When present,
-    /// the service runs inside a container rather than as a native process.
+    /// Run the service in a container (see [Container
+    /// Workloads](#container-workloads)).
     pub container: Option<RawContainerConfig>,
 }
 
 /// The `runtime` table of a llama-cpp-template service, tagged by
 /// `kind`. Each variant carries only the options that runtime actually
 /// has; see [`RawLlamaCppService::runtime`].
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Clone, ConfigSchema)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum RawRuntime {
     /// Mainline llama.cpp — the implicit default; carries no options
@@ -153,28 +152,26 @@ pub enum RawRuntime {
 
 /// ik_llama.cpp-specific knobs (the `runtime` table's fields when
 /// `kind = "ik-llama"`).
-#[derive(Debug, Default, Deserialize, Clone)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawIkSettings {
-    /// MLA kernel mode (`-mla`, 0-3). Mode 1 is the calibrated
-    /// recommendation alongside `dsa = true` — mode 3 gains ~8% shallow
-    /// prefill but collapses DSA's deep-prefill advantage (measured
-    /// 143 → 61 t/s at 58k depth on GLM-5.2).
+    /// MLA kernel mode (`-mla`, 0-3). Mode 1 is recommended alongside `dsa = true`:
+    /// mode 3 gains about 8% shallow prefill but collapses DSA's deep-prefill
+    /// advantage.
     pub mla: Option<u32>,
-    /// Enable DSA sparse attention (`-dsa -fidx`). Requires f16 KV —
-    /// the fork rejects quantised cache types alongside it.
+    /// Enable DSA sparse attention (`-dsa -fidx`). Requires f16 KV.
     pub dsa: Option<bool>,
     /// Attention scratch cap in MiB (`-amb`).
     pub attn_max_batch: Option<u32>,
-    /// Repack quants for CPU at load (`-rtr`). Adds load time;
-    /// unnecessary for the already-CPU-fast KS quants.
+    /// Repack quants for CPU at load (`-rtr`). Adds load time, and is unnecessary
+    /// for the already-CPU-fast KS quants.
     pub runtime_repack: Option<bool>,
 }
 
 /// Raw `expert_offload` value before validation: a mode string (`"off"` /
 /// `"auto"`) or an integer layer count. Validated into
 /// [`crate::OffloadMode`].
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, ConfigSchema)]
 #[serde(untagged)]
 pub enum RawExpertOffload {
     /// `expert_offload = N` — offload exactly N tail-most expert layers.
@@ -185,12 +182,12 @@ pub enum RawExpertOffload {
 
 /// Estimator overrides. No transformation between parse and validate layers —
 /// this type serves both.
-#[derive(Debug, Default, Deserialize, Clone)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct EstimationConfig {
-    /// Extra compute-buffer headroom (MiB) added to the estimator's own.
+    /// Override the estimated compute buffer size (MiB).
     pub compute_buffer_mb: Option<u32>,
-    /// Multiplier applied to the estimator's VRAM prediction.
+    /// Multiplier applied to the estimated VRAM footprint.
     pub safety_factor: Option<f32>,
 }
 
@@ -198,18 +195,18 @@ pub struct EstimationConfig {
 /// we actually forward are accepted; unknown keys surface as parse errors
 /// rather than silently being dropped. Shared between parse and validate
 /// layers — validation is a no-op for this type.
-#[derive(Debug, Default, Deserialize, Clone)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct SamplingConfig {
     /// Sampling temperature.
     pub temperature: Option<f32>,
-    /// Nucleus-sampling probability mass (`--top-p`).
+    /// Nucleus sampling threshold.
     pub top_p: Option<f32>,
-    /// Top-k candidate cutoff (`--top-k`).
+    /// Top-k sampling limit.
     pub top_k: Option<u32>,
-    /// Minimum token probability (`--min-p`).
+    /// Minimum-p sampling threshold.
     pub min_p: Option<f32>,
-    /// Repetition penalty.
+    /// Repeat penalty applied to generated tokens.
     pub repeat_penalty: Option<f32>,
 }
 

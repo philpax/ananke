@@ -5,6 +5,8 @@ members = [
     "crates/allocator",
     "crates/api",
     "crates/config",
+    "crates/config-schema",
+    "crates/config-schema-macro",
     "crates/db",
     "crates/devices",
     "crates/errors",
@@ -37,6 +39,8 @@ default-members = [
     "crates/allocator",
     "crates/api",
     "crates/config",
+    "crates/config-schema",
+    "crates/config-schema-macro",
     "crates/db",
     "crates/devices",
     "crates/errors",
@@ -70,6 +74,8 @@ version = "0.2.0"
 ananke-allocator = { path = "crates/allocator" }
 ananke-api = { path = "crates/api" }
 ananke-config = { path = "crates/config" }
+ananke-config-schema = { path = "crates/config-schema" }
+ananke-config-schema-macro = { path = "crates/config-schema-macro" }
 ananke-db = { path = "crates/db" }
 ananke-devices = { path = "crates/devices" }
 ananke-errors = { path = "crates/errors" }
@@ -88,7 +94,6 @@ ananke-tracking = { path = "crates/tracking" }
 ananke-time = { path = "crates/time" }
 ananke-tuning = { path = "crates/tuning" }
 ananke-tuning-schema = { path = "crates/tuning-schema" }
-ananke-calibrate = { path = "calibration/crates/calibrate" }
 ananke-dataset = { path = "calibration/crates/dataset" }
 ananke-measure = { path = "calibration/crates/measure" }
 
@@ -112,7 +117,6 @@ toml_edit = { version = "0.22", features = ["serde"] }
 
 # OpenAPI
 utoipa = { version = "5", features = ["axum_extras", "smallvec", "uuid"] }
-utoipa-axum = "0.2"
 
 # Other shared
 tracing = "0.1"
@@ -136,7 +140,7 @@ notify = "6"
 url = "2"
 
 # Linux-only
-nvml-wrapper = "0.10"
+nvml-wrapper = "0.13"
 nix = { version = "0.29", features = ["signal", "fs", "process"] }
 
 # Database
@@ -145,6 +149,11 @@ rusqlite = { version = "0.39", features = ["bundled"] }
 # Frontend bundling
 rust-embed = { version = "8", features = ["interpolate-folder-path"] }
 mime_guess = "2"
+
+# Proc macros
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }
 
 # Dev
 pretty_assertions = "1"

@@ -9,7 +9,7 @@ use ananke_api::events::Event;
 use ananke_config::validate::ServiceConfig;
 use ananke_db::Database;
 use parking_lot::Mutex as SyncMutex;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::{
@@ -25,6 +25,11 @@ use crate::{
 /// forever. A timeout escalates to SIGKILL of the shutdown child.
 const SHUTDOWN_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long [`RunLoop::end_run`] waits for a device sample that no longer
+/// counts the reaped child. A sample takes milliseconds; the bound only
+/// matters if the sampler is stuck, and then the snapshot it has stands.
+const SNAPSHOT_REFRESH_TIMEOUT: Duration = Duration::from_secs(1);
+
 impl RunLoop {
     pub(crate) fn new(
         init: SupervisorInit,
@@ -36,14 +41,11 @@ impl RunLoop {
         // `spawn_supervisor` already seeds the initial state; the explicit
         // write here is defensive in case the caller reused a handle's mirror.
         *mirror.lock() = MirroredState::initial(init.disabled);
-        let (cancel_tx, cancel_rx) = watch::channel(false);
         Self {
             init,
             deps,
             rx,
             mirror,
-            cancel_tx,
-            cancel_rx,
             start_bus_carry: None,
             pending_ensure_bus: None,
             pending_ensure_source: EnsureSource::default(),
@@ -152,13 +154,21 @@ impl RunLoop {
         })
     }
 
-    /// Combined teardown: delete the DB `running_services` row and clear the
-    /// mirror's `run_id` + `pid`. Every exit from the running/draining loops
-    /// needs both, and keeping them in one helper means neither can be
-    /// forgotten.
+    /// Combined teardown: delete the DB `running_services` row, clear the
+    /// mirror's `run_id` + `pid`, and re-sample the devices. Call it once the
+    /// child is reaped, and not for an exit the runtime could not confirm: that
+    /// run's row has to stay for orphan recovery.
+    ///
+    /// The re-sample is what lets a start that follows at once see the
+    /// memory this child freed. Placement takes the smaller of NVML's free
+    /// figure and the pledge book's, and the cadence sample can be up to two
+    /// seconds old: without it, stopping a service that fills most of a GPU
+    /// and starting it (or `restart`) failed with "weights do not fit" on an
+    /// empty card, with no peer to evict.
     pub(crate) async fn end_run(&mut self, run_id: i64) {
         delete_running_row(&self.deps.db, self.init.service_id, run_id).await;
         self.clear_running_ids();
+        self.deps.snapshot.refresh(SNAPSHOT_REFRESH_TIMEOUT).await;
     }
 
     /// Publish an `AllocationChanged` event reflecting the current state of
@@ -244,6 +254,13 @@ impl RunLoop {
     /// their context.
     pub(crate) fn record_drain_complete(&mut self) {
         self.record_rolling_observation();
+        self.release_memory();
+    }
+
+    /// Drop this service's reservation and observed usage. A live child still
+    /// holds its memory, so kill it first: a peer admitted against a
+    /// reservation released early is packed on top of it.
+    pub(crate) fn release_memory(&mut self) {
         self.deps.observation.clear(&self.init.identity.name);
         self.deps
             .allocations

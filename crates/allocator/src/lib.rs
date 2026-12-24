@@ -41,11 +41,8 @@ impl std::error::Error for NoFit {}
 
 /// Check whether `want` fits after treating `evicting` as already freed.
 ///
-/// Unlike [`can_fit`], this uses the optimistic availability view
-/// (`total - reserved_filtered`) rather than `min(nvml_free, …)`. Callers
-/// that have issued `begin_drain` on a set of victims have committed to
-/// those evictions — nvml hasn't caught up yet (the drains are in-flight),
-/// so the pledge book is the right reference.
+/// Only the selected victims' pledges are credited to observed free memory.
+/// External pressure and remaining reservations still constrain admission.
 pub fn can_fit_after_eviction(
     want: &BTreeMap<DeviceSlot, u64>,
     snapshot: &DeviceSnapshot,
@@ -53,34 +50,11 @@ pub fn can_fit_after_eviction(
     exclude: Option<&SmolStr>,
     evicting: &[SmolStr],
 ) -> Result<(), NoFit> {
-    let mut filtered = reserved.clone();
-    for victim in evicting {
-        filtered.remove(victim);
-    }
-    for (slot, want_mb) in want {
-        let need = want_mb * 1024 * 1024;
-        let free = snapshot.free_bytes(slot).unwrap_or(0);
-        let total = snapshot.total_bytes(slot).unwrap_or(free);
-        let reserved_bytes: u64 = filtered
-            .iter()
-            .filter(|(k, _)| exclude.is_none_or(|x| *k != x))
-            .filter_map(|(_, alloc)| alloc.get(slot))
-            .sum::<u64>()
-            * 1024
-            * 1024;
-        let available = total.saturating_sub(reserved_bytes);
-        if available < need {
-            return Err(NoFit {
-                slot: slot.clone(),
-                needed_bytes: need,
-                available_bytes: available,
-            });
-        }
-    }
-    Ok(())
+    let (post_snapshot, remaining) = eviction::after_eviction(snapshot, reserved, evicting);
+    can_fit(want, &post_snapshot, &remaining, exclude)
 }
 
-/// Check whether `want` (per-slot MB from `placement_override`) fits in
+/// Check whether `want` (per-slot MiB from `placement_override`) fits in
 /// the device snapshot given our pledge book.
 ///
 /// Availability on a slot is `min(nvml_free, total - reserved)`:
@@ -90,7 +64,8 @@ pub fn can_fit_after_eviction(
 ///   excludes their usage.
 /// - `total - reserved` is what our pledge book says *should* be free if
 ///   everyone played by the rules (including services whose weights are
-///   still loading and have not yet hit their pledged usage).
+///   still loading and have not yet hit their pledged usage). `total` is the
+///   usable capacity, so the driver's own reservation is already out of it.
 ///
 /// Taking the min is conservative: it prevents over-committing to pending
 /// pledges while also respecting physical pressure from external processes
@@ -148,6 +123,7 @@ mod tests {
                 id: 0,
                 name: "Test".into(),
                 total_bytes: gb(24),
+                driver_reserved_bytes: 0,
                 free_bytes: gb(free_gpu_gb),
             }],
             cpu: Some(CpuSnapshot {
@@ -163,6 +139,28 @@ mod tests {
         let mut want = BTreeMap::new();
         want.insert(DeviceSlot::Gpu(0), mb(4096));
         assert!(can_fit(&want, &snapshot_with(20, 100), &BTreeMap::new(), None).is_ok());
+    }
+
+    /// While a peer is still loading, NVML shows its pledge as free, so only
+    /// the pledge book stands between a second service and the driver's share
+    /// of the card.
+    #[test]
+    fn a_loading_peer_leaves_only_usable_capacity() {
+        let usable = 24_143;
+        let mut snapshot = snapshot_with(0, 100);
+        let gpu = &mut snapshot.gpus[0];
+        gpu.total_bytes = usable * 1024 * 1024;
+        gpu.driver_reserved_bytes = 433 * 1024 * 1024;
+        gpu.free_bytes = gpu.total_bytes;
+        let reserved: AllocationTable =
+            [("loading".into(), [(DeviceSlot::Gpu(0), 12_000)].into())].into();
+
+        let fits = [(DeviceSlot::Gpu(0), usable - 12_000)].into();
+        assert!(can_fit(&fits, &snapshot, &reserved, None).is_ok());
+
+        let into_driver_share = [(DeviceSlot::Gpu(0), usable - 12_000 + 1)].into();
+        let err = can_fit(&into_driver_share, &snapshot, &reserved, None).unwrap_err();
+        assert_eq!(err.available_bytes, (usable - 12_000) * 1024 * 1024);
     }
 
     #[test]

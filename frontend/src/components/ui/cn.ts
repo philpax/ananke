@@ -23,7 +23,6 @@ const twMerge = extendTailwindMerge({
         "touch",
         "header",
         "band",
-        "band-identity",
         "nav",
       ],
     },

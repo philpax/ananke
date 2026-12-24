@@ -35,10 +35,14 @@ export function Transcript({
   const awaitingReply = run !== null && last === run.turn;
 
   return (
+    // `relative` anchors the absolutely positioned sr-only labels inside
+    // turns and the wait block to this scroll container; without it their
+    // boxes escape the clip and stretch the page's scroll region, so the
+    // whole view scrolls with them.
     <div
       ref={scrollRef}
       onScroll={onScroll}
-      className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-4 pb-6"
+      className="relative flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-4 pb-6"
     >
       {messages.length === 0 && (
         <EmptyState

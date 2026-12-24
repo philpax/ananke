@@ -48,7 +48,7 @@ pub use ananke_placement::{DrainReason, KillHandle};
 pub use orphans::{OrphanDisposition, reconcile};
 use parking_lot::Mutex as SyncMutex;
 pub use persistent_watcher::PersistentWatchDeps;
-use tokio::sync::{broadcast, mpsc, watch};
+use tokio::sync::{broadcast, mpsc};
 use tracing::warn;
 
 use crate::handle::MirroredState;
@@ -128,8 +128,6 @@ struct RunLoop {
     deps: SupervisorDeps,
     rx: mpsc::Receiver<SupervisorCommand>,
     mirror: Arc<SyncMutex<MirroredState>>,
-    cancel_tx: watch::Sender<bool>,
-    cancel_rx: watch::Receiver<bool>,
     /// Carries a broadcast sender from Idle through to Starting so waiters can
     /// be notified of the outcome once the child passes the health probe.
     start_bus_carry: Option<broadcast::Sender<StartOutcome>>,

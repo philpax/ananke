@@ -4,137 +4,170 @@
 
 use std::collections::BTreeMap;
 
+use ananke_api::shared::{Lifecycle, modality::Modality};
+use ananke_config_schema::ConfigSchema;
 use serde::Deserialize;
 use smol_str::SmolStr;
 
-use crate::parse::RawAutoRestart;
+use crate::{
+    parse::RawAutoRestart,
+    placement::{PlacementPolicy, SplitMode},
+};
 
 /// Fields shared by every template variant. Flattened into each variant so
 /// users write `name = "x"` at the top level of `[[service]]` rather than
 /// under a nested table.
-#[derive(Debug, Default, Deserialize, Clone)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawServiceCommon {
-    /// Service name, the key used by the API and CLI.
+    /// Unique service identifier.
+    #[config_schema(doc_default = "*required*")]
     pub name: Option<SmolStr>,
-    /// Name of another service whose fields are merged under this one.
+    /// Name of a parent service to inherit from. See [Service
+    /// Inheritance](#service-inheritance).
     pub extends: Option<SmolStr>,
-    /// Previous name this service is migrated from, for database reparenting.
+    /// Old service name to preserve database history from. See [Service
+    /// Migration](#service-migration).
     pub migrate_from: Option<SmolStr>,
-    /// Public port clients connect to.
+    /// Public-facing port for the service's reverse proxy.
+    #[config_schema(doc_default = "*required*")]
     pub port: Option<u16>,
-    /// When the service starts and stops: `"persistent"` or `"on_demand"`.
-    pub lifecycle: Option<SmolStr>,
-    /// Start priority; lower numbers start first.
+    /// `"on_demand"` or `"persistent"` (see [Lifecycle](#lifecycle)).
+    pub lifecycle: Option<Lifecycle>,
+    /// Eviction priority; higher wins eviction contests.
+    #[config_schema(default = crate::docs::DEFAULT_SERVICE_PRIORITY, inherits_defaults)]
     pub priority: Option<u8>,
-    /// How long an idle on-demand service may stay up.
+    /// Idle timeout for on-demand services.
+    #[config_schema(duration, default = crate::docs::DEFAULT_IDLE_TIMEOUT_MS, inherits_defaults)]
     pub idle_timeout: Option<String>,
-    /// Free-form description surfaced through the management API.
+    /// Human-readable description exposed through `/v1/models` and `/api/services`.
     pub description: Option<String>,
-    /// What kind of OpenAI endpoint the service serves: `"chat"`
-    /// (default) or `"embedding"`. Embedding services advertise
-    /// themselves through `/v1/models` + `/api/services` with a typed
-    /// `modality` field clients can filter on, and the frontend renders
-    /// an `embedding` badge alongside the service name. Validated into
-    /// the [`ananke_api::shared::modality::Modality`] enum during config validation; an
-    /// unknown string is a hard config error rather than a silent fall
-    /// back to chat.
-    pub modality: Option<SmolStr>,
-    /// Request-scrubbing rules applied before forwarding.
+    /// `"chat"` or `"embedding"` (see [Embedding Services](#embedding-services)).
+    /// On `llama-cpp` services, `"embedding"` also passes `--embeddings` to
+    /// llama-server. Any other string is a hard config error.
+    pub modality: Option<Modality>,
+    /// Changes made to each request before forwarding (see [Request
+    /// Filters](#request-filters)).
     pub filters: Option<RawFilters>,
-    /// Arbitrary key/value metadata attached to the service, exposed through
-    /// the management API and usable for service discovery.
+    /// Arbitrary values exposed through the API (see [Metadata](#metadata)).
     pub metadata: Option<BTreeMap<String, toml::Value>>,
-    /// Which GPUs and split the service is allowed to use.
+    /// Which devices the service may use, and how it is split across them (see
+    /// [Placement](#placement)).
     pub devices: Option<RawServiceDevices>,
-    /// Extra arguments appended to the resolved command line.
+    /// Extra argv appended to the service's launch command.
     pub extra_args: Option<Vec<String>>,
-    /// Extra arguments appended after any inherited `extra_args`.
+    /// Extra argv appended to the inherited list (use with `extends`; concatenated
+    /// with parent's list).
     pub extra_args_append: Option<Vec<String>>,
-    /// Environment variables set on the child process.
+    /// Environment variables set on the spawned process. Accepts `${port}`,
+    /// `${gpu_ids}`, `${reserve_mb}`, `${model}`, `${name}` placeholders.
     pub env: Option<BTreeMap<String, String>>,
-    /// Whether the child process inherits the daemon's environment
-    /// (default `true`). When `false`, the child sees only the
+    /// Whether the child process inherits the daemon's environment (`$PATH`,
+    /// `$HOME`, locale, …). Per-service `env` entries override individual inherited
+    /// keys. Set `false` to start with a clean environment containing only the
     /// variables in `env` plus `CUDA_VISIBLE_DEVICES`.
+    #[config_schema(default = true)]
     pub env_inherit: Option<bool>,
-    /// HTTP readiness probe for the child.
+    /// Readiness probe (see [Health Checks](#health-checks)).
     pub health: Option<RawHealth>,
-    /// Tail grace after in-flight requests end, before sending SIGTERM.
+    /// Tail grace after in-flight requests end, before SIGTERM; skipped when drain
+    /// starts idle.
+    #[config_schema(duration, default = crate::docs::DEFAULT_DRAIN_TIMEOUT_MS)]
     pub drain_timeout: Option<String>,
-    /// SIGTERM-to-SIGKILL grace for a running service (default 10 seconds).
+    /// Time from SIGTERM to SIGKILL for running-service stops, evictions, idle
+    /// expiry and daemon shutdown. Startup and watchdog fast-kill grace periods are
+    /// unchanged. `daemon.shutdown_timeout` remains the overall daemon shutdown
+    /// bound.
+    #[config_schema(duration, default = crate::docs::DEFAULT_STOP_GRACE_MS)]
     pub stop_grace: Option<String>,
-    /// How long to keep streaming drained connections open after the child exits.
+    /// Extra grace granted to in-flight streaming requests during drain.
+    #[config_schema(duration, default = crate::docs::DEFAULT_EXTENDED_STREAM_DRAIN_MS)]
     pub extended_stream_drain: Option<String>,
-    /// Maximum wall-clock time for a single inference request.
+    /// Cap on wall-clock duration of a single proxied request. Falls back to
+    /// `[openai_api] max_request_duration`.
+    #[config_schema(duration, default = crate::docs::DEFAULT_MAX_REQUEST_DURATION_MS)]
     pub max_request_duration: Option<String>,
-    /// Capacity of the queue for requests arriving while the service is starting.
+    /// Concurrency cap on pending start requests before `QueueFull` rejection.
+    #[config_schema(default = crate::docs::DEFAULT_START_QUEUE_DEPTH, inherits_defaults)]
     pub start_queue_depth: Option<usize>,
-    /// Snapshotter attribution hints for this service.
+    /// How memory use is attributed to the service (see [Tracking](#tracking)).
     pub tracking: Option<RawTracking>,
-    /// Self-healing restart policy. See [`RawAutoRestart`]. Resolved as a
-    /// whole block: a service that sets any `auto_restart` field replaces
-    /// `[defaults.auto_restart]` entirely rather than merging field-by-field.
+    /// Self-healing restart policy (see [Auto-restart](#auto-restart)). A service
+    /// that sets any `auto_restart` field replaces `[defaults.auto_restart]`
+    /// entirely.
     pub auto_restart: Option<RawAutoRestart>,
 }
 
 /// `[service.tracking]` block. Optional per-service hints that adjust how
 /// the snapshotter attributes observed VRAM/RSS to the service.
-#[derive(Debug, Default, Deserialize, Clone)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawTracking {
-    /// Cgroup v2 path (e.g. `/system.slice/ananke-comfyui.slice`) under
-    /// which the service's actual workload pids live. Used by services
-    /// whose workload runs in a container and is therefore reparented
-    /// out of the daemon's process tree, so descendant-pid attribution
-    /// can't reach it. Pids whose `/proc/<pid>/cgroup` path equals this
-    /// value or sits inside its subtree are summed into the service's
-    /// observed peak.
+    /// Cgroup v2 path under which the service's actual workload pids live. Used by
+    /// services whose workload runs in a container and is therefore reparented out
+    /// of the daemon's process tree, so descendant-pid attribution can't reach it.
+    /// Pids whose `/proc/<pid>/cgroup` path equals this value or sits inside its
+    /// subtree are summed into the service's observed peak. Must be an absolute
+    /// cgroup path (no trailing slash).
     pub cgroup_parent: Option<SmolStr>,
 }
 
 /// `[service.filters]` request-scrubbing rules applied before a request is
 /// forwarded to the service.
-#[derive(Debug, Default, Deserialize, Clone)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawFilters {
-    /// Query parameters stripped from every proxied request.
+    /// JSON keys to remove from the request body before forwarding.
     pub strip_params: Option<Vec<String>>,
-    /// Query parameters injected (or overridden) on every proxied request.
+    /// JSON key/value pairs to set on the request body before forwarding.
     pub set_params: Option<BTreeMap<String, toml::Value>>,
 }
 
 /// `[service.devices]` block: placement mode and the GPU allow-list.
-#[derive(Debug, Default, Deserialize, Clone)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawServiceDevices {
-    /// Placement policy name from the global `[devices.placement]` table.
-    pub placement: Option<SmolStr>,
-    /// GPU indices this service may be placed on.
+    /// Placement policy (see below).
+    pub placement: Option<PlacementPolicy>,
+    /// Restrict the service to these GPU ids.
+    #[config_schema(doc_default = "all `[devices]` GPUs")]
     pub gpu_allow: Option<Vec<u32>>,
-    /// Per-GPU overrides of the placement policy's reservation weights.
+    /// Hand-pin VRAM (MiB) per device slot. Keys: `"cpu"` or `"gpu:N"`. Overrides
+    /// the estimator's per-slot distribution. Must be non-empty if present; zero
+    /// values and `cpu` keys under `gpu-only` are rejected.
     pub placement_override: Option<BTreeMap<String, u64>>,
-    /// Extra per-GPU VRAM (MiB) to keep free when placing *this* service, added
-    /// on top of the global `[devices]` reserve. Lets a single model be packed
-    /// more conservatively (headroom for KV growth, a co-resident service, or
-    /// estimator slack) without bypassing the estimator.
+    /// Extra per-GPU VRAM (MiB) to keep free when placing *this* service, added on
+    /// top of the global `[devices]` reserve. Lets a single model be packed more
+    /// conservatively without bypassing the estimator.
+    #[config_schema(default = 0)]
     pub gpu_headroom_mb: Option<u64>,
-    /// `--split-mode` for multi-GPU llama.cpp services: `"layer"` (default),
-    /// `"row"`, or `"tensor"`. Validated into [`crate::SplitMode`].
-    pub split: Option<SmolStr>,
+    /// Multi-GPU split mode for llama.cpp services: `"layer"`, `"row"`, `"tensor"`.
+    /// Maps to llama.cpp's `--split-mode`. See [Multi-GPU split
+    /// modes](#multi-gpu-split-modes) for constraints.
+    pub split: Option<SplitMode>,
     /// Optional per-GPU weights for the `--tensor-split` ratio in sharded
-    /// (`row`/`tensor`) modes. One positive float per allowed GPU, in ascending
-    /// GPU-id order. Unset keeps the historical equal `1,1,...` split.
+    /// (`row`/`tensor`) modes. One positive weight per allowed GPU, in ascending
+    /// GPU-id order. Unset gives an equal `1,1,...` split. Use this for
+    /// heterogeneous GPUs (e.g. weight by relative memory bandwidth). Weights are
+    /// meaningful to four decimal places; additional precision is rounded when
+    /// converting to the integer `--tensor-split` ratio. See [Multi-GPU split
+    /// modes](#multi-gpu-split-modes).
     pub tensor_split_weights: Option<Vec<f32>>,
 }
 
 /// `[service.health]` block: HTTP readiness probe for the child.
-#[derive(Debug, Default, Deserialize, Clone)]
+#[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RawHealth {
-    /// URL the daemon probes to declare the service ready.
+    /// HTTP path to probe for readiness. Set to `""` (empty string) to disable the
+    /// health check entirely - the service transitions to Running immediately after
+    /// spawn, with no readiness probe.
+    #[config_schema(default = "/v1/models")]
     pub http: Option<String>,
-    /// How long a probe may take before it counts as failed.
+    /// Per-probe timeout before a health check fails.
+    #[config_schema(duration, default = crate::docs::DEFAULT_HEALTH_TIMEOUT_MS)]
     pub timeout: Option<String>,
-    /// How often the probe runs while the service is up.
+    /// Cadence between health probes.
+    #[config_schema(duration, default = crate::docs::DEFAULT_HEALTH_PROBE_INTERVAL_MS)]
     pub probe_interval: Option<String>,
 }

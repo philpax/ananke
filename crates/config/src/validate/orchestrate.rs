@@ -12,7 +12,7 @@ use smol_str::SmolStr;
 
 use crate::{
     docs::DEFAULT_OPENAI_MAX_BODY_MB,
-    parse::RawConfig,
+    parse::{CpuConfig, DevicesConfig, OpenAiApiConfig, RawConfig},
     validate::{
         DaemonSettings, DeviceReserves, EffectiveConfig, NoopPlaceholderChecker,
         PlaceholderChecker, PrivatePortAllocator, PrivatePortRange, fail, parse_duration_ms,
@@ -95,6 +95,13 @@ pub fn validate_with_checks(
 
     let daemon_ctx = DaemonValidationCtx {
         defaults: &cfg.defaults,
+        openai_max_request_duration_ms: cfg
+            .openai_api
+            .max_request_duration
+            .as_deref()
+            .map(parse_duration_ms)
+            .transpose()
+            .map_err(|e| fail(format!("openai_api.max_request_duration: {e}")))?,
         management_port,
         daemon_llama_server: daemon_llama_server.as_deref(),
         reserves: &device_reserves,
@@ -120,7 +127,14 @@ pub fn validate_with_checks(
             shutdown_timeout_ms,
             allow_external_management: cfg.daemon.allow_external_management,
             allow_external_services: cfg.daemon.allow_external_services,
-            openai_allow_cors: cfg.openai_api.allow_cors,
+            openai_enabled: cfg
+                .openai_api
+                .enabled
+                .unwrap_or(OpenAiApiConfig::DEFAULT_ENABLED),
+            openai_allow_cors: cfg
+                .openai_api
+                .allow_cors
+                .unwrap_or(OpenAiApiConfig::DEFAULT_ALLOW_CORS),
             openai_max_body_bytes,
         },
         services: out,
@@ -143,12 +157,14 @@ fn resolve_device_reserves(
         per_gpu_mb.insert(id, *mb);
     }
     Ok(DeviceReserves {
-        default_gpu_mb: dev.default_gpu_reserved_mb.unwrap_or(0),
+        default_gpu_mb: dev
+            .default_gpu_reserved_mb
+            .unwrap_or(DevicesConfig::DEFAULT_DEFAULT_GPU_RESERVED_MB),
         per_gpu_mb,
         cpu_bytes: dev
             .cpu
             .reserved_gb
-            .unwrap_or(0)
+            .unwrap_or(CpuConfig::DEFAULT_RESERVED_GB)
             .saturating_mul(1024 * 1024 * 1024),
     })
 }
@@ -164,6 +180,9 @@ pub(crate) struct DaemonValidationCtx<'a> {
     /// Global device reserves resolved from `[devices]`, shared with every
     /// service so the packer can read them. The `Arc` is cloned per service.
     pub(crate) reserves: &'a Arc<DeviceReserves>,
+    /// The `[openai_api].max_request_duration` fallback for services that
+    /// do not set their own.
+    pub(crate) openai_max_request_duration_ms: Option<u64>,
     /// Raw `[devices]` config so per-service validation can check the
     /// configured GPU count when `gpu_allow` is unset.
     pub(crate) devices: &'a crate::parse::DevicesConfig,

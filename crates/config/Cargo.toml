@@ -10,11 +10,13 @@ path = "src/lib.rs"
 
 [dependencies]
 ananke-api.workspace = true
+ananke-config-schema.workspace = true
 ananke-errors.workspace = true
 ananke-events.workspace = true
 ananke-fs.workspace = true
 ananke-gguf.workspace = true
 ananke-time.workspace = true
+ananke-tuning.workspace = true
 arc-swap.workspace = true
 base64.workspace = true
 notify.workspace = true

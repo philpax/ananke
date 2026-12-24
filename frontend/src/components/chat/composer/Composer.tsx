@@ -73,96 +73,92 @@ export function Composer({
           onRemove={removeAttachment}
         />
       )}
-      <div className="flex flex-col gap-2 px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <ModelDropdown
-            models={models}
-            selected={model}
-            onSelect={onSelectModel}
-            className="min-w-0 flex-1 sm:max-w-md"
-          />
-          {model && (
-            <>
-              <CopyButton value={model} label={t("chat.modelName")} />
-              <ButtonLink
-                to={`/services/${encodeURIComponent(model)}`}
-                size="icon-sm"
-                tone="quiet"
-                icon="open"
-                aria-label={t("chat.openService", { model })}
-                title={t("chat.openService", { model })}
-              />
-            </>
-          )}
-          <span className="text-xs text-muted max-sm:hidden pointer-coarse:hidden">
-            {t("chat.enterHint")}
-          </span>
-        </div>
-        <div className="flex items-stretch gap-2">
-          <Textarea
-            rows={2}
-            value={chat.input}
-            disabled={!model}
-            aria-label={t("chat.message")}
-            placeholder={
-              model ? t("chat.typePlaceholder") : t("chat.selectModelFirst")
-            }
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              const press = {
-                key: e.key,
-                shiftKey: e.shiftKey,
-                isComposing: e.nativeEvent.isComposing,
-                coarsePointer: coarsePointer(),
-              };
-              if (!sendsOnEnter(press)) return;
-              e.preventDefault();
-              if (!running) onSend();
-            }}
-            className="max-h-60 min-h-control-lg flex-1 resize-y max-sm:text-lg"
-          />
-          <label
-            title={t("chat.attach")}
-            className={cn(
-              buttonVariants({ tone: "neutral", size: "icon" }),
-              "h-auto cursor-pointer self-stretch focus-within:border-accent",
-              !model && "pointer-events-none opacity-40",
-            )}
-          >
-            <input
-              type="file"
-              multiple
-              disabled={!model}
-              aria-label={t("chat.attach")}
-              className="sr-only"
-              onChange={(e) => {
-                if (e.target.files) void attach(e.target.files);
-                e.target.value = "";
-              }}
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2 px-4 py-3">
+        <ModelDropdown
+          models={models}
+          selected={model}
+          onSelect={onSelectModel}
+          className="col-span-2 min-w-0"
+        />
+        {model && (
+          <div className="col-start-3 grid grid-cols-2 gap-2">
+            <CopyButton
+              value={model}
+              label={t("chat.modelName")}
+              className="size-control border border-line-strong bg-raised"
             />
-            <Icon name="attach" />
-          </label>
-          {running ? (
-            <Button
-              tone="stop"
-              icon="stop"
-              onClick={cancel}
-              className="h-auto self-stretch"
-            >
-              <span className="max-sm:sr-only">{t("chat.stop")}</span>
-            </Button>
-          ) : (
-            <Button
-              tone="primary"
-              icon="send"
-              onClick={onSend}
-              disabled={!model || !chat.input.trim()}
-              className="h-auto self-stretch"
-            >
-              <span className="max-sm:sr-only">{t("chat.send")}</span>
-            </Button>
+            <ButtonLink
+              to={`/services/${encodeURIComponent(model)}`}
+              size="icon"
+              tone="neutral"
+              icon="open"
+              aria-label={t("chat.openService", { model })}
+              title={t("chat.openService", { model })}
+            />
+          </div>
+        )}
+        <Textarea
+          rows={2}
+          value={chat.input}
+          disabled={!model}
+          aria-label={t("chat.message")}
+          placeholder={
+            model ? t("chat.typePlaceholder") : t("chat.selectModelFirst")
+          }
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => {
+            const press = {
+              key: e.key,
+              shiftKey: e.shiftKey,
+              isComposing: e.nativeEvent.isComposing,
+              coarsePointer: coarsePointer(),
+            };
+            if (!sendsOnEnter(press)) return;
+            e.preventDefault();
+            if (!running) onSend();
+          }}
+          className="col-start-1 row-start-2 max-h-60 min-h-control-lg resize-y"
+        />
+        <label
+          title={t("chat.attach")}
+          className={cn(
+            buttonVariants({ tone: "neutral", size: "icon" }),
+            "col-start-2 row-start-2 h-auto cursor-pointer self-stretch focus-within:border-accent",
+            !model && "pointer-events-none opacity-40",
           )}
-        </div>
+        >
+          <input
+            type="file"
+            multiple
+            disabled={!model}
+            aria-label={t("chat.attach")}
+            className="sr-only"
+            onChange={(e) => {
+              if (e.target.files) void attach(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <Icon name="attach" />
+        </label>
+        {running ? (
+          <Button
+            tone="stop"
+            icon="stop"
+            onClick={cancel}
+            className="col-start-3 row-start-2 h-auto self-stretch"
+          >
+            <span className="max-sm:sr-only">{t("chat.stop")}</span>
+          </Button>
+        ) : (
+          <Button
+            tone="primary"
+            onClick={onSend}
+            disabled={!model || !chat.input.trim()}
+            className="col-start-3 row-start-2 h-auto self-stretch border-line-strong"
+          >
+            {t("chat.send")}
+          </Button>
+        )}
       </div>
     </div>
   );

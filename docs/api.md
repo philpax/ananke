@@ -503,6 +503,11 @@ List all services
       // needs_eviction
       | {
         kind: "needs_eviction"
+        shortfalls: {
+          available_bytes: number
+          device: string
+          requested_bytes: number
+        }[]
       }
       // does_not_fit
       | {
@@ -641,6 +646,11 @@ Get service detail
       // needs_eviction
       | {
         kind: "needs_eviction"
+        shortfalls: {
+          available_bytes: number
+          device: string
+          requested_bytes: number
+        }[]
       }
       // does_not_fit
       | {
@@ -1037,6 +1047,14 @@ Each service is in exactly one state at any time. The state machine drives lifec
 | `disabled` | 7 | Administratively disabled; will not start until enabled. |
 | `unknown` | 8 | No supervisor handle exists (used in Prometheus only). |
 
+### Placement verdicts
+
+A service's placement preview reports `fits` when strict placement succeeds against observed free memory and the remaining reservations. A running service reports `fits` because its allocation is already held.
+
+`needs_eviction` means an eligible prefix of managed peers provides enough capacity for a strict placement after reclamation. Eligibility follows the supervisor's priority, lifecycle, startup, and dynamic-allocation rules. Each selected peer's per-device MiB pledge is added to observed free memory, capped at the device's total capacity, and only selected peers are removed from the reservation table. External pressure and protected peers remain constraints. Reclaim credit uses pledges rather than measured per-device residency, so an unmaterialized or oversized pledge can overstate physical reclamation. Its shortfalls name the devices where currently-free memory came up short, so a caller can colour-code them.
+
+`does_not_fit` means no placement succeeds after all currently eligible peers are removed under that model. Its shortfalls report the remaining device deficits. Fitting on empty hardware alone does not imply `needs_eviction`.
+
 ### Disabled reasons
 
 A `disabled` service says why in `disabled_reason`, which the service list, the service detail, and the `state_changed` event carry exactly when the state is `disabled`:
@@ -1055,6 +1073,8 @@ A `disabled` service says why in `disabled_reason`, which the service list, the 
 - `starting → running`: health check passed.
 - `starting → failed`: launch failed (retry 0–2).
 - `starting → disabled`: health check timed out → `health_timeout`, or the process was OOM-killed twice → `oom`.
+- `starting → idle`: stopped or evicted before the health check passed, or OOM-killed once.
+- `starting → stopped`: the daemon shut down, or a config reload removed the service, before the health check passed.
 - `running → draining`: drain requested (stop, evict, or shutdown).
 - `running → stopped`: process exited.
 - `running → disabled`: the auto-restart flap cap was tripped → `auto_restart_loop`.
@@ -1304,7 +1324,7 @@ The `/metrics` endpoint exposes Prometheus text-format metrics for external scra
 | `ananke_tokens_total` | counter | Total tokens processed (labelled by `type`: `prompt` or `completion`). |
 | `ananke_auto_restarts_total` | counter | Auto-restart watchdog firings from the daemon's persisted history (labelled by `service` and `trigger`). Aggregate globally with `sum(ananke_auto_restarts_total)`. The backing history is capped per service, so a long-accumulated count can plateau; the rate of increase is the signal. |
 | `ananke_inflight_requests` | gauge | Current number of in-flight requests. |
-| `ananke_memory_bytes` | gauge | Total memory capacity in bytes (labelled by `device`). |
+| `ananke_memory_bytes` | gauge | Usable memory capacity in bytes, excluding driver-reserved memory (labelled by `device`). |
 | `ananke_memory_free_bytes` | gauge | Free memory in bytes (labelled by `device`). |
 | `ananke_memory_used_bytes` | gauge | Used memory in bytes (labelled by `device`). |
 | `ananke_output_tokens_per_second` | gauge | Average output tokens/sec during decode over the last 5 minutes. |

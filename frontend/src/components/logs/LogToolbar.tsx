@@ -1,5 +1,6 @@
-// The logs viewer's controls: stream, search, and run filters, the window's
-// status, and the follow toggle. Wraps onto several rows on a phone.
+// The logs viewer's controls: the stream, run, and search filters and the
+// follow toggle. Wraps onto several rows on a phone. The window's status
+// lives in LogStatusBar below the list.
 
 import { useTranslation } from "react-i18next";
 
@@ -9,17 +10,7 @@ import { SegmentedToggle } from "../ui/form/SegmentedToggle.tsx";
 import { TextInput } from "../ui/form/TextInput.tsx";
 import type { StreamFilter } from "./logFilter.ts";
 
-export type LogStatus = {
-  /// A fixed range shows a selected window and does not follow.
-  readonly fixed: boolean;
-  readonly live: boolean;
-  readonly skipped: number;
-  readonly truncated: boolean;
-  readonly lineCount: number;
-};
-
 export function LogToolbar({
-  status,
   stream,
   onStream,
   search,
@@ -27,10 +18,10 @@ export function LogToolbar({
   runIds,
   run,
   onRun,
+  fixed,
   pinned,
   onFollow,
 }: {
-  readonly status: LogStatus;
   readonly stream: StreamFilter;
   readonly onStream: (stream: StreamFilter) => void;
   readonly search: string;
@@ -38,6 +29,8 @@ export function LogToolbar({
   readonly runIds: readonly number[];
   readonly run: number | null;
   readonly onRun: (run: number | null) => void;
+  /// A fixed range does not follow; the button jumps to the end instead.
+  readonly fixed: boolean;
   readonly pinned: boolean;
   readonly onFollow: () => void;
 }) {
@@ -49,15 +42,6 @@ export function LogToolbar({
         options={STREAMS.map((s) => ({ label: t(`logs.${s}`), value: s }))}
         selected={stream}
         onChange={onStream}
-      />
-      <TextInput
-        type="search"
-        size="sm"
-        aria-label={t("logs.searchLabel")}
-        placeholder={t("logs.search")}
-        value={search}
-        onChange={(e) => onSearch(e.target.value)}
-        className="w-full text-xs sm:w-44"
       />
       {runIds.length > 1 && (
         <Select
@@ -77,42 +61,29 @@ export function LogToolbar({
           ))}
         </Select>
       )}
-      <div
-        role="status"
-        className="ml-auto flex flex-wrap items-center gap-2 text-xs text-muted"
-      >
-        {status.fixed ? (
-          <span>{t("logs.selectedRange")}</span>
-        ) : (
-          status.live && <span className="text-ok">{t("logs.live")}</span>
-        )}
-        {status.skipped > 0 && (
-          <span className="text-warn">
-            {t("logs.dropped", { value: status.skipped })}
-          </span>
-        )}
-        {status.truncated && (
-          <span className="text-warn">{t("logs.truncated")}</span>
-        )}
-        <span className="font-mono">
-          {t("logs.lines", { value: status.lineCount })}
-        </span>
-      </div>
+      <TextInput
+        type="search"
+        size="sm"
+        aria-label={t("logs.searchLabel")}
+        placeholder={t("logs.search")}
+        value={search}
+        onChange={(e) => onSearch(e.target.value)}
+        className="min-w-0 flex-1 text-xs max-md:order-last max-md:basis-full"
+      />
       <Button
-        tone="quiet"
+        tone={pinned ? "primary" : "neutral"}
         size="sm"
         aria-pressed={pinned}
-        className={pinned ? "text-accent-text" : undefined}
         onClick={onFollow}
       >
-        {t(status.fixed ? "logs.jumpToEnd" : "logs.follow")}
+        {t(fixed ? "logs.jumpToEnd" : "logs.follow")}
       </Button>
     </div>
   );
 }
 
 const STREAMS: readonly StreamFilter[] = [
-  "both",
+  "all",
   "stdout",
   "stderr",
   "combined",

@@ -1,6 +1,7 @@
 // A link that looks like a `Button`: `to` for an in-app route, or `href`
 // for a plain anchor. An external anchor opens in a new tab without a
-// referrer and gains the `open` icon after its label.
+// referrer; its external-link glyph comes from the same `icon` prop every
+// other icon here uses, so placement never diverges from a Button's.
 
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -59,7 +60,6 @@ export function ButtonLink({
     >
       {leading}
       {children}
-      {rest.external && <Icon name="open" size={iconSize} />}
     </a>
   );
 }

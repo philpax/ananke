@@ -12,7 +12,6 @@ import { cn } from "../../ui/cn.ts";
 import { Icon } from "../../ui/icon/Icon.tsx";
 import type { IconName } from "../../ui/icon/iconGeometry.tsx";
 import { rangeSearch } from "../../ui/form/timeRange.ts";
-import { Chip } from "../../ui/status/Chip.tsx";
 import { needsAttention } from "../../ui/status/stateTone.ts";
 import { navItemVariants } from "./navItemVariants.ts";
 import {
@@ -35,7 +34,14 @@ export function Nav({ className }: { readonly className?: string }) {
   const viewing = serviceFromPath(pathname);
   const [lastName, setLastName] = useState(viewing);
   if (viewing !== undefined && viewing !== lastName) setLastName(viewing);
+  // The list is a last view too: leaving services from it must return to
+  // the list rather than reopen the remembered service.
+  const onList = current === "services" && viewing === undefined;
+  const [lastWasList, setLastWasList] = useState(onList);
+  if (onList && !lastWasList) setLastWasList(true);
+  if (viewing !== undefined && lastWasList) setLastWasList(false);
   const lastService = services.data?.find((s) => s.name === lastName);
+  const navService = lastWasList ? undefined : lastService;
   const attention = services.data?.filter(needsAttention).length;
 
   // Keep the active tab in view in the narrow tab row, so a deep link to
@@ -52,7 +58,7 @@ export function Nav({ className }: { readonly className?: string }) {
     <nav
       aria-label={t("nav.label")}
       className={cn(
-        "flex shrink-0 gap-0.5 bg-surface max-md:overflow-x-auto max-md:border-b max-md:border-line max-md:px-1.5 max-md:py-1 md:w-nav md:flex-col md:overflow-y-auto md:border-r-2 md:border-line-strong md:px-2 md:py-2.5",
+        "flex shrink-0 gap-0.5 bg-nav max-md:overflow-x-auto max-md:border-b max-md:border-line max-md:px-1.5 max-md:py-1 md:w-nav md:flex-col md:overflow-y-auto md:border-r-2 md:border-line-strong md:px-2 md:py-2.5",
         className,
       )}
     >
@@ -62,7 +68,7 @@ export function Nav({ className }: { readonly className?: string }) {
           <Link
             key={section}
             ref={active ? activeRef : undefined}
-            to={sectionHref(section, lastService, range, current)}
+            to={sectionHref(section, navService, range, current)}
             aria-current={active ? "page" : undefined}
             className={navItemVariants({
               active,
@@ -74,12 +80,12 @@ export function Nav({ className }: { readonly className?: string }) {
             {section === "services" &&
               attention !== undefined &&
               attention > 0 && (
-                <Chip tone="danger" className="ml-auto font-normal">
+                <span className="ml-auto font-normal text-danger">
                   <span aria-hidden="true">{attention}</span>
                   <span className="sr-only">
                     {t("nav.attentionServices", { count: attention })}
                   </span>
-                </Chip>
+                </span>
               )}
           </Link>
         );
