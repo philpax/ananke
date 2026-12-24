@@ -191,9 +191,9 @@ fn every_model_lands_inside_the_correction_band() {
         }
         // And configurations that allocate what this term deliberately does
         // not model. A prompt past the checkpoint spacing and a slot count
-        // above one both cost host memory the packer reserves as slop, for
-        // the reason that charging them here would make every ordinary
-        // service read as a large over-reservation. Judging those cells
+        // above one both cost host memory that is recorded apart, for the
+        // reason that charging them here would make every ordinary service
+        // read as a large over-reservation. Judging those cells
         // against a figure that excludes their cost by design measures the
         // exclusion, not the model — the same argument that already excludes
         // a hybrid's CPU-held weights.
@@ -228,8 +228,8 @@ fn every_model_lands_inside_the_correction_band() {
     //
     // A ratchet rather than a threshold. What pushes cells outside the band is
     // what this figure deliberately does not model — the per-slot cost and the
-    // context checkpoints, both reserved as slop so that an ordinary service
-    // is not judged against memory it never allocates.
+    // context checkpoints, both kept out of it so that an ordinary service is
+    // not judged against memory it never allocates.
     //
     // Those configurations are excluded above rather than counted here, on the
     // same argument that already excludes a hybrid's CPU-held weights. What

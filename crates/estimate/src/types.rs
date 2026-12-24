@@ -413,8 +413,9 @@ pub struct Mtp {
 /// — a fully GPU-offloaded model pays these too.
 ///
 /// Only [`Self::overhead_bytes`] is a *prediction*; the rest are caps the
-/// runtime fills with use rather than at load, so the packer charges them as
-/// slop and the rolling correction never divides an observation by them.
+/// runtime fills with use rather than at load, so the rolling correction never
+/// divides an observation by them. The packer charges them as slop, except for
+/// [`Self::checkpoint_bytes`], which it does not charge yet.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HostBytes {
     /// Host bytes the runtime is predicted to hold that are neither weights

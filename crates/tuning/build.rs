@@ -259,7 +259,7 @@ fn rate_tables(document: &Document) -> Vec<Generated<'_>> {
             table: &document.checkpoint_headroom_bytes,
             slice: "CHECKPOINT_HEADROOM_BYTES",
             default: "CHECKPOINT_HEADROOM_DEFAULT",
-            doc: "Host memory a real prompt adds over a short one, by architecture, from llama.cpp's context checkpoints. Reserved as slop.",
+            doc: "Host memory a real prompt adds over a short one, by architecture, from llama.cpp's context checkpoints. Not reserved by the packer yet.",
             default_doc: UNMEASURED,
         },
         Generated {

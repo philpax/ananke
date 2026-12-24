@@ -1,11 +1,12 @@
-//! Two terms that are *reserved* rather than charged.
+//! Two terms that are kept out of the baseline.
 //!
 //! `host_overhead_bytes` is what the rolling correction divides an observation by, so
 //! it has to model what a process actually holds. A service that never sees a long
 //! prompt, or never has four slots busy at once, would otherwise read as a large
 //! over-reservation and clamp unreachably — so these belong in the packer's slop,
 //! beside the prompt cache, and are recorded here rather than folded into the
-//! baseline.
+//! baseline. The packer reserves the per-slot cost there, but not the checkpoint
+//! headroom yet.
 
 use std::collections::BTreeMap;
 
@@ -148,7 +149,8 @@ pub fn per_slot_bytes(rows: &[Record]) -> Result<Table<ArchKey>> {
 /// window, so it keeps far more of them: gemma-4-31B-QAT measures 524 MiB at the
 /// probe and 2138 at a 16384-token prompt, against Qwen3.6-27B's 778 and 928.
 ///
-/// Reserved rather than charged, like the prompt cache and the per-slot cost.
+/// Not charged to the baseline, like the prompt cache and the per-slot cost. Unlike
+/// them, the packer does not reserve it yet.
 /// `host_overhead_bytes` is what the rolling correction divides an observation by,
 /// so it has to model what a process holds; a service that never sees a long prompt
 /// would otherwise read as a 1.6 GiB over-reservation and clamp unreachably.

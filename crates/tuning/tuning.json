@@ -36,7 +36,7 @@
     "default": 0
   },
   "checkpoint_headroom_bytes": {
-    "$comment": "What a real prompt adds over the campaign's probe, by architecture, from llama.cpp's context checkpoints. Reserved as slop rather than charged to the correction: a service that never sees a long prompt would otherwise read as a large over-reservation and clamp unreachably.",
+    "$comment": "What a real prompt adds over the campaign's probe, by architecture, from llama.cpp's context checkpoints. Kept out of the correction: a service that never sees a long prompt would otherwise read as a large over-reservation and clamp unreachably. The estimate carries it, but the packer does not reserve it yet.",
     "by_arch": {
       "gemma3": 891289600,
       "gemma4": 1692401664,

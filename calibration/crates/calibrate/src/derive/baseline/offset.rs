@@ -90,7 +90,7 @@ pub fn baseline_offset(
         // steady state up to 1.6 GiB higher on a sliding-window model, and folding
         // that in here would charge it to every service of that architecture —
         // including one that never sees a long prompt, which the correction could
-        // then never pull back. It is reserved as slop instead; see
+        // then never pull back. It is recorded apart instead; see
         // `checkpoint_headroom`.
         if factors.probe_prompt_tokens >= CHECKPOINT_MIN_STEP {
             continue;
