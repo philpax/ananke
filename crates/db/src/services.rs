@@ -71,6 +71,8 @@ impl Database {
     /// retired and whose new name has a row is taken as applied. If the old
     /// name is still in use the two cannot be told apart, so a boot may disable
     /// a service that the operator has since enabled, but never the reverse.
+    /// A reload brings each rename only once, so it takes none as applied: the
+    /// old name may have a disable and no row yet.
     pub async fn apply_renames(
         &self,
         renames: &[Rename<'_>],
@@ -123,7 +125,8 @@ fn apply_renames(
         let row = row_of(&tx, r.old_name)?;
         let disabled_at = marked_at(&tx, r.old_name)?;
         let has_own_row = row_of(&tx, r.new_name)?.is_some();
-        let is_applied = has_own_row
+        let is_applied = history == History::Moves
+            && has_own_row
             && !row.as_ref().is_some_and(|row| row.is_live)
             && !carried.contains(r.old_name);
         if is_applied || (row.is_none() && disabled_at.is_none()) {
