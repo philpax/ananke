@@ -321,7 +321,7 @@ describe("ReservationsView", () => {
       expect(sent("POST")).toBe(1);
     });
 
-    it("can be asked again", async () => {
+    it("can be asked again, and the last answer goes away", async () => {
       await open("20");
       const error = { code: "reservation_no_fit", message: "cannot fit" };
       answer("POST", 409, { error });
@@ -330,6 +330,12 @@ describe("ReservationsView", () => {
       expect(reserve()).toHaveFocus();
       await click("Reserve");
       expect(sent("POST")).toBe(2);
+
+      fireEvent.change(amount(), { target: { value: "" } });
+      await click("Reserve");
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Enter an amount for at least one device.",
+      );
     });
   });
 });

@@ -44,6 +44,7 @@ export function NewReservation({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (sending.current) return;
+    create.reset();
     const parsed = formRequest(form, budgets);
     if (!parsed.ok) {
       setProblem(parsed.problem);
