@@ -135,9 +135,9 @@ impl RunLoop {
     }
 
     /// Combined teardown: delete the DB `running_services` row, clear the
-    /// mirror's `run_id` + `pid`, and re-sample the devices. Every exit from
-    /// the running/draining loops needs all three, and keeping them in one
-    /// helper means none can be forgotten.
+    /// mirror's `run_id` + `pid`, and re-sample the devices. Call it once the
+    /// child is reaped, and not for an exit the runtime could not confirm: that
+    /// run's row has to stay for orphan recovery.
     ///
     /// The re-sample is what lets a start that follows at once see the
     /// memory this child freed. Placement takes the smaller of NVML's free
@@ -234,6 +234,13 @@ impl RunLoop {
     /// their context.
     pub(crate) fn record_drain_complete(&mut self) {
         self.record_rolling_observation();
+        self.release_memory();
+    }
+
+    /// Drop this service's reservation and observed usage. A live child still
+    /// holds its memory, so kill it first: a peer admitted against a
+    /// reservation released early is packed on top of it.
+    pub(crate) fn release_memory(&mut self) {
         self.deps.observation.clear(&self.init.identity.name);
         self.deps
             .allocations

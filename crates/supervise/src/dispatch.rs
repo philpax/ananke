@@ -5,10 +5,10 @@
 use tracing::info;
 
 use crate::{
-    AutoRestartOutcome, RunLoop, RunningOutcome, STARTING_SIGTERM_GRACE, StartingOutcome,
+    AutoRestartOutcome, RunLoop, RunningOutcome, StartingOutcome,
     drain::{self, fast_kill},
     handle::{
-        DisableResult, EnableResult, EnsureResponse, StartFailure, StartFailureKind, StartOutcome,
+        DisableResult, EnableResult, EnsureResponse, StartFailure, StartFailureKind,
         SupervisorCommand,
     },
     state::{DisableReason, Event as StateEvent, ServiceState, transition},
@@ -85,12 +85,7 @@ impl RunLoop {
                 self.run_shutdown_command().await;
 
                 self.end_run(run_id).await;
-                self.deps
-                    .allocations
-                    .lock()
-                    .remove(&self.init.identity.name);
-                self.deps.observation.clear(&self.init.identity.name);
-                self.emit_allocation_changed();
+                self.release_memory();
                 let _ = ack.send(());
                 self.set_state(ServiceState::Idle);
                 RunningOutcome::Break
@@ -142,7 +137,9 @@ impl RunLoop {
     }
 
     /// Dispatch a command received while the service is Starting (before the
-    /// health probe has resolved). Drain/kill commands are no-ops here.
+    /// health probe has resolved). A command that ends the start is acked only
+    /// after [`Self::abort_start`] has killed the child and released its memory,
+    /// which is what an evicting peer is waiting for.
     pub(crate) async fn on_starting_command(
         &mut self,
         cmd: Option<SupervisorCommand>,
@@ -151,13 +148,16 @@ impl RunLoop {
     ) -> StartingOutcome {
         match cmd {
             Some(SupervisorCommand::Shutdown { ack }) => {
-                drain::sigterm_then_sigkill(workload, STARTING_SIGTERM_GRACE).await;
-                self.run_shutdown_command().await;
-                self.deps
-                    .allocations
-                    .lock()
-                    .remove(&self.init.identity.name);
-                self.emit_allocation_changed();
+                self.abort_start(
+                    workload,
+                    run_id,
+                    StartFailure {
+                        kind: StartFailureKind::Disabled,
+                        message: "supervisor shutting down".into(),
+                    },
+                    ServiceState::Stopped,
+                )
+                .await;
                 let _ = ack.send(());
                 StartingOutcome::Exit
             }
@@ -190,22 +190,16 @@ impl RunLoop {
                     ?reason,
                     "BeginDrain while starting; aborting in-progress spawn"
                 );
-                drain::sigterm_then_sigkill(workload, STARTING_SIGTERM_GRACE).await;
-                self.run_shutdown_command().await;
-                self.end_run(run_id).await;
-                self.deps
-                    .allocations
-                    .lock()
-                    .remove(&self.init.identity.name);
-                self.deps.observation.clear(&self.init.identity.name);
-                self.emit_allocation_changed();
-                if let Some(bus) = self.start_bus_carry.take() {
-                    let _ = bus.send(StartOutcome::Err(StartFailure {
+                self.abort_start(
+                    workload,
+                    run_id,
+                    StartFailure {
                         kind: StartFailureKind::LaunchFailed,
                         message: format!("start aborted by drain ({reason:?})"),
-                    }));
-                }
-                self.set_state(ServiceState::Idle);
+                    },
+                    ServiceState::Idle,
+                )
+                .await;
                 let _ = ack.send(());
                 StartingOutcome::Break
             }
@@ -215,22 +209,16 @@ impl RunLoop {
                     ?reason,
                     "FastKill while starting; aborting in-progress spawn"
                 );
-                drain::sigterm_then_sigkill(workload, STARTING_SIGTERM_GRACE).await;
-                self.run_shutdown_command().await;
-                self.end_run(run_id).await;
-                self.deps
-                    .allocations
-                    .lock()
-                    .remove(&self.init.identity.name);
-                self.deps.observation.clear(&self.init.identity.name);
-                self.emit_allocation_changed();
-                if let Some(bus) = self.start_bus_carry.take() {
-                    let _ = bus.send(StartOutcome::Err(StartFailure {
+                self.abort_start(
+                    workload,
+                    run_id,
+                    StartFailure {
                         kind: StartFailureKind::LaunchFailed,
                         message: format!("start fast-killed ({reason:?})"),
-                    }));
-                }
-                self.set_state(ServiceState::Idle);
+                    },
+                    ServiceState::Idle,
+                )
+                .await;
                 let _ = ack.send(());
                 StartingOutcome::Break
             }
@@ -240,30 +228,34 @@ impl RunLoop {
                 StartingOutcome::Continue
             }
             Some(SupervisorCommand::Disable { ack }) => {
-                // Disable during starting: drain the child, clean up, and
-                // transition to Disabled.
-                drain::sigterm_then_sigkill(workload, STARTING_SIGTERM_GRACE).await;
-                self.run_shutdown_command().await;
-                self.end_run(run_id).await;
-                self.deps
-                    .allocations
-                    .lock()
-                    .remove(&self.init.identity.name);
-                self.deps.observation.clear(&self.init.identity.name);
-                self.emit_allocation_changed();
-                if let Some(bus) = self.start_bus_carry.take() {
-                    let _ = bus.send(StartOutcome::Err(StartFailure {
+                self.abort_start(
+                    workload,
+                    run_id,
+                    StartFailure {
                         kind: StartFailureKind::Disabled,
                         message: "service disabled by operator".into(),
-                    }));
-                }
-                self.set_state(ServiceState::Disabled {
-                    reason: DisableReason::UserDisabled,
-                });
+                    },
+                    ServiceState::Disabled {
+                        reason: DisableReason::UserDisabled,
+                    },
+                )
+                .await;
                 let _ = ack.send(DisableResult::Disabled);
                 StartingOutcome::Break
             }
-            None => StartingOutcome::Exit,
+            None => {
+                self.abort_start(
+                    workload,
+                    run_id,
+                    StartFailure {
+                        kind: StartFailureKind::Disabled,
+                        message: "supervisor channel closed".into(),
+                    },
+                    ServiceState::Stopped,
+                )
+                .await;
+                StartingOutcome::Exit
+            }
         }
     }
 }

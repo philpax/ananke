@@ -40,6 +40,8 @@ A `disabled` service says why in `disabled_reason`, which the service list, the 
 - `starting → running`: health check passed.
 - `starting → failed`: launch failed (retry 0–2).
 - `starting → disabled`: health check timed out → `health_timeout`, or the process was OOM-killed twice → `oom`.
+- `starting → idle`: stopped or evicted before the health check passed, or OOM-killed once.
+- `starting → stopped`: the daemon shut down, or a config reload removed the service, before the health check passed.
 - `running → draining`: drain requested (stop, evict, or shutdown).
 - `running → stopped`: process exited.
 - `running → disabled`: the auto-restart flap cap was tripped → `auto_restart_loop`.

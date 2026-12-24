@@ -6,23 +6,31 @@
 //! fills most of its only allowed GPU, stopped and started again (or
 //! restarted) within one tick, used to find its own dead child still counted
 //! in the snapshot: "weights do not fit on any allowed device" on an empty
-//! card, with no peer to evict. Ending a run now asks the sampler for a fresh
-//! sample before the next placement.
+//! card, with no peer to evict. Ending a run asks the sampler for a fresh
+//! sample before the next placement, whether the run was stopped, timed out on
+//! its health check, or was removed by a reload before it was ready.
 #![cfg(feature = "test-fakes")]
 
 mod common;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 use ananke::{
     api::management::router,
     config::{AllocationMode, CommandConfig, PlacementPolicy, ServiceConfig, TemplateConfig},
+    supervise::{
+        EnsureSource,
+        state::{DisableReason, ServiceState},
+    },
 };
 use ananke_api::services::StartResponse;
 use ananke_placement::devices::{CpuSnapshot, DeviceSnapshot, GpuSnapshot};
 use ananke_system::{FakeProcessState, FakeSpawner};
 use axum::{body::to_bytes, http::StatusCode};
-use common::build_harness;
+use common::{build_harness, reload, wait_until};
 use tower::util::ServiceExt;
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -165,6 +173,65 @@ async fn restart_of_a_service_filling_its_gpu_succeeds() {
         CHILD_VRAM,
         "exactly one child should be running after the restart"
     );
+
+    sampler.abort();
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn start_after_a_health_timeout_fits_on_the_freed_gpu() {
+    let h = build_harness(vec![gpu0_command_service()]).await;
+    *h.state.snapshot.write() = snapshot_with_used(0);
+    let sampler = spawn_on_demand_sampler(h.state.snapshot.clone(), h.process_spawner.clone());
+    let app = router(h.state.clone());
+    let handle = h.supervisors[0].clone();
+
+    h.echo_state.unhealthy.store(true, Ordering::Relaxed);
+    drop(handle.ensure(EnsureSource::UserRequest).await);
+    wait_until("the child to spawn", || handle.peek().pid.is_some()).await;
+    sample_now(&h).await;
+    wait_until("the health timeout", || {
+        handle.peek_state()
+            == ServiceState::Disabled {
+                reason: DisableReason::HealthTimeout,
+            }
+    })
+    .await;
+
+    h.echo_state.unhealthy.store(false, Ordering::Relaxed);
+    let (status, _) = post(&app, "/api/services/explorer/enable").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = post(&app, "/api/services/explorer/start").await;
+    assert_started("start after a health timeout", status, &body);
+
+    sampler.abort();
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn readding_a_service_removed_while_starting_fits_on_the_freed_gpu() {
+    let h = build_harness(vec![gpu0_command_service()]).await;
+    let explorer = h.state.config.effective().services[0].clone();
+    *h.state.snapshot.write() = snapshot_with_used(0);
+    let sampler = spawn_on_demand_sampler(h.state.snapshot.clone(), h.process_spawner.clone());
+    let app = router(h.state.clone());
+    let handle = h.supervisors[0].clone();
+
+    h.echo_state.unhealthy.store(true, Ordering::Relaxed);
+    drop(handle.ensure(EnsureSource::UserRequest).await);
+    wait_until("the child to spawn", || handle.peek().pid.is_some()).await;
+    sample_now(&h).await;
+
+    // The reconciler handles one reload at a time, so the service only
+    // reappears once the removal has finished.
+    reload(&h, vec![], &["explorer"]);
+    wait_until("the removal", || h.state.registry.get("explorer").is_none()).await;
+    h.echo_state.unhealthy.store(false, Ordering::Relaxed);
+    reload(&h, vec![explorer], &["explorer"]);
+    wait_until("the re-add", || h.state.registry.get("explorer").is_some()).await;
+
+    let (status, body) = post(&app, "/api/services/explorer/start").await;
+    assert_started("start after the re-add", status, &body);
 
     sampler.abort();
     h.cleanup().await;

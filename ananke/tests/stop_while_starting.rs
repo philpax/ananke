@@ -13,12 +13,16 @@ use std::{sync::atomic::Ordering, time::Duration};
 use ananke::{
     api::management::router,
     config::DeviceSlot,
-    supervise::{EnsureSource, state::ServiceState},
+    supervise::{
+        EnsureResponse, EnsureSource, StartFailureKind, StartOutcome,
+        state::{DisableReason, ServiceState},
+    },
 };
 use ananke_api::services::StartResponse;
 use ananke_placement::devices::{CpuSnapshot, DeviceSnapshot};
+use ananke_system::FakeProcessState;
 use axum::{body::to_bytes, http::StatusCode};
-use common::{build_harness, minimal_llama_service};
+use common::{build_harness, minimal_llama_service, wait_until};
 use tower::util::ServiceExt;
 
 async fn post(app: &axum::Router, uri: &str) -> (StatusCode, Vec<u8>) {
@@ -109,6 +113,80 @@ async fn the_aborted_runs_probe_does_not_outlive_it() {
         2,
         "one request per run: the first run's probe is still polling"
     );
+
+    h.cleanup().await;
+}
+
+/// Nothing of an aborted run may be left for a reader, a peer, or the next
+/// boot's orphan recovery to find.
+async fn assert_run_is_over(h: &common::TestHarness, name: &str) {
+    let snapshot = h.supervisors[0].peek();
+    assert_eq!((snapshot.run_id, snapshot.pid), (None, None));
+    let name = smol_str::SmolStr::new(name);
+    assert!(h.state.db.list_running().await.unwrap().is_empty());
+    assert!(h.state.observation.pids(&name).is_empty());
+    assert!(!h.state.allocations.lock().contains_key(&name));
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn shutdown_while_starting_ends_the_run_and_answers_its_waiters() {
+    let h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
+    let handle = h.supervisors[0].clone();
+
+    h.echo_state.unhealthy.store(true, Ordering::Relaxed);
+    let Some(EnsureResponse::Waiting { mut rx }) = handle.ensure(EnsureSource::UserRequest).await
+    else {
+        panic!("the start should be under way");
+    };
+    wait_until("the child to spawn", || handle.peek().pid.is_some()).await;
+
+    handle.shutdown().await;
+    let outcome = rx.recv().await;
+    assert!(
+        matches!(&outcome, Ok(StartOutcome::Err(f)) if matches!(f.kind, StartFailureKind::Disabled)),
+        "the waiter should hear why its start ended: {outcome:?}"
+    );
+    assert_eq!(handle.peek_state(), ServiceState::Stopped);
+    assert_run_is_over(&h, "demo").await;
+
+    h.cleanup().await;
+}
+
+/// A child that ignores SIGTERM still holds its memory through the grace
+/// period, so its reservation must outlive it.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_timed_out_child_keeps_its_reservation_until_it_is_dead() {
+    let h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
+    let handle = h.supervisors[0].clone();
+    h.process_spawner.set_ignore_sigterm(true);
+
+    h.echo_state.unhealthy.store(true, Ordering::Relaxed);
+    drop(handle.ensure(EnsureSource::UserRequest).await);
+    wait_until("the child to spawn", || handle.peek().pid.is_some()).await;
+
+    // Past the 5 s health timeout and into the 5 s SIGTERM grace.
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    assert_eq!(
+        h.process_spawner.children()[0].state,
+        FakeProcessState::Running
+    );
+    assert!(
+        h.state.allocations.lock().contains_key("demo"),
+        "the reservation was released while the child was alive"
+    );
+
+    wait_until("the service to be disabled", || {
+        handle.peek_state()
+            == ServiceState::Disabled {
+                reason: DisableReason::HealthTimeout,
+            }
+    })
+    .await;
+    assert_eq!(
+        h.process_spawner.children()[0].state,
+        FakeProcessState::SigKill
+    );
+    assert_run_is_over(&h, "demo").await;
 
     h.cleanup().await;
 }

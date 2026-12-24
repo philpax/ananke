@@ -13,31 +13,7 @@ mod common;
 
 use std::time::Duration;
 
-use ananke::config::{EffectiveConfig, ServiceConfig};
-use ananke_api::events::Event;
-use common::{build_harness, minimal_llama_service};
-use smol_str::SmolStr;
-
-fn reload(h: &common::TestHarness, services: Vec<ServiceConfig>, changed: &str) {
-    let daemon = h.state.config.effective().daemon.clone();
-    h.state
-        .config
-        .swap_effective_for_test(EffectiveConfig { daemon, services });
-    h.state.events.publish(Event::ConfigReloaded {
-        at_ms: 0,
-        changed_services: vec![SmolStr::new(changed)],
-    });
-}
-
-async fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !cond() {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
-}
+use common::{build_harness, minimal_llama_service, reload, wait_until};
 
 async fn health_status(client: &reqwest::Client, port: u16) -> Result<u16, reqwest::Error> {
     let resp = client
@@ -63,7 +39,7 @@ async fn removed_then_readded_service_serves_on_its_port() {
         .build()
         .unwrap();
 
-    reload(&h, vec![alpha.clone(), beta.clone()], "beta");
+    reload(&h, vec![alpha.clone(), beta.clone()], &["beta"]);
     wait_until("beta provisioned", || {
         h.state.registry.get("beta").is_some()
     })
@@ -79,7 +55,7 @@ async fn removed_then_readded_service_serves_on_its_port() {
     }
     assert_eq!(first, Some(200), "beta never answered on its port");
 
-    reload(&h, vec![alpha.clone()], "beta");
+    reload(&h, vec![alpha.clone()], &["beta"]);
     wait_until("beta removed", || h.state.registry.get("beta").is_none()).await;
     // The reconciler closes the listener right after unregistering beta.
     let mut refused = false;
@@ -95,7 +71,7 @@ async fn removed_then_readded_service_serves_on_its_port() {
         "the removed service's port should refuse connections"
     );
 
-    reload(&h, vec![alpha.clone(), beta.clone()], "beta");
+    reload(&h, vec![alpha.clone(), beta.clone()], &["beta"]);
     wait_until("beta re-provisioned", || {
         h.state.registry.get("beta").is_some()
     })
