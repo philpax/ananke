@@ -246,7 +246,7 @@ The weights are normalised by their sum, so only the ratio matters. The number o
 ```toml
 [service.health]
 http = "/health"        # HTTP path to probe for readiness
-timeout = "3m"          # Per-probe timeout
+timeout = "3m"          # How long a start may take
 probe_interval = "5s"   # Probe cadence
 ```
 
@@ -544,7 +544,12 @@ A start fails when the model file cannot be read or estimated, when the process 
 
 A failed start does not disable the service at once, because the cause may pass: a cold disk, a busy CPU, or a GPU that needs a moment. The next request starts it again. If the start failed at once, because it could not be planned or launched or because the process exited, the service waits a few seconds first, longer each time, and turns requests away until then. A persistent service is started again in the background after 30 seconds, and then after 5 minutes, without waiting for a request.
 
-A service is disabled once `max_restarts` starts have failed within `flap_window`: three within 30 minutes by default. Both are fields of its [`auto_restart`](#auto-restart) block, which count failed starts apart from auto-restarts, and apply even if every trigger is off. A start that works does not reset the count. Enabling the service does.
+A service is disabled once `max_restarts` starts have failed within `flap_window`: three within 30 minutes by default. Both are fields of its [`auto_restart`](#auto-restart) block, which count failed starts apart from auto-restarts, and apply even if every trigger is off. A start that works does not reset the count. Enabling the service does, and so does restarting the daemon.
+
+Two kinds of service can fail again and again without being disabled:
+
+- A service without a health check (`health.http = ""`) is running as soon as its process is launched. If the process then exits, however soon, that is a crash and not a failed start. Only a start that could not be planned or launched counts.
+- A persistent service with a `health.timeout` above about 12 minutes does not reach three failed starts within 30 minutes on its own, because the timeouts and the waits between them take longer than that. Raise `flap_window` if it should be disabled.
 
 A start that has reached its health timeout has 10 more seconds. If the health check passes in that time, the service is kept. If the process exits, the failure is reported by how it exited, which says more than the timeout does.
 
