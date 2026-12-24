@@ -165,6 +165,15 @@ pub(crate) fn validate_llama_cpp(
         })?),
     };
 
+    if let Some(cap) = lc.ctx_checkpoints
+        && i32::try_from(cap).is_err()
+    {
+        return Err(fail(format!(
+            "service {name}: ctx_checkpoints={cap} is too large \
+             (llama.cpp reads it as a signed 32-bit integer, at most {})",
+            i32::MAX
+        )));
+    }
     let ctx_checkpoints = lc.ctx_checkpoints.or_else(|| {
         let default_applies =
             runtime.fork() == Runtime::Mainline && !sets_ctx_checkpoints_elsewhere(lc);
@@ -349,6 +358,28 @@ port = 11435
         ] {
             assert_eq!(resolved(unrelated), Some(32), "{unrelated}");
         }
+    }
+
+    #[test]
+    fn ctx_checkpoints_must_fit_the_runtimes_integer() {
+        let validated = |cap: u32| {
+            validate(&parse_and_merge(&format!(
+                r#"
+[[service]]
+name = "demo"
+template = "llama-cpp"
+model = "/m/x.gguf"
+port = 11435
+ctx_checkpoints = {cap}
+"#
+            )))
+        };
+        assert!(validated(i32::MAX as u32).is_ok());
+        let error = validated(i32::MAX as u32 + 1).unwrap_err().to_string();
+        assert!(
+            error.contains("ctx_checkpoints=2147483648 is too large"),
+            "{error}"
+        );
     }
 
     #[test]
