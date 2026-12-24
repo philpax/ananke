@@ -1,6 +1,7 @@
 // Refreshes the queries that are not live resources when an event says they
-// changed: the config editor after a reload, and the restart history after
-// an auto-restart. Everything else updates through its own subscription.
+// changed: the config editor after a reload, and the restart and failure
+// histories after an auto-restart and a failed start. Everything else updates
+// through its own subscription.
 
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -24,6 +25,9 @@ export function useEventInvalidation(): void {
     }
     if (fresh.some((e) => e.type === "auto_restarted")) {
       void qc.invalidateQueries({ queryKey: ["restarts"] });
+    }
+    if (fresh.some((e) => e.type === "start_failed")) {
+      void qc.invalidateQueries({ queryKey: ["failures"] });
     }
   }, [events, qc]);
 }

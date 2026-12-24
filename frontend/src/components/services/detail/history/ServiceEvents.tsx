@@ -31,9 +31,9 @@ export function ServiceEvents({
   const { t } = useTranslation();
   const { search } = useLocation();
   const feed = useEventFeed();
-  const { since, until, end } = resolved;
-  const restarts = useRestarts(name, since, until ?? end);
-  const failures = useFailures(name, since, until ?? end);
+  const { since, until } = resolved;
+  const restarts = useRestarts(name, since, until);
+  const failures = useFailures(name, since, until);
   // A rolling range's end lags the clock by up to a step; events newer
   // than it still belong.
   const upper = until ?? Number.MAX_SAFE_INTEGER;

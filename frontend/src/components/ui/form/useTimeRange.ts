@@ -54,6 +54,19 @@ export function useResolvedRange(
   };
 }
 
+/// Where the charts of a range end, given the events drawn in them. A rolling
+/// range's `end` is the time of the last step, so an event since then is later
+/// than it, and still belongs. The clocks of the daemon and the browser can
+/// differ, so no event moves the end by more than a step.
+export function endWith(
+  { until, end }: ResolvedRange,
+  events: readonly { readonly at_ms: number }[],
+): number {
+  if (until !== undefined) return end;
+  const newest = Math.max(end, ...events.map((e) => e.at_ms + 1));
+  return Math.min(newest, end + DEFAULT_STEP_MS);
+}
+
 /// Wall-clock time floored to `stepMs`, re-read every step while `active`.
 export function useSteppedNow(stepMs: number, active = true): number {
   const [now, setNow] = useState(() => floorTo(Date.now(), stepMs));

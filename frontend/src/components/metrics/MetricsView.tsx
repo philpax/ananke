@@ -23,7 +23,11 @@ import { summariseBuckets } from "../services/detail/history/historySummary.ts";
 import { Message } from "../ui/feedback/Message.tsx";
 import { Select } from "../ui/form/Select.tsx";
 import { TimeRangeSelect } from "../ui/form/TimeRangeSelect.tsx";
-import { useResolvedRange, useTimeRange } from "../ui/form/useTimeRange.ts";
+import {
+  endWith,
+  useResolvedRange,
+  useTimeRange,
+} from "../ui/form/useTimeRange.ts";
 import { PageHeader } from "../ui/layout/PageHeader.tsx";
 import { FleetSummary } from "./FleetSummary.tsx";
 import { PerServiceCharts } from "./PerServiceCharts.tsx";
@@ -38,15 +42,20 @@ import {
 export function MetricsView() {
   const { t } = useTranslation();
   const [range, setRange] = useTimeRange();
-  const { since, until, end, bucket } = useResolvedRange(range);
+  const resolved = useResolvedRange(range);
+  const { since, until, bucket } = resolved;
   const [serviceFilter, setServiceFilter] = useState("");
   const service = serviceFilter === "" ? undefined : serviceFilter;
 
   const services = useServices();
   const metrics = useMetrics({ service, since, until, bucket });
   const deviceSamples = useDeviceSamples(undefined, since, until);
-  const failures = useFailures(service, since, until ?? end);
-  const restarts = useRestarts(service, since, until ?? end);
+  const failures = useFailures(service, since, until);
+  const restarts = useRestarts(service, since, until);
+  const end = endWith(resolved, [
+    ...(failures.data ?? []),
+    ...(restarts.data ?? []),
+  ]);
 
   const rawBuckets = metrics.data?.buckets ?? [];
   const buckets = aggregateBuckets(rawBuckets);

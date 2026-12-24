@@ -30,8 +30,8 @@ export function EventsView() {
   const { since, until, end } = useResolvedRange(range);
   const [types, setTypes] = useState<ReadonlySet<EventType>>(NO_TYPES);
   const feed = useEventFeed();
-  const restarts = useRestarts(undefined, since, until ?? end);
-  const failures = useFailures(undefined, since, until ?? end);
+  const restarts = useRestarts(undefined, since, until);
+  const failures = useFailures(undefined, since, until);
   const liveSince = feed.data?.since_ms;
   // A rolling range's end lags the clock by up to a step; events newer
   // than it still belong.

@@ -14,7 +14,7 @@ import { Chart, type ChartSeries } from "../../../ui/chart/Chart.tsx";
 import { Stat } from "../../../ui/data/Stat.tsx";
 import { TimeRangeSelect } from "../../../ui/form/TimeRangeSelect.tsx";
 import { rangeLabel, type TimeRange } from "../../../ui/form/timeRange.ts";
-import type { ResolvedRange } from "../../../ui/form/useTimeRange.ts";
+import { endWith, type ResolvedRange } from "../../../ui/form/useTimeRange.ts";
 import { Panel } from "../../../ui/layout/Panel.tsx";
 import { summariseBuckets } from "./historySummary.ts";
 
@@ -30,10 +30,14 @@ export function ServiceHistory({
   readonly onRangeChange: (range: TimeRange) => void;
 }) {
   const { t } = useTranslation();
-  const { since, until, end, bucket } = resolved;
+  const { since, until, bucket } = resolved;
   const metrics = useMetrics({ service: name, since, until, bucket });
-  const failures = useFailures(name, since, until ?? end);
-  const restarts = useRestarts(name, since, until ?? end);
+  const failures = useFailures(name, since, until);
+  const restarts = useRestarts(name, since, until);
+  const end = endWith(resolved, [
+    ...(failures.data ?? []),
+    ...(restarts.data ?? []),
+  ]);
   const buckets = aggregateBuckets(metrics.data?.buckets ?? []);
   const summary = summariseBuckets(buckets);
   const xMin = since / 1000;
