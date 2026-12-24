@@ -181,7 +181,6 @@ pub async fn serve_with_activity(
                     Ok(x) => x,
                     Err(e) => { warn!(error = %e, "accept failed"); continue; }
                 };
-                let io = TokioIo::new(stream);
                 let client = client.clone();
                 let before_request = before_request.clone();
                 let counter = inflight_counter.clone();
@@ -189,6 +188,18 @@ pub async fn serve_with_activity(
                 let metrics = metrics.clone();
                 let mut listener_gone = listener_gone.clone();
                 tokio::spawn(async move {
+                    // A client may connect and never speak, and hyper reports
+                    // such a connection as an error if it is closed from this
+                    // side. There is nothing to serve before the first byte.
+                    let mut first = [0; 1];
+                    tokio::select! {
+                        peeked = stream.peek(&mut first) => {
+                            if !matches!(peeked, Ok(1..)) {
+                                return;
+                            }
+                        }
+                        _ = listener_gone.changed() => return,
+                    }
                     let svc = service_fn(move |req: Request<Incoming>| {
                         let fut = (before_request)();
                         let counter = counter.clone();
@@ -213,7 +224,7 @@ pub async fn serve_with_activity(
                         }
                     });
                     let builder = auto::Builder::new(TokioExecutor::new());
-                    let conn = builder.serve_connection_with_upgrades(io, svc);
+                    let conn = builder.serve_connection_with_upgrades(TokioIo::new(stream), svc);
                     tokio::pin!(conn);
                     let result = tokio::select! {
                         result = conn.as_mut() => result,
