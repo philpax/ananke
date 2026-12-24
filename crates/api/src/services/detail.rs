@@ -275,6 +275,11 @@ pub struct ServingConfig {
     /// The prompt cache's host RAM cap (`-cram`), resolved the way the
     /// launch command resolves it. Zero when the cache is disabled.
     pub cache_ram_bytes: u64,
+    /// The context checkpoints kept per slot (`--ctx-checkpoints`), resolved
+    /// the way the launch command resolves it. Zero when they are disabled,
+    /// absent when the launch command leaves the runtime's own default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ctx_checkpoints: Option<u32>,
     /// Unified KV pool across slots (`--kv-unified`).
     pub kv_unified: bool,
     /// The context window a single request actually gets: `context`

@@ -692,6 +692,7 @@ Get service detail
     cache_type_k: string
     cache_type_v: string
     context?: number | null
+    ctx_checkpoints?: number | null
     draft_model?: string | null
     effective_context_per_slot?: number | null
     expert_offload: string

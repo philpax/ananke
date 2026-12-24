@@ -40,9 +40,9 @@ pub(crate) fn runtime_info(svc_cfg: &ServiceConfig) -> Option<RuntimeInfo> {
 /// config key states).
 ///
 /// The knobs `extra_args` can override (parallelism, unified KV, flash
-/// attention, ubatch, prompt cache) come from the estimator's inputs, which
-/// resolve them the way the launch command does, so the card, the estimate,
-/// and the running server cannot disagree.
+/// attention, ubatch, prompt cache, context checkpoints) come from the
+/// estimator's inputs, which resolve them the way the launch command does, so
+/// the card, the estimate, and the running server cannot disagree.
 pub(crate) fn serving_config(svc_cfg: &ServiceConfig) -> Option<ServingConfig> {
     let lc = svc_cfg.llama_cpp()?;
     let inputs = estimator_inputs(svc_cfg)?;
@@ -74,6 +74,7 @@ pub(crate) fn serving_config(svc_cfg: &ServiceConfig) -> Option<ServingConfig> {
         n_gpu_layers: lc.n_gpu_layers,
         context: lc.context,
         cache_ram_bytes: prompt_cache_bytes(&inputs),
+        ctx_checkpoints: inputs.ctx_checkpoints,
         kv_unified,
         effective_context_per_slot,
         spec_type: lc.spec_type.as_deref().map(str::to_string),
@@ -257,6 +258,14 @@ mod tests {
         let mut svc = minimal_llama_cpp_service("demo");
         svc.extra_args = vec!["-cram".into(), "0".into()];
         assert_eq!(serving_config(&svc).unwrap().cache_ram_bytes, 0);
+    }
+
+    #[test]
+    fn ctx_checkpoints_default_and_follow_extra_args() {
+        let mut svc = minimal_llama_cpp_service("demo");
+        assert_eq!(serving_config(&svc).unwrap().ctx_checkpoints, Some(32));
+        svc.extra_args = vec!["--swa-checkpoints".into(), "4".into()];
+        assert_eq!(serving_config(&svc).unwrap().ctx_checkpoints, Some(4));
     }
 
     #[test]

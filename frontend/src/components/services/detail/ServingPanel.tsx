@@ -97,6 +97,14 @@ export function ServingPanel({
                 : t("serviceDetail.flagOff"),
             mono: true,
           },
+          serving.ctx_checkpoints != null && {
+            label: t("serviceDetail.contextCheckpoints"),
+            value:
+              serving.ctx_checkpoints > 0
+                ? serving.ctx_checkpoints
+                : t("serviceDetail.flagOff"),
+            mono: true,
+          },
           serving.spec_type && {
             label: t("serviceDetail.specDecode"),
             value: serving.draft_model

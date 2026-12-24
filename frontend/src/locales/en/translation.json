@@ -380,6 +380,7 @@
     "observedPeak": "Observed peak",
     "gpuLayers": "GPU layers",
     "promptCache": "Prompt cache",
+    "contextCheckpoints": "Checkpoints per slot",
     "lifecycles": {
       "persistent": "persistent",
       "on_demand": "on demand"
