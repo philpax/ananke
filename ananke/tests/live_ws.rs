@@ -8,15 +8,11 @@
 mod common;
 
 use std::{
-    collections::BTreeMap,
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
-use ananke::{
-    api::openai,
-    config::{DeviceSlot, EffectiveConfig, PlacementPolicy, ServiceConfig},
-};
+use ananke::{api::openai, config::EffectiveConfig};
 use ananke_api::{
     events::Event,
     internal::fit_verdict::FitVerdict,
@@ -24,11 +20,11 @@ use ananke_api::{
     services::list::ServiceSummary,
     shared::{ServiceStateKind, errors::ApiErrorCodeSlug},
 };
-use ananke_placement::devices::{CpuSnapshot, DeviceSnapshot, GpuSnapshot};
 use ananke_proxy::InflightGuard;
 use axum::{body::Body, http::Request};
 use common::{
     TestHarness, build_harness, build_harness_with_snapshot,
+    gpu::{GIB, gpu_service, one_gpu},
     live::{DEADLINE, Socket, connect, next_message, send},
     minimal_llama_service,
 };
@@ -39,8 +35,6 @@ use tokio_tungstenite::{
     tungstenite::{self, Message, client::IntoClientRequest},
 };
 use tower::util::ServiceExt;
-
-const GIB: u64 = 1024 * 1024 * 1024;
 
 async fn subscribe(socket: &mut Socket, id: &str, resource: LiveResource) {
     send(
@@ -134,30 +128,6 @@ async fn inflight_clears_without_another_read() {
     .await;
 
     h.cleanup().await;
-}
-
-fn gpu_service(name: &str) -> ServiceConfig {
-    let mut svc = minimal_llama_service(name, 0);
-    svc.placement_policy = PlacementPolicy::GpuOnly;
-    svc.placement_override = BTreeMap::from([(DeviceSlot::Gpu(0), 16 * 1024)]);
-    svc
-}
-
-fn one_gpu(free_bytes: u64) -> DeviceSnapshot {
-    DeviceSnapshot {
-        gpus: vec![GpuSnapshot {
-            id: 0,
-            name: "test gpu".into(),
-            total_bytes: 24 * GIB,
-            driver_reserved_bytes: 0,
-            free_bytes,
-        }],
-        cpu: Some(CpuSnapshot {
-            total_bytes: 64 * GIB,
-            available_bytes: 64 * GIB,
-        }),
-        taken_at_ms: 0,
-    }
 }
 
 async fn post(h: &TestHarness, uri: &str) {

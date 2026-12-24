@@ -10,6 +10,7 @@
 //! I/O beyond the read-only GGUF parse the estimator needs, and mutates
 //! nothing.
 
+mod hold;
 mod verdict;
 
 use std::collections::BTreeMap;
@@ -26,9 +27,9 @@ use ananke_placement::service_inputs::placement_inputs;
 use ananke_system::Fs;
 use ananke_templates::SubstituteError;
 use ananke_tracking::rolling::Corrections;
+pub use hold::FitHold;
 pub use verdict::{
-    FitLatch, PreviewContext, preview_command_placement, preview_override_placement,
-    preview_placement,
+    PreviewContext, preview_command_placement, preview_override_placement, preview_placement,
 };
 
 pub use crate::eviction::eviction_candidates;
