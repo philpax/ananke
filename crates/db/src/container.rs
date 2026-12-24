@@ -21,7 +21,7 @@ use std::{
 
 use ananke_errors::ExpectedError;
 use rusqlite::{Connection, OptionalExtension, params};
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::{
     Database,
@@ -115,14 +115,25 @@ pub(crate) fn settle_identity(
     )?;
     tx.commit()?;
 
-    Ok(Some(Relocation {
+    let relocation = Relocation {
         previous_dir: PathBuf::from(OsString::from_vec(previous_dir)),
         data_dir: data_dir.to_path_buf(),
         previous_owner,
         owner,
         running,
         intents,
-    }))
+    };
+    // Logged here rather than by the caller, because the next open will not
+    // see a relocation: a daemon killed before it reported this would never
+    // report it at all.
+    warn!(
+        previous_data_dir = %relocation.previous_dir.display(),
+        data_dir = %relocation.data_dir.display(),
+        previous_owner = %relocation.previous_owner,
+        owner = %relocation.owner,
+        "the data directory was copied or moved; this daemon now has its own identity and leaves everything started from the previous directory alone"
+    );
+    Ok(Some(relocation))
 }
 
 impl Database {

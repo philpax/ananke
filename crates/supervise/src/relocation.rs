@@ -1,11 +1,12 @@
 //! Linux-only: reads `/proc/{pid}/cmdline` (through [`ProcFs`]). Reports the
 //! workloads left behind when a data directory is copied or moved.
 //!
-//! The database mints a new identity for such a directory and drops the
-//! records it carried, so nothing in ananke will clean those workloads up.
-//! After a copy that is the point, because another daemon is running them.
-//! After a move they are leaks, and only the operator knows which it was. So
-//! this looks and reports, and never stops or removes anything.
+//! Opening the database mints a new identity for such a directory, drops the
+//! records it carried, and logs that it did. From then on nothing in ananke
+//! will clean those workloads up. After a copy that is the point, because
+//! another daemon is running them. After a move they are leaks, and only the
+//! operator knows which it was. So this looks and reports, and never stops or
+//! removes anything.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -99,15 +100,8 @@ pub async fn survey(
     out
 }
 
-/// Log the change of identity and everything [`survey`] found.
+/// Log everything [`survey`] found.
 pub fn report(relocation: &Relocation, left: &LeftBehind) {
-    warn!(
-        previous_data_dir = %relocation.previous_dir.display(),
-        data_dir = %relocation.data_dir.display(),
-        previous_owner = %relocation.previous_owner,
-        owner = %relocation.owner,
-        "the data directory was copied or moved; this daemon now has its own identity and leaves everything started from the previous directory alone"
-    );
     for c in &left.containers {
         warn!(
             runtime = %c.runtime,

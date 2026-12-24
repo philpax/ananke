@@ -13,6 +13,7 @@ use parking_lot::Mutex;
 use tracing::subscriber::DefaultGuard;
 
 const ORIGINAL: &str = "/srv/ananke";
+const COPY: &str = "/srv/ananke-dev";
 
 /// The log lines written on this thread since [`Logs::capture`].
 #[derive(Clone, Default)]
@@ -48,6 +49,33 @@ impl io::Write for Logs {
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_copy_is_logged_before_anything_looks_for_leftovers() {
+    // Looking can take a while, and a daemon stopped in the meantime has
+    // already committed the new identity, so this line cannot wait for it.
+    let (logs, _guard) = Logs::capture();
+    let original = Database::open_in_memory_at(Path::new(ORIGINAL))
+        .await
+        .unwrap();
+    let previous_owner = original.ensure_owner_uuid().await.unwrap();
+    assert!(logs.take().is_empty());
+
+    let copy = original.copy_in_memory_to(Path::new(COPY)).await.unwrap();
+
+    let lines = logs.take();
+    let owner = copy.owner_uuid().await.unwrap().unwrap();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    for expected in [
+        " WARN ".to_string(),
+        "previous_data_dir=/srv/ananke ".to_string(),
+        " data_dir=/srv/ananke-dev ".to_string(),
+        format!("previous_owner={previous_owner}"),
+        format!(" owner={owner}"),
+    ] {
+        assert!(lines[0].contains(&expected), "{expected}: {lines:?}");
     }
 }
 
