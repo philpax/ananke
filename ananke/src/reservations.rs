@@ -19,7 +19,7 @@
 //! the memory, and a daemon that stops midway loads the reservation again at
 //! boot, before it starts any service.
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc};
 
 use ananke_allocator::AllocationTable;
 use ananke_api::{
@@ -32,6 +32,7 @@ use ananke_api::{
 use ananke_config::DeviceSlot;
 use parking_lot::Mutex;
 use smol_str::SmolStr;
+use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
 use crate::{
@@ -45,14 +46,6 @@ use crate::{
         preview::eviction_candidates,
     },
 };
-
-/// Longest a placement waits for the services it evicted to stop before
-/// answering anyway. Their pledges are already outweighed by the
-/// reservation's row, so placement elsewhere stays correct either way.
-const EVICTION_WAIT: Duration = Duration::from_secs(120);
-
-/// How often a placement re-checks whether its victims have stopped.
-const EVICTION_POLL: Duration = Duration::from_millis(100);
 
 /// The id a reservation is claimed under until the database assigns one.
 /// SQLite counts from 1, so no stored reservation has it.
@@ -133,8 +126,8 @@ pub fn reservations_snapshot(state: &AppState) -> ReservationsResponse {
     }
 }
 
-/// Place a manual reservation, evicting whatever services are in the way,
-/// and wait for them to stop.
+/// Place a manual reservation, evicting whatever services are in the way.
+/// Unless the request says otherwise, wait for them to stop.
 pub async fn create(
     state: &AppState,
     req: CreateReservationRequest,
@@ -150,7 +143,7 @@ pub async fn create(
     };
     let want = requested_mb(state, &req.devices)?;
 
-    let _serial = state.reservations.changes.lock().await;
+    let serial = state.reservations.changes.lock().await;
     let (claim, victims) = claim_memory(state, &want)?;
 
     let created_at_ms = ananke_tracking::now_unix_ms();
@@ -186,15 +179,17 @@ pub async fn create(
         at_ms: created_at_ms,
     });
 
-    for victim in &victims {
-        if let Some(handle) = state.registry.get(victim) {
-            info!(service = %victim, "evicting for manual reservation");
-            handle.begin_drain(DrainReason::Eviction).await;
-        }
-    }
+    let drains = start_drains(state, &victims);
+    // The memory is claimed, so another placement or a removal need not wait
+    // for these drains.
+    drop(serial);
 
     if req.wait.unwrap_or(true) {
-        wait_for_release(state, &victims).await;
+        for drain in drains {
+            if let Err(e) = drain.await {
+                warn!(id, error = %e, "eviction task failed");
+            }
+        }
     }
     Ok(CreateReservationResponse {
         reservation,
@@ -280,38 +275,18 @@ impl Drop for Claim {
     }
 }
 
-/// Wait until every victim's pledge has left the allocation table, which
-/// happens when its drain completes, or until [`EVICTION_WAIT`] passes.
-async fn wait_for_release(state: &AppState, victims: &[SmolStr]) {
-    if victims.is_empty() {
-        return;
-    }
-    let deadline = tokio::time::Instant::now() + EVICTION_WAIT;
-    loop {
-        let pending: Vec<SmolStr> = {
-            let table = state.allocations.lock();
-            victims
-                .iter()
-                .filter(|v| {
-                    table
-                        .get(*v)
-                        .is_some_and(|row| row.values().any(|mb| *mb > 0))
-                })
-                .cloned()
-                .collect()
-        };
-        if pending.is_empty() {
-            return;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            warn!(
-                ?pending,
-                "evicted services still hold memory; answering anyway"
-            );
-            return;
-        }
-        tokio::time::sleep(EVICTION_POLL).await;
-    }
+/// Drain every victim, each in a task of its own. Dropping the handles
+/// detaches the tasks, so the drains finish whether or not the request that
+/// started them is still there to wait.
+fn start_drains(state: &AppState, victims: &[SmolStr]) -> Vec<JoinHandle<()>> {
+    victims
+        .iter()
+        .filter_map(|victim| state.registry.get(victim))
+        .map(|handle| {
+            info!(service = %handle.name, "evicting for manual reservation");
+            tokio::spawn(async move { handle.begin_drain(DrainReason::Eviction).await })
+        })
+        .collect()
 }
 
 /// Validate the requested devices against the current snapshot and convert

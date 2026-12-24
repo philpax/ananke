@@ -336,30 +336,80 @@ async fn stored_reservations_are_restored_into_the_allocation_table() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn without_wait_the_reply_comes_before_the_evicted_service_stops() {
-    let h = build_harness(vec![service("alpha", 10)]).await;
+    let h = build_harness(vec![drains_only_when_quiet(service("alpha", 10))]).await;
     *h.state.snapshot.write() = cpu_snapshot(15);
     let (st, body) = chat(&h.state, "alpha").await;
     assert_eq!(st, StatusCode::OK, "{body}");
 
-    let (st, body) = reserve(
-        &h.state,
-        &format!(r#"{{"devices":{{"cpu":{}}},"wait":false}}"#, 8 * GIB),
+    // Alpha cannot stop while the guard is held, so a reply that waited for
+    // it would never arrive.
+    let guard = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("alpha")));
+    let (st, body) = tokio::time::timeout(
+        Duration::from_secs(5),
+        reserve(
+            &h.state,
+            &format!(r#"{{"devices":{{"cpu":{}}},"wait":false}}"#, 8 * GIB),
+        ),
     )
-    .await;
+    .await
+    .expect("the reply does not wait for alpha to stop");
     assert_eq!(st, StatusCode::CREATED, "{body}");
     let created: CreateReservationResponse = serde_json::from_str(&body).unwrap();
     assert_eq!(created.evicted, vec!["alpha".to_string()]);
 
     // The reservation holds its memory at once; alpha drains behind it.
-    let key = SmolStr::new(format!("reservation:{}", created.reservation.id));
-    assert!(h.state.allocations.lock().contains_key(&key));
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while h.state.allocations.lock().contains_key("alpha") {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
+    let key = format!("reservation:{}", created.reservation.id);
+    assert!(holds(&h.state, &key));
+    assert!(holds(&h.state, "alpha"), "alpha is still running");
+
+    drop(guard);
+    until("alpha stops after the reply", || !holds(&h.state, "alpha")).await;
+    assert!(holds(&h.state, &key));
+
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_eviction_finishes_after_the_request_is_gone() {
+    let names = ["alpha", "beta"];
+    let h = build_harness(
+        names
+            .iter()
+            .map(|name| drains_only_when_quiet(service(name, 10)))
+            .collect(),
+    )
+    .await;
+    *h.state.snapshot.write() = cpu_snapshot(30);
+    for name in names {
+        let (st, body) = chat(&h.state, name).await;
+        assert_eq!(st, StatusCode::OK, "{name}: {body}");
+    }
+
+    let guards = names.map(|name| InflightGuard::new(h.state.inflight.counter(&name.into())));
+    let placing = tokio::spawn({
+        let state = h.state.clone();
+        async move { reserve(&state, &format!(r#"{{"devices":{{"cpu":{}}}}}"#, 25 * GIB)).await }
+    });
+    until("an eviction begins", || {
+        names
+            .iter()
+            .any(|name| state_of(&h.state, name) == ServiceState::Draining)
     })
-    .await
-    .expect("alpha stops after the reply");
+    .await;
+
+    // The client gives up waiting, which drops the request.
+    placing.abort();
+    assert!(
+        placing.await.unwrap_err().is_cancelled(),
+        "the reply waits for both services to stop"
+    );
+
+    drop(guards);
+    until("both evicted services stop", || {
+        !names.iter().any(|name| holds(&h.state, name))
+    })
+    .await;
+    assert!(holds(&h.state, "reservation:1"));
 
     h.cleanup().await;
 }
