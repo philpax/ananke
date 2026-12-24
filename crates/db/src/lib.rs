@@ -38,6 +38,7 @@ use parking_lot::Mutex;
 pub use restarts::SpecAcceptance;
 use rusqlite::Connection;
 pub use service_logs::{LogFilter, LogsAfter};
+pub use services::{History, Rename, Renamed};
 
 /// Cloneable database handle. All queries go through the shared
 /// `Connection` behind a `parking_lot::Mutex`. Lock durations stay in

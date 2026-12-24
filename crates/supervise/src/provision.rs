@@ -6,7 +6,7 @@
 use std::{collections::BTreeMap, net::SocketAddr, sync::Arc, time::Duration};
 
 use ananke_allocator::AllocationTable;
-use ananke_config::{AllocationMode, Lifecycle, ServiceConfig, manager::ConfigManager};
+use ananke_config::{AllocationMode, Lifecycle, ServiceConfig};
 use ananke_db::Database;
 use ananke_devices::Allocation;
 use ananke_errors::ExpectedError;
@@ -24,7 +24,7 @@ use tracing::{error, info, warn};
 
 use crate::{
     ServiceIdentity, SupervisorDeps, SupervisorHandle, SupervisorInit, await_ensure,
-    registry::SupervisorRegistry, spawn_supervisor,
+    spawn_supervisor,
 };
 
 /// Everything non-service-specific a provision step needs. Cloned cheaply
@@ -91,40 +91,6 @@ pub struct ProvisionedService {
     pub handle: Arc<SupervisorHandle>,
     pub proxy_task: JoinHandle<()>,
     pub balloon_task: Option<JoinHandle<()>>,
-}
-
-/// Move the database rows of the services that the config renames with
-/// `migrate_from`, so their history and operator disables follow them. Run it
-/// before provisioning, which gives a name without a row a new one.
-///
-/// A supervisor writes under the id it started with, so a rename that involves
-/// a supervised service is left for a later reload or boot. The caller has to
-/// wait for a supervisor that it takes out of the registry. A rename is skipped
-/// once a different service has taken the old name: both names then have rows
-/// of their own, and repeating it would hand one's disable to the other.
-pub async fn apply_migrations(
-    db: &Database,
-    config: &ConfigManager,
-    registry: &SupervisorRegistry,
-) {
-    let now = ananke_tracking::now_unix_ms();
-    let effective = config.effective().clone();
-    for m in config.migrations() {
-        if registry.get(&m.old_name).is_some() || registry.get(&m.new_name).is_some() {
-            continue;
-        }
-        let old_name_reused = effective.services.iter().any(|s| s.name == m.old_name);
-        if old_name_reused && matches!(db.resolve_service_id(&m.new_name).await, Ok(Some(_))) {
-            continue;
-        }
-        match db.reparent(&m.old_name, &m.new_name, now).await {
-            Ok(true) => info!(old = %m.old_name, new = %m.new_name, "migrated service"),
-            Ok(false) => {}
-            Err(e) => {
-                warn!(old = %m.old_name, new = %m.new_name, error = %e, "migrate_from failed");
-            }
-        }
-    }
 }
 
 /// Provision a single service. Spawns its supervisor, binds the proxy

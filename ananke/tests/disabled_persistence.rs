@@ -7,25 +7,21 @@
 mod common;
 
 use std::{
-    path::Path,
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
 use ananke::{
     api::{management::router, openai},
-    config::{Lifecycle, manager::ConfigManager},
+    config::Lifecycle,
     supervise::{
         DisableResult, EnableResult, EnsureOutcome, EnsureSource, ServiceIdentity,
-        SupervisorHandle, SupervisorInit, await_ensure,
-        provision::apply_migrations,
-        registry::SupervisorRegistry,
-        spawn_supervisor,
+        SupervisorHandle, SupervisorInit, await_ensure, spawn_supervisor,
         state::{DisableReason, ServiceState},
     },
 };
 use ananke_devices::Allocation;
-use ananke_system::{FakeProcessState, Fs, InMemoryFs};
+use ananke_system::FakeProcessState;
 use axum::{body::to_bytes, http::StatusCode};
 use common::{build_harness, minimal_llama_service, reload, wait_until};
 use tower::util::ServiceExt;
@@ -173,8 +169,10 @@ async fn a_rename_by_reload_keeps_the_disable() {
             reason: DisableReason::UserDisabled
         }
     );
-    assert_eq!(h.state.db.resolve_service_id("new").await.unwrap(), id);
-    assert_eq!(h.state.db.resolve_service_id("old").await.unwrap(), None);
+    // Only the disable is carried: the history stays with the old name.
+    assert_ne!(h.state.db.resolve_service_id("new").await.unwrap(), id);
+    assert_eq!(h.state.db.resolve_service_id("old").await.unwrap(), id);
+    assert_eq!(disabled_at(&h, "old").await, None);
 
     post(&app, "/api/services/new/enable").await;
     assert_eq!(disabled_at(&h, "new").await, None);
@@ -201,7 +199,7 @@ async fn assert_still_draining(h: &common::TestHarness) {
     );
 }
 
-async fn assert_new_took_over(h: &common::TestHarness, old_id: Option<i64>) {
+async fn assert_new_comes_up_disabled(h: &common::TestHarness) {
     wait_until("new provisioned", || h.state.registry.get("new").is_some()).await;
     assert_eq!(
         h.state.registry.get("new").unwrap().peek_state(),
@@ -209,7 +207,6 @@ async fn assert_new_took_over(h: &common::TestHarness, old_id: Option<i64>) {
             reason: DisableReason::UserDisabled
         }
     );
-    assert_eq!(h.state.db.resolve_service_id("new").await.unwrap(), old_id);
 }
 
 /// The disable is still draining the old service when the rename arrives.
@@ -229,7 +226,7 @@ async fn a_rename_waits_for_the_old_service_to_stop() {
     assert_eq!(h.state.db.resolve_service_id("old").await.unwrap(), id);
     assert_eq!(h.state.db.resolve_service_id("new").await.unwrap(), None);
 
-    assert_new_took_over(&h, id).await;
+    assert_new_comes_up_disabled(&h).await;
     assert_eq!(disable.await.unwrap(), DisableResult::Disabled);
     assert!(h.state.db.list_running().await.unwrap().is_empty());
 
@@ -248,14 +245,13 @@ async fn an_addition_that_becomes_a_rename_during_a_drain_keeps_the_disable() {
     })
     .await;
     post(&router(h.state.clone()), "/api/services/old/disable").await;
-    let id = h.state.db.resolve_service_id("old").await.unwrap();
     start_slow_to_stop(&h, "slow").await;
 
     save_config(&h, config_toml(&[("old", old, None), ("new", new, None)])).await;
     assert_still_draining(&h).await;
     save_config(&h, config_toml(&[("new", old, Some("old"))])).await;
 
-    assert_new_took_over(&h, id).await;
+    assert_new_comes_up_disabled(&h).await;
     assert!(h.state.registry.get("old").is_none());
 
     h.cleanup().await;
@@ -270,58 +266,14 @@ async fn renaming_again_during_a_drain_keeps_the_disable() {
     save_config(&h, config_toml(&[("old", port, None)])).await;
     wait_until("old provisioned", || h.state.registry.get("old").is_some()).await;
     let old = start_slow_to_stop(&h, "old").await;
-    let id = h.state.db.resolve_service_id("old").await.unwrap();
     let disable = tokio::spawn(async move { old.disable().await });
 
     save_config(&h, config_toml(&[("mid", port, Some("old"))])).await;
     assert_still_draining(&h).await;
     save_config(&h, config_toml(&[("new", port, Some("mid"))])).await;
 
-    assert_new_took_over(&h, id).await;
+    assert_new_comes_up_disabled(&h).await;
     assert_eq!(disable.await.unwrap(), DisableResult::Disabled);
-
-    h.cleanup().await;
-}
-
-/// The old name of a renamed service can go to a different one while
-/// `migrate_from` stays in the config. Each boot then sees rows under both
-/// names, and must not take them for the two halves of a rename.
-#[tokio::test(flavor = "current_thread", start_paused = true)]
-async fn reusing_a_renamed_services_old_name_keeps_the_disables_apart() {
-    let h = build_harness(vec![]).await;
-    let db = &h.state.db;
-    let renamed = db.upsert_service("chat", 0).await.unwrap();
-    let toml = config_toml(&[("chat-old", 9001, Some("chat")), ("chat", 9002, None)]);
-    let fs = InMemoryFs::new();
-    fs.write(Path::new("/ananke.toml"), toml.as_bytes())
-        .unwrap();
-    let config = ConfigManager::open_with_fs(
-        "/ananke.toml".into(),
-        ananke_events::EventBus::new(),
-        Arc::new(fs),
-    )
-    .await
-    .unwrap();
-    let boot = async || {
-        apply_migrations(db, &config, &SupervisorRegistry::new()).await;
-        (
-            db.upsert_service("chat-old", 0).await.unwrap(),
-            db.upsert_service("chat", 0).await.unwrap(),
-        )
-    };
-
-    let (old, reused) = boot().await;
-    assert_eq!(old, renamed, "the first boot applies the rename");
-    db.mark_service_disabled(old, 10).await.unwrap();
-    assert_eq!(boot().await, (old, reused));
-    assert_eq!(disabled_at(&h, "chat-old").await, Some(10));
-    assert_eq!(disabled_at(&h, "chat").await, None);
-
-    db.clear_service_disabled(old).await.unwrap();
-    db.mark_service_disabled(reused, 20).await.unwrap();
-    assert_eq!(boot().await, (old, reused));
-    assert_eq!(disabled_at(&h, "chat-old").await, None);
-    assert_eq!(disabled_at(&h, "chat").await, Some(20));
 
     h.cleanup().await;
 }

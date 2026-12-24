@@ -12,10 +12,10 @@
 //!   connections to the ports are refused, and idle ones close. A response
 //!   in flight is not waited for: it is cut short when the child exits or
 //!   is killed, and its connection closes after it.
-//! - Services **renamed** with `migrate_from`: a removal and an addition,
-//!   with [`apply_migrations`] in between to hand the old name's
-//!   database rows to the new one. By then the old supervisor has stopped,
-//!   so it can write nothing more under them.
+//! - Services **renamed** with `migrate_from`: a removal and an addition. The
+//!   new name starts a history of its own, but takes over an operator's
+//!   disable ([`carry_disables`]), which its old supervisor can no longer
+//!   change by then.
 //! - Services **added** to the config: the reconciler calls
 //!   [`provision_service`] to spawn a supervisor, bind the
 //!   proxy listener, spawn the balloon resolver if the service is
@@ -27,7 +27,9 @@
 use std::sync::Arc;
 
 use ananke_api::events::Event;
-use ananke_config::{EffectiveConfig, ServiceConfig, manager::ConfigManager};
+use ananke_config::{EffectiveConfig, Migration, ServiceConfig, manager::ConfigManager};
+use ananke_db::{Database, History, Rename, Renamed};
+use ananke_errors::ExpectedError;
 use ananke_events::EventBus;
 use futures::future::join_all;
 use smol_str::SmolStr;
@@ -35,7 +37,8 @@ use tokio::sync::{broadcast::error::RecvError, watch};
 use tracing::{error, info, warn};
 
 use crate::{
-    provision::{ProvisioningDeps, apply_migrations, provision_service},
+    DisableResult,
+    provision::{ProvisioningDeps, provision_service},
     registry::SupervisorRegistry,
 };
 
@@ -90,10 +93,15 @@ async fn handle_reload(
     //
     // Each addition takes the config as it is by then: an edit to a service
     // that is not up yet appears in no change list, so nothing later would
-    // correct it. The removals have to be as recent. An edit can turn an
-    // addition into the new name of a service that was staying.
+    // correct it. The removals have to be as recent, or one that the edit
+    // brought could still hold the port that the edit gave to the addition.
+    if settle(config, registry, provisioning).await.is_none() {
+        return;
+    }
     for name in changed {
-        let live = stop_removed(config, registry, provisioning).await;
+        let Some(live) = settle(config, registry, provisioning).await else {
+            return;
+        };
         let Some(svc) = find_service(&live, name) else {
             continue;
         };
@@ -107,21 +115,25 @@ async fn handle_reload(
             continue;
         };
         info!(%name, "provisioning service added by config reload");
-        apply_migrations(&prov.db, config, registry).await;
         if let Err(e) = provision_service(svc, prov).await {
             error!(%name, error = %e, "provisioning failed for reload-added service");
         }
     }
 }
 
-/// Stop every supervised service that the config no longer has, and return the
-/// config that had none left to stop. The drains can take minutes, and the
-/// config can change again meanwhile, so this looks again after each round.
-async fn stop_removed(
+/// Stop every supervised service that the config no longer has, carry disables
+/// across the renames that it brought, and return the config that had nothing
+/// left to do. The drains can take minutes, and the config can change again
+/// meanwhile, so this looks again after each step.
+///
+/// `None` if a disable could not be carried: an addition might then start a
+/// service that the operator disabled.
+async fn settle(
     config: &ConfigManager,
     registry: &SupervisorRegistry,
     provisioning: Option<&ProvisioningDeps>,
-) -> Arc<EffectiveConfig> {
+) -> Option<Arc<EffectiveConfig>> {
+    let mut renames = Vec::new();
     loop {
         let live = config.effective().clone();
         let removed: Vec<_> = registry
@@ -130,9 +142,6 @@ async fn stop_removed(
             .filter(|name| find_service(&live, name).is_none())
             .filter_map(|name| registry.remove(&name).map(|handle| (name, handle)))
             .collect();
-        if removed.is_empty() {
-            return live;
-        }
         for (name, _) in &removed {
             info!(%name, "draining service removed by config reload");
             if let Some(prov) = provisioning {
@@ -140,7 +149,63 @@ async fn stop_removed(
             }
         }
         join_all(removed.iter().map(|(_, handle)| handle.shutdown())).await;
+
+        let brought = config.take_renames();
+        if !removed.is_empty() || !brought.is_empty() {
+            renames.extend(brought);
+            continue;
+        }
+        if renames.is_empty() {
+            return Some(live);
+        }
+        if let Some(prov) = provisioning
+            && let Err(e) = carry_disables(&prov.db, registry, &live, &renames).await
+        {
+            error!(error = %e, "carrying disables across a rename failed; adding no services");
+            return None;
+        }
+        renames.clear();
     }
+}
+
+/// Disable each renamed service whose old name the operator had disabled. Only
+/// the disable is carried: a supervisor writes under the id it started with,
+/// so the history can only move while nothing runs, at boot.
+///
+/// A rename can also redefine a service that is up, which then has to stop.
+async fn carry_disables(
+    db: &Database,
+    registry: &SupervisorRegistry,
+    live: &EffectiveConfig,
+    migrations: &[Migration],
+) -> Result<(), ExpectedError> {
+    let renames: Vec<_> = migrations
+        .iter()
+        .map(|m| Rename {
+            old_name: &m.old_name,
+            new_name: &m.new_name,
+            old_name_in_use: find_service(live, &m.old_name).is_some(),
+        })
+        .collect();
+    let now = ananke_tracking::now_unix_ms();
+    let outcomes = db.apply_renames(&renames, History::Stays, now).await?;
+    for (m, outcome) in migrations.iter().zip(outcomes) {
+        match outcome {
+            Renamed::NotFound => {
+                warn!(old = %m.old_name, new = %m.new_name, "migrate_from matches no service in the database");
+            }
+            Renamed::Separate { disabled: true } => {
+                info!(old = %m.old_name, new = %m.new_name, "renamed service stays disabled");
+                if let Some(handle) = registry.get(&m.new_name)
+                    && let DisableResult::PersistFailed(reason) = handle.disable().await
+                {
+                    error!(name = %m.new_name, %reason, "disabling a renamed service failed");
+                }
+            }
+            Renamed::Separate { disabled: false } | Renamed::Moved => {}
+        }
+    }
+    Ok(())
 }
 
 fn find_service(config: &EffectiveConfig, name: &str) -> Option<ServiceConfig> {
