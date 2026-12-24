@@ -369,6 +369,7 @@
     "estimatorDrift": "Estimator drift (VRAM)",
     "estimatorDriftHost": "Estimator drift (host)",
     "neverPersistent": "never (persistent)",
+    "neverIdle": "never (until its memory is needed)",
     "weights": "Weights",
     "kvAtContext": "KV @ {{ctx}} ctx",
     "computeDev": "Compute/dev",

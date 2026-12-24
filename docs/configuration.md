@@ -81,7 +81,7 @@ start_queue_depth = 10
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `idle_timeout` | duration string | `10m` | Default idle timeout for on-demand services. |
+| `idle_timeout` | duration string | `10m` | Default `idle_timeout` for on-demand services, or `"never"`. |
 | `priority` | u8 | `50` | Default eviction priority (higher wins eviction contests). |
 | `start_queue_depth` | u32 | `10` | Default concurrency cap on pending start requests waiting for the same supervisor before they are rejected with `QueueFull`. |
 | `auto_restart` | table | none | Default [auto-restart](#auto-restart) policy, for services without an `auto_restart` block of their own. |
@@ -138,7 +138,7 @@ These fields appear at the top level of every `[[service]]` block, regardless of
 | `port` | u16 | *required* | Public-facing port for the service's reverse proxy. |
 | `lifecycle` | string | `"on_demand"` | `"on_demand"` or `"persistent"` (see [Lifecycle](#lifecycle)). |
 | `priority` | u8 | `50` (or `[defaults]` value) | Eviction priority; higher wins eviction contests. |
-| `idle_timeout` | duration string | `10m` (or `[defaults]` value) | Idle timeout for on-demand services. |
+| `idle_timeout` | duration string | `10m` (or `[defaults]` value) | How long an on-demand service stays loaded without a request. `"never"` keeps it loaded until something else needs its memory (see [Lifecycle](#lifecycle)). |
 | `description` | string | none | Human-readable description exposed through `/v1/models` and `/api/services`. |
 | `group` | string | none | Group the web UI shows the service under, outermost first, such as `"Qwen4 35B/Long context"` (see [Groups](#groups)). |
 | `modality` | string | `"chat"` | `"chat"` or `"embedding"` (see [Embedding Services](#embedding-services)). On `llama-cpp` services, `"embedding"` also passes `--embeddings` to llama-server. Any other string is a hard config error. |
@@ -167,6 +167,7 @@ These fields appear at the top level of every `[[service]]` block, regardless of
 Each service runs in one of two modes:
 
 - **On-Demand (Default)**: Loaded only when a request arrives. Unloaded after a configurable `idle_timeout` (default: 10m) to free up VRAM.
+  With `idle_timeout = "never"`, it stays loaded until something else needs its memory: a request for another service, which may evict it whenever it has no request in flight, or a manual reservation, which evicts it in any case, once its requests have finished.
 - **Persistent**: Stays loaded in memory indefinitely, ensuring zero-latency startup for critical models. A persistent service that stops is started again when there is room; to make room it evicts another persistent service only if that one has a lower `priority`. Give the service you want up the higher priority when two do not fit together.
 
 ```toml

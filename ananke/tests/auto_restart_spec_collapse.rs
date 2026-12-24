@@ -46,7 +46,7 @@ fn chat_request() -> Request<Body> {
 fn spec_service(min_draft_tokens: u64) -> ServiceConfig {
     let mut svc = minimal_llama_service("alpha", 0);
     // Keep the idle timeout well out of the way so only the watchdog can drain.
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     let TemplateConfig::LlamaCpp(lc) = &mut svc.template_config else {
         panic!("minimal_llama_service is a llama-cpp service");
     };
@@ -292,7 +292,7 @@ async fn non_spec_service_never_polls_even_with_trigger_configured() {
     // off entirely. Belt: even if rows with draft counts somehow appeared,
     // no poll runs to see them.
     let mut svc = minimal_llama_service("alpha", 0);
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     svc.auto_restart = AutoRestartSettings {
         spec_collapse: Some(SpecCollapseTrigger {
             window_ms: 120_000,

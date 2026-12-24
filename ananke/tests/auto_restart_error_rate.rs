@@ -79,7 +79,7 @@ async fn inject_server_errors(
 async fn error_rate_watchdog_restarts_wedged_service() {
     let mut svc = minimal_llama_service("alpha", 0);
     // Keep the idle timeout well out of the way so only the watchdog can drain.
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     svc.auto_restart = AutoRestartSettings {
         error_rate: Some(ErrorRateTrigger {
             window_ms: 120_000,
@@ -164,7 +164,7 @@ async fn error_rate_watchdog_restarts_wedged_service() {
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn client_errors_do_not_trigger_under_default_5xx() {
     let mut svc = minimal_llama_service("alpha", 0);
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     svc.auto_restart = AutoRestartSettings {
         error_rate: Some(ErrorRateTrigger {
             window_ms: 120_000,
@@ -218,7 +218,7 @@ async fn client_errors_do_not_trigger_under_default_5xx() {
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn repeated_storms_trip_flap_cap_and_disable() {
     let mut svc = minimal_llama_service("alpha", 0);
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     svc.auto_restart = AutoRestartSettings {
         error_rate: Some(ErrorRateTrigger {
             window_ms: 120_000,
@@ -388,7 +388,7 @@ async fn repeated_storms_trip_flap_cap_and_disable() {
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn reenable_after_flap_grants_fresh_restart_budget() {
     let mut svc = minimal_llama_service("alpha", 0);
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     svc.auto_restart = AutoRestartSettings {
         error_rate: Some(ErrorRateTrigger {
             window_ms: 120_000,

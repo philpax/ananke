@@ -37,7 +37,9 @@ pub use auto_restart_types::{
 };
 pub(crate) use auto_restart_validation::validate_auto_restart;
 pub(crate) use command_validation::{command_uses_port_placeholder, validate_command};
-pub use common::{fail, flag_variant, gib_to_mib, parse_duration_ms, variant_flag};
+pub use common::{
+    fail, flag_variant, gib_to_mib, parse_duration_ms, parse_idle_timeout_ms, variant_flag,
+};
 pub(crate) use container_validation::{validate_bridge_command_endpoint, validate_container};
 pub(crate) use group::validate_group;
 pub(crate) use llama_cpp_validation::validate_llama_cpp;

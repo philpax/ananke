@@ -2,6 +2,7 @@
 // command service's settings that its launch command does not show. The
 // state that varies between runs lives in RuntimeStatePanel.
 
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import type { ServiceDetail } from "../../../api/client.ts";
@@ -73,16 +74,20 @@ export function ConfigurationPanel({
           },
           {
             label: t("serviceDetail.idleTimeout"),
-            value:
-              detail.lifecycle === "persistent"
-                ? t("serviceDetail.neverPersistent")
-                : formatDuration(detail.idle_timeout_ms),
+            value: idleTimeout(detail, t),
             mono: true,
           },
         ]}
       />
     </Panel>
   );
+}
+
+function idleTimeout(detail: ServiceDetail, t: TFunction): string {
+  if (detail.lifecycle === "persistent")
+    return t("serviceDetail.neverPersistent");
+  if (detail.idle_timeout_ms == null) return t("serviceDetail.neverIdle");
+  return formatDuration(detail.idle_timeout_ms);
 }
 
 function openaiListing(

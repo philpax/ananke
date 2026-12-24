@@ -1844,9 +1844,10 @@ export interface components {
       group?: string | null;
       /**
        * Format: int64
-       * @description Idle-before-drain timeout.
+       * @description How long the service stays loaded without a request. `null` means until
+       *     something else needs its memory. A persistent service ignores it.
        */
-      idle_timeout_ms: number;
+      idle_timeout_ms?: number | null;
       last_error?: null | components["schemas"]["FailureEvent"];
       /**
        * Format: int64

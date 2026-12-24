@@ -10,7 +10,7 @@
 009|failed to parse config at <config>: service a: launcher is present but empty
 010|failed to parse config at <config>: service a: auto_restart.spec_collapse requires spec_type to be set (without speculative decoding, responses carry no draft counts and the watchdog can never fire)
 011|failed to parse config at <config>: service a: auto_restart.periodic = true needs an interval; write `periodic = { interval = "6h" }`
-012|failed to parse config at <config>: service a idle_timeout: unrecognised duration: zzz
+012|failed to parse config at <config>: service a idle_timeout: unrecognised duration: zzz (expected a duration such as "1h", or "never")
 013|failed to parse config at <config>: service a: command is empty
 014|failed to parse config at <config>: service a: command template requires allocation.mode (static|dynamic)
 015|failed to parse config at <config>: service a: allocation.mode=dynamic requires min_reserve_gb

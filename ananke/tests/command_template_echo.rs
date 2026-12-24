@@ -45,7 +45,7 @@ fn command_argv_substitutes_port() {
         tensor_split_weights: None,
         gpu_headroom_mb: 0,
         reserves: Arc::new(DeviceReserves::default()),
-        idle_timeout_ms: 600_000,
+        idle_timeout_ms: Some(600_000),
         drain_timeout_ms: 5_000,
         stop_grace_ms: 10_000,
         extended_stream_drain_ms: 5_000,

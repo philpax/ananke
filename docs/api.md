@@ -759,7 +759,7 @@ Get service detail
     weights_bytes: number
   } | null
   group?: string | null
-  idle_timeout_ms: number
+  idle_timeout_ms?: number | null
   last_error?: {
     at_ms: number
     consequence?: string | null

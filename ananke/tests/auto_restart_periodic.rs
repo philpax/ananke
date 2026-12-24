@@ -49,7 +49,7 @@ fn periodic_only(mode: PeriodicMode, interval_ms: u64) -> AutoRestartSettings {
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn periodic_immediate_restarts_on_interval() {
     let mut svc = minimal_llama_service("alpha", 0);
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     svc.auto_restart = periodic_only(PeriodicMode::Immediate, 30_000);
 
     let h = build_harness(vec![svc]).await;
@@ -100,7 +100,7 @@ async fn periodic_immediate_restarts_on_interval() {
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn periodic_on_request_restarts_on_next_request() {
     let mut svc = minimal_llama_service("alpha", 0);
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     svc.auto_restart = periodic_only(PeriodicMode::OnRequest, 30_000);
 
     let h = build_harness(vec![svc]).await;

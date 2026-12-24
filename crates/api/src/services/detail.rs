@@ -58,8 +58,10 @@ pub struct ServiceDetail {
     pub command: Option<CommandDetail>,
     /// Manual placement override, keyed by device slot string.
     pub placement_override: BTreeMap<String, u64>,
-    /// Idle-before-drain timeout.
-    pub idle_timeout_ms: u64,
+    /// How long the service stays loaded without a request. `null` means until
+    /// something else needs its memory. A persistent service ignores it.
+    #[serde(default)]
+    pub idle_timeout_ms: Option<u64>,
     /// Active run id if any.
     pub run_id: Option<i64>,
     /// Child PID if any.

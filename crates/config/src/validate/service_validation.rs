@@ -21,9 +21,10 @@ use crate::{
     validate::{
         AllocationMode, DaemonValidationCtx, DeviceSlot, Filters, HealthSettings, PlacementPolicy,
         ServiceConfig, ServiceValidationState, Template, TemplateConfig, build_ananke_metadata,
-        command_uses_port_placeholder, fail, params_to_json, parse_duration_ms, validate_aliases,
-        validate_auto_restart, validate_bridge_command_endpoint, validate_command,
-        validate_container, validate_group, validate_llama_cpp, validate_tracking,
+        command_uses_port_placeholder, fail, params_to_json, parse_duration_ms,
+        parse_idle_timeout_ms, validate_aliases, validate_auto_restart,
+        validate_bridge_command_endpoint, validate_command, validate_container, validate_group,
+        validate_llama_cpp, validate_tracking,
     },
 };
 
@@ -352,10 +353,10 @@ pub(crate) fn validate_service(
         .idle_timeout
         .as_deref()
         .or(daemon.defaults.idle_timeout.as_deref())
-        .map(parse_duration_ms)
+        .map(parse_idle_timeout_ms)
         .transpose()
         .map_err(|e| fail(format!("service {name} idle_timeout: {e}")))?
-        .unwrap_or(DEFAULT_IDLE_TIMEOUT_MS);
+        .unwrap_or(Some(DEFAULT_IDLE_TIMEOUT_MS));
     let drain_timeout_ms = common
         .drain_timeout
         .as_deref()

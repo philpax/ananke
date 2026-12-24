@@ -56,7 +56,7 @@ fn command_service(name: &str) -> ServiceConfig {
         tensor_split_weights: None,
         gpu_headroom_mb: 0,
         reserves: std::sync::Arc::new(DeviceReserves::default()),
-        idle_timeout_ms: 60_000,
+        idle_timeout_ms: Some(60_000),
         drain_timeout_ms: 1_000,
         stop_grace_ms: 10_000,
         extended_stream_drain_ms: 1_000,

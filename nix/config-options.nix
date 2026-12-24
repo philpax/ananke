@@ -30,7 +30,7 @@ let
     llama_server = optional string "Default llama-server executable for every llama-cpp service. Overridable per-service.";
   };
   DefaultsConfig = table {
-    idle_timeout = optional string "Default idle timeout for on-demand services.";
+    idle_timeout = optional string "Default `idle_timeout` for on-demand services, or `\"never\"`.";
     priority = optional types.ints.u8 "Default eviction priority (higher wins eviction contests).";
     start_queue_depth = optional types.ints.u32 "Default concurrency cap on pending start requests waiting for the same supervisor before they are rejected with `QueueFull`.";
     auto_restart = optional RawAutoRestart "Default auto-restart policy, for services without an `auto_restart` block of their own.";
@@ -147,7 +147,7 @@ let
     port = optional types.ints.u16 "Public-facing port for the service's reverse proxy.";
     lifecycle = optional (types.enum [ "persistent" "on_demand" ]) "`\"on_demand\"` or `\"persistent\"` (see Lifecycle).";
     priority = optional types.ints.u8 "Eviction priority; higher wins eviction contests.";
-    idle_timeout = optional string "Idle timeout for on-demand services.";
+    idle_timeout = optional string "How long an on-demand service stays loaded without a request. `\"never\"` keeps it loaded until something else needs its memory (see Lifecycle).";
     description = optional string "Human-readable description exposed through `/v1/models` and `/api/services`.";
     group = optional string "Group the web UI shows the service under, outermost first, such as `\"Qwen4 35B/Long context\"` (see Groups).";
     modality = optional (types.enum [ "chat" "embedding" ]) "`\"chat\"` or `\"embedding\"` (see Embedding Services). On `llama-cpp` services, `\"embedding\"` also passes `--embeddings` to llama-server. Any other string is a hard config error.";

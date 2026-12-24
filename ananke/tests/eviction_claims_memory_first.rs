@@ -300,7 +300,7 @@ async fn two_starts_that_evict_the_same_service_do_not_both_run() {
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_victim_that_outranks_its_evictor_does_not_deadlock_with_it() {
     let mut high = service("high", 14, 60);
-    high.idle_timeout_ms = 5_000;
+    high.idle_timeout_ms = Some(5_000);
     let card = Card::new(vec![high, service("low", 14, 40)]).await;
     card.h.process_spawner.set_ignore_sigterm(true);
     card.start("high").await;

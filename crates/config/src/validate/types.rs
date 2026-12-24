@@ -139,8 +139,9 @@ pub struct ServiceConfig {
     pub reserves: Arc<DeviceReserves>,
     /// Query-parameter scrubbing rules applied before proxying.
     pub filters: Filters,
-    /// How long an idle service may stay up before it is stopped.
-    pub idle_timeout_ms: u64,
+    /// How long an idle on-demand service may stay up before it is stopped.
+    /// `None` leaves it up until something else needs its memory.
+    pub idle_timeout_ms: Option<u64>,
     /// Tail grace after in-flight requests end, before sending SIGTERM.
     pub drain_timeout_ms: u64,
     /// SIGTERM-to-SIGKILL grace for normal stops of a running service.

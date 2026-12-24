@@ -64,7 +64,7 @@ fn stall_only(timeout_ms: u64, max_restarts: u32) -> AutoRestartSettings {
 async fn stall_watchdog_restarts_wedged_service() {
     let mut svc = minimal_llama_service("alpha", 0);
     // Keep the idle timeout well out of the way so only the watchdog can drain.
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     svc.auto_restart = stall_only(60_000, 3);
 
     let h = build_harness(vec![svc]).await;
@@ -137,7 +137,7 @@ async fn stall_watchdog_restarts_wedged_service() {
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn healthy_stream_does_not_trigger_stall() {
     let mut svc = minimal_llama_service("alpha", 0);
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     // A deliberately short timeout: if the watchdog were going to misfire on a
     // healthy request, this would give it every chance to.
     svc.auto_restart = stall_only(5_000, 3);
@@ -182,7 +182,7 @@ async fn healthy_stream_does_not_trigger_stall() {
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn repeated_stalls_trip_flap_cap_and_disable() {
     let mut svc = minimal_llama_service("alpha", 0);
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     // One restart tolerated; the second stall disables instead.
     svc.auto_restart = stall_only(60_000, 1);
 
@@ -257,7 +257,7 @@ async fn repeated_stalls_trip_flap_cap_and_disable() {
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn concurrent_healthy_request_suppresses_stall_restart() {
     let mut svc = minimal_llama_service("alpha", 0);
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     svc.auto_restart = stall_only(60_000, 3);
 
     let h = build_harness(vec![svc]).await;
@@ -303,7 +303,7 @@ async fn concurrent_healthy_request_suppresses_stall_restart() {
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn stall_restart_does_not_wait_out_max_request_duration() {
     let mut svc = minimal_llama_service("alpha", 0);
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     // Deliberately huge: an unbounded drain would wait this long for the
     // wedged request. The bounded stall drain must not.
     svc.max_request_duration_ms = 600_000;

@@ -79,6 +79,7 @@ impl RunLoop {
         let mut spec_ever_accepted = false;
 
         loop {
+            let idle_deadline = self.idle_deadline();
             tokio::select! {
                 exit = workload.wait() => {
                     warn!(?exit, "child exited from running");
@@ -183,20 +184,17 @@ impl RunLoop {
                         return StartingOutcome::Break;
                     }
                 }
-                // Persistent services ignore the idle timeout entirely — by
-                // definition they stay loaded until evicted or shut down.
-                // Without this guard, a persistent service that respawns
-                // without receiving traffic would idle-time-out on entry to
-                // Running (its `last_activity` stamp is stale), drain to
-                // Idle, then get re-ensured by `persistent_watcher` in an
-                // endless ~15 s loop.
-                _ = tokio::time::sleep_until(idle_deadline_for(&self.init.last_activity, self.current_svc().idle_timeout_ms)), if self.current_svc().lifecycle != ananke_config::Lifecycle::Persistent => {
+                _ = async {
+                    match idle_deadline {
+                        Some(deadline) => tokio::time::sleep_until(deadline).await,
+                        None => std::future::pending().await,
+                    }
+                } => {
                     // Re-check the stamp; a recent ping may have extended the deadline.
                     let now = tokio::time::Instant::now();
-                    let last = *self.init.last_activity.lock();
-                    let fresh_deadline =
-                        last + Duration::from_millis(self.current_svc().idle_timeout_ms);
-                    if now + Duration::from_millis(IDLE_DEADLINE_SKEW_MS) < fresh_deadline {
+                    if self.idle_deadline().is_none_or(|fresh| {
+                        now + Duration::from_millis(IDLE_DEADLINE_SKEW_MS) < fresh
+                    }) {
                         // A ping arrived; loop again with a fresh deadline.
                         continue;
                     }
@@ -219,6 +217,25 @@ impl RunLoop {
                 }
             }
         }
+    }
+
+    /// When the service has been idle for long enough to be unloaded. `None`
+    /// if that never happens: its timeout is `"never"`, or it is persistent.
+    ///
+    /// A persistent service stays loaded until it is evicted or shut down.
+    /// With a deadline, one that respawns without receiving traffic would time
+    /// out on entry to Running (its `last_activity` stamp is stale), drain to
+    /// Idle, and be brought back by `persistent_watcher` in an endless loop.
+    ///
+    /// Lives entirely on the tokio monotonic clock so `tokio::time::pause()`
+    /// can freeze and advance it virtually.
+    fn idle_deadline(&self) -> Option<tokio::time::Instant> {
+        let svc = self.current_svc();
+        if svc.lifecycle == ananke_config::Lifecycle::Persistent {
+            return None;
+        }
+        let timeout = Duration::from_millis(svc.idle_timeout_ms?);
+        Some(*self.init.last_activity.lock() + timeout)
     }
 
     /// Full drain pipeline for a running child: transitions to Draining, runs
@@ -261,15 +278,4 @@ impl RunLoop {
         self.end_run(run_id).await;
         self.record_drain_complete();
     }
-}
-
-/// Compute the tokio `Instant` at which the idle deadline fires, based on the
-/// last recorded activity instant. Lives entirely on the tokio monotonic
-/// clock so `tokio::time::pause()` can freeze and advance it virtually.
-fn idle_deadline_for(
-    last_activity: &ananke_tracking::activity::ActivityStamp,
-    timeout_ms: u64,
-) -> tokio::time::Instant {
-    let last = *last_activity.lock();
-    last + Duration::from_millis(timeout_ms)
 }

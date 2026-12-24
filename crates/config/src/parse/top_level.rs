@@ -173,7 +173,7 @@ pub struct OpenAiApiConfig {
 #[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DefaultsConfig {
-    /// Default idle timeout for on-demand services.
+    /// Default `idle_timeout` for on-demand services, or `"never"`.
     #[config_schema(duration, default = crate::docs::DEFAULT_IDLE_TIMEOUT_MS)]
     pub idle_timeout: Option<String>,
     /// Default eviction priority (higher wins eviction contests).
