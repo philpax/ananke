@@ -34,6 +34,8 @@ A `disabled` service says why in `disabled_reason`, which the service list, the 
 | `user_disabled` | An operator disabled the service via the management API. |
 | `auto_restart_loop` | Auto-restart fired more times than its flap cap allowed within the flap window; the service launched but kept degrading in service (as opposed to `launch_failed`, where it never launched), so it is disabled rather than restarted again. |
 
+`user_disabled` is stored in the database, so it outlasts a daemon restart and ends only when the service is enabled. The other reasons clear on a restart, unless an operator disables the service again on top of one, which changes the reason to `user_disabled`.
+
 ### Transitions
 
 - `idle → starting`: spawn requested (first request or persistent watcher).
