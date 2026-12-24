@@ -25,6 +25,7 @@ pub mod preview;
 pub mod provision;
 pub mod reconciler;
 pub mod registry;
+pub mod relocation;
 pub mod spawn;
 pub mod state;
 pub mod workload;
