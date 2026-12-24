@@ -26,6 +26,10 @@ pub trait KillHandle: Send + Sync {
     /// keeps its pledge until it has.
     fn is_draining(&self) -> bool;
 
+    /// Whether the service has been told to stop to make room for `claim`, a
+    /// key of the allocation table.
+    fn leaves_for(&self, claim: &SmolStr) -> bool;
+
     /// How many MiB of what its current run uses on `slot` are covered by the
     /// pledges of whatever it is being evicted for.
     fn handed_over_mb(&self, slot: &DeviceSlot) -> u64;

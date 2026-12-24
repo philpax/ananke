@@ -4,6 +4,7 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
+use ananke_allocator::AllocationTable;
 use ananke_config::DeviceSlot;
 use ananke_devices::DeviceSnapshot;
 use smol_str::SmolStr;
@@ -12,7 +13,6 @@ use tracing::{info, warn};
 
 use crate::{
     RunLoop, Step,
-    drain::DrainReason,
     ensure::{EnsureFailure, ReservationFailure, RetryPackFailure},
     eviction::Claim,
     handle::{
@@ -126,6 +126,15 @@ impl RunLoop {
                                 } else {
                                     let rx = sender.subscribe();
                                     let _ = ack.send(EnsureResponse::Waiting { rx });
+                                    // A user who joins a start the watcher
+                                    // queued may evict peers the watcher may
+                                    // not, so plan again at the next tick.
+                                    if source == EnsureSource::UserRequest
+                                        && self.pending_ensure_source != source
+                                    {
+                                        self.pending_ensure_source = source;
+                                        self.queued_watch.clear();
+                                    }
                                 }
                             } else if self.handle_idle_ensure(ack, source).await {
                                 return Step::Continue;
@@ -143,10 +152,17 @@ impl RunLoop {
                             let _ = ack.send(());
                         }
                         Some(SupervisorCommand::Enable { ack }) => {
-                            // Idle is already enabled.
-                            let _ = ack.send(EnableResult::NotDisabled);
+                            // Idle is already enabled; only clear a stale stored mark.
+                            let _ = ack.send(match self.persist_operator_disable(false).await {
+                                Ok(()) => EnableResult::NotDisabled,
+                                Err(reason) => EnableResult::PersistFailed(reason),
+                            });
                         }
                         Some(SupervisorCommand::Disable { ack }) => {
+                            if let Err(reason) = self.persist_operator_disable(true).await {
+                                let _ = ack.send(DisableResult::PersistFailed(reason));
+                                continue;
+                            }
                             // Transition idle service directly to Disabled.
                             self.fail_queue(
                                 StartFailureKind::Disabled,
@@ -216,7 +232,7 @@ impl RunLoop {
                     reason = %msg,
                     "initial pack failed; retrying with eviction"
                 );
-                match self.retry_pack_with_eviction(&snap, &table).await {
+                match self.retry_pack_with_eviction(&snap, &table, source).await {
                     Ok((want, victims)) => (want, victims),
                     Err(RetryPackFailure::NotPossible(retry_reason)) => {
                         // Reason is already logged by `retry_pack_with_eviction`
@@ -235,7 +251,7 @@ impl RunLoop {
                         // Shutdown/Disable/another Ensure that arrive
                         // while we're queued flow through the normal
                         // command-recv arm and drain the bus appropriately.
-                        return self.enter_queue(ack, busy_peers, source);
+                        return self.enter_queue(ack, busy_peers, table, source);
                     }
                 }
             }
@@ -277,7 +293,7 @@ impl RunLoop {
                     return false;
                 }
                 Err(RetryPackFailure::WaitForBusy { busy_peers }) => {
-                    return self.enter_queue(ack, busy_peers, source);
+                    return self.enter_queue(ack, busy_peers, table, source);
                 }
             }
         }
@@ -285,8 +301,8 @@ impl RunLoop {
         // Reserve in the allocation table before spawning. A start that lost
         // its memory while planning goes to the queue, whose next tick plans
         // it again as if it had only just arrived.
-        if !self.commit_reservation(want, &snap, &victims).await {
-            return self.enter_queue(ack, Vec::new(), source);
+        if !self.make_room(want, &snap, &victims, source).await {
+            return self.enter_queue(ack, Vec::new(), table, source);
         }
 
         // Create broadcast channel and subscribe the caller.
@@ -307,25 +323,23 @@ impl RunLoop {
     ///
     /// Claiming first is what keeps the memory: a victim acks its drain and
     /// may go straight on to its own next start before this task runs again.
-    async fn commit_reservation(
+    async fn make_room(
         &mut self,
         want: BTreeMap<DeviceSlot, u64>,
         snapshot: &DeviceSnapshot,
         victims: &[SmolStr],
+        source: EnsureSource,
     ) -> bool {
         let name = self.init.identity.name.clone();
-        let Some(Claim { view, leaving }) = self.claim_memory(&want, snapshot, victims) else {
+        let Some(Claim { view, eviction }) = self.claim_memory(&want, snapshot, victims, source)
+        else {
             info!(service = %name, "the plan went stale before it was carried out; planning again");
             self.packed_for_spawn = None;
             return false;
         };
         self.emit_allocation_changed();
-        for (victim, _notice) in &leaving {
-            self.emit_allocation_changed_of(&victim.name);
-        }
-        for (victim, _notice) in leaving {
-            victim.begin_drain(DrainReason::Eviction).await;
-        }
+        eviction.publish_pledges(&self.deps);
+        eviction.drain().await;
 
         // A pledge that grew during the drains was not checked against the
         // claim, and a victim's supervisor can be gone without its pledge.
@@ -351,7 +365,7 @@ impl RunLoop {
 
     /// Park an Ensure whose fit is blocked by a busy peer. Creates the shared
     /// broadcast bus, replies `Waiting` to the caller, records the busy peers
-    /// for the cheap poll-tick precheck, and stashes the sender on
+    /// and the pledges for the cheap poll-tick precheck, and stashes the sender on
     /// `self.pending_ensure_bus` so the Idle loop's poll-tick branch can
     /// later retry the fit. Always returns `false` — the supervisor stays in
     /// Idle until either a retry succeeds or a command drains the bus.
@@ -359,6 +373,7 @@ impl RunLoop {
         &mut self,
         ack: tokio::sync::oneshot::Sender<EnsureResponse>,
         busy_peers: Vec<smol_str::SmolStr>,
+        pledges: AllocationTable,
         source: EnsureSource,
     ) -> bool {
         let sender = tokio::sync::broadcast::channel::<StartOutcome>(16).0;
@@ -367,6 +382,7 @@ impl RunLoop {
         self.pending_ensure_bus = Some(sender);
         self.pending_ensure_source = source;
         self.queued_watch = busy_peers;
+        self.queued_pledges = pledges;
         // Count from the first time this Ensure parks in the queue so
         // QUEUE_BLOCKED_GRACE can fire even if `queued_watch` keeps
         // shifting across retry ticks.
@@ -381,9 +397,10 @@ impl RunLoop {
     /// leaves the queue in place for the next tick.
     ///
     /// Cheap precheck up front: if every peer in `queued_watch` still has
-    /// inflight > 0, nothing actionable has changed since last tick and we
-    /// skip the expensive estimator + packer path entirely. Only when at
-    /// least one watched peer has gone idle do we run the full retry. This
+    /// inflight > 0 and nobody's pledge has changed, nothing actionable has
+    /// happened since last tick and we skip the expensive estimator + packer
+    /// path entirely. Only when at least one watched peer has gone idle, or
+    /// memory was pledged or released, do we run the full retry. This
     /// is what keeps a 30-second wait from producing 60+ GGUF reads and
     /// 180+ info log lines.
     pub(crate) async fn retry_queued_ensure(&mut self) -> bool {
@@ -427,7 +444,9 @@ impl RunLoop {
             return false;
         }
 
+        let table = self.deps.allocations.lock().clone();
         if !self.queued_watch.is_empty()
+            && table == self.queued_pledges
             && self
                 .queued_watch
                 .iter()
@@ -437,12 +456,12 @@ impl RunLoop {
         }
 
         let mut snap = self.deps.snapshot.read().clone();
-        let table = self.deps.allocations.lock().clone();
+        self.queued_pledges = table.clone();
 
         let (want, mut victims) = match self.compute_reservation_map(&snap, &table) {
             Ok(w) => (w, Vec::new()),
             Err(ReservationFailure::PackFailed(_)) => {
-                match self.retry_pack_with_eviction(&snap, &table).await {
+                match self.retry_pack_with_eviction(&snap, &table, source).await {
                     Ok((want, victims)) => (want, victims),
                     Err(RetryPackFailure::WaitForBusy { busy_peers }) => {
                         self.queued_watch = busy_peers;
@@ -489,7 +508,7 @@ impl RunLoop {
         // carry, then transition to Starting. `handle_active_lifecycle`
         // will pick it up from here. Losing the memory while planning leaves
         // the ensure queued with nothing to watch, so the next tick replans.
-        if !self.commit_reservation(want, &snap, &victims).await {
+        if !self.make_room(want, &snap, &victims, source).await {
             self.queued_watch.clear();
             if let Some(wait) = &mut self.queue_wait {
                 wait.advance(true);

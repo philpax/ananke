@@ -9,7 +9,8 @@
 //! victims drain. The claim takes over its victims' pledges, so what they
 //! release is spoken for, by a victim's own next start or anyone else's. The
 //! table asks for the larger of a claim and its victims, not for both, so a
-//! start that fits beside either need not wait; see [`hand_over`].
+//! start that fits beside either need not wait. Manual reservations evict the
+//! same way; [`crate::claim`] is the part they share.
 //!
 //! Pledges are all that passes from a victim to a claim. A victim using more
 //! than it pledged can therefore cause a start to be refused, for want of free
@@ -19,11 +20,11 @@
 //! No start may drain one: the two could each be waiting for the other, and
 //! neither reads its mailbox while it waits.
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, time::Duration};
 
 use ananke_allocator::{
     AllocationTable,
-    eviction::{EvictionCandidate, after_eviction, hand_over, plan_eviction, plan_fixed_eviction},
+    eviction::{EvictionCandidate, after_eviction, plan_eviction, plan_fixed_eviction},
 };
 use ananke_config::{
     DeviceSlot,
@@ -35,8 +36,9 @@ use tracing::{info, warn};
 
 use crate::{
     RunLoop, SupervisorDeps,
+    claim::Eviction,
     ensure::{ReservationFailure, RetryPackFailure},
-    handle::{DrainNotice, EnsureSource, SupervisorHandle},
+    handle::EnsureSource,
     state::ServiceState,
 };
 
@@ -105,8 +107,7 @@ pub fn eviction_candidates(
 pub(crate) struct Claim {
     /// The devices as they will be once the victims are gone.
     pub(crate) view: DeviceSnapshot,
-    /// The victims, each marked as leaving until it has stopped.
-    pub(crate) leaving: Vec<(Arc<SupervisorHandle>, DrainNotice)>,
+    pub(crate) eviction: Eviction,
 }
 
 impl RunLoop {
@@ -122,30 +123,25 @@ impl RunLoop {
         want: &BTreeMap<DeviceSlot, u64>,
         snapshot: &DeviceSnapshot,
         victims: &[SmolStr],
+        source: EnsureSource,
     ) -> Option<Claim> {
         let name = &self.init.identity.name;
         let svc = self.current_svc();
         let mut table = self.deps.allocations.lock();
-        let candidates = eviction_candidates(name, &self.deps, &table, Duration::ZERO);
-        let mut leaving = Vec::new();
-        for victim in victims.iter().filter(|victim| table.contains_key(*victim)) {
+        let candidates = self.candidates_in(&table, source);
+        // A victim may have left on its own since the plan was made.
+        let standing = victims.iter().filter(|victim| table.contains_key(*victim));
+        for victim in standing.clone() {
             let candidate = candidates.iter().find(|c| c.name == *victim)?;
             if !self.may_evict(candidate, &svc) {
                 return None;
             }
-            let handle = self.deps.registry.get(victim)?;
-            let notice = handle.announce_drain();
-            leaving.push((handle, notice));
         }
         let (view, remaining) = after_eviction(snapshot, &table, victims);
         ananke_allocator::can_fit(want, &view, &remaining, Some(name)).ok()?;
-        let covered = hand_over(&mut table, victims, name, want);
-        for (victim, _) in &leaving {
-            if let Some(covered) = covered.get(&victim.name) {
-                victim.note_handed_over(covered);
-            }
-        }
-        Some(Claim { view, leaving })
+        let eviction = Eviction::announce(&self.deps.registry, name, standing)?;
+        eviction.take_over(&mut table, name, want);
+        Some(Claim { view, eviction })
     }
 
     /// Whether this start may drain `candidate`; see the module docs for why
@@ -253,6 +249,7 @@ impl RunLoop {
         &mut self,
         snap: &ananke_devices::DeviceSnapshot,
         table: &ananke_allocator::AllocationTable,
+        source: EnsureSource,
     ) -> Result<
         (
             std::collections::BTreeMap<ananke_config::DeviceSlot, u64>,
@@ -260,7 +257,7 @@ impl RunLoop {
         ),
         RetryPackFailure,
     > {
-        let candidates = self.collect_eviction_candidates().await;
+        let candidates = self.collect_eviction_candidates(source).await;
         let svc = self.current_svc();
         let my_priority = svc.priority;
 
@@ -372,7 +369,7 @@ impl RunLoop {
                 "persistent service yielding to active non-persistent peer".into(),
             ));
         }
-        let candidates = self.collect_eviction_candidates().await;
+        let candidates = self.collect_eviction_candidates(source).await;
 
         let reservations_now = self.deps.allocations.lock().clone();
         let snapshot = self.deps.snapshot.read().clone();
@@ -445,9 +442,29 @@ impl RunLoop {
     /// — an empty slot in the registry has nothing to give up, so it isn't
     /// an eviction candidate, it's just a registered service that hasn't
     /// started yet.
-    pub(crate) async fn collect_eviction_candidates(&self) -> Vec<EvictionCandidate> {
+    pub(crate) async fn collect_eviction_candidates(
+        &self,
+        source: EnsureSource,
+    ) -> Vec<EvictionCandidate> {
         let table = self.deps.allocations.lock().clone();
-        eviction_candidates(&self.init.identity.name, &self.deps, &table, Duration::ZERO)
+        self.candidates_in(&table, source)
+    }
+
+    /// The candidates `table` holds for this start. One from the background
+    /// watcher sees only the peers it may displace, so it does not wait for
+    /// one it never could.
+    fn candidates_in(
+        &self,
+        table: &AllocationTable,
+        source: EnsureSource,
+    ) -> Vec<EvictionCandidate> {
+        let name = &self.init.identity.name;
+        let mut candidates = eviction_candidates(name, &self.deps, table, Duration::ZERO);
+        if source == EnsureSource::BackgroundWatcher {
+            let priority = self.current_svc().priority;
+            candidates.retain(|candidate| candidate.is_evictable_by_watcher(priority));
+        }
+        candidates
     }
 
     /// The "persistent yields to active non-persistent" predicate: this

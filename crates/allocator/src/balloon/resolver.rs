@@ -10,7 +10,7 @@ use ananke_observation::{ObservationTable, SharedSnapshot};
 use ananke_placement::{DrainReason, ServiceRegistry};
 use parking_lot::Mutex;
 use smol_str::SmolStr;
-use tokio::sync::watch;
+use tokio::{sync::watch, task::JoinHandle};
 use tracing::{debug, info, warn};
 
 use crate::{
@@ -19,7 +19,8 @@ use crate::{
         BalloonConfig,
         ceiling::{CeilingAction, ceiling_action, ceiling_bytes},
         contention::{
-            ContentionAction, overcommitted_gpus_for, resolve_contention, standing_pledges,
+            ContentionAction, is_reserved, overcommitted_gpus_for, overruns_reservation,
+            resolve_contention, standing_pledges,
         },
         growth::detect_growth,
         pledge::{pledged_slot, reconcile_pledge},
@@ -58,8 +59,10 @@ pub struct ResolverDeps<T> {
 /// 2. Reconciles the pledge book against that recent peak so other services'
 ///    fit decisions see realistic usage rather than the stale `min_mb`
 ///    floor (rate-limited by [`crate::balloon::should_update_pledge`]).
-/// 3. Enforces the `max_mb * 110 %` ceiling against a sustained breach.
-/// 4. Resolves contention by fast-killing the lower-priority side when
+/// 3. Fast-kills the service if what it uses beyond its pledge belongs to a
+///    manual reservation.
+/// 4. Enforces the `max_mb * 110 %` ceiling against a sustained breach.
+/// 5. Resolves contention by fast-killing the lower-priority side when
 ///    growth pressure is detected and a borrower is present.
 pub fn spawn_resolver<T>(
     service_name: SmolStr,
@@ -67,7 +70,7 @@ pub fn spawn_resolver<T>(
     svc_priority: u8,
     svc_lifecycle: Lifecycle,
     deps: ResolverDeps<T>,
-) -> tokio::task::JoinHandle<()>
+) -> JoinHandle<()>
 where
     T: Send + Sync + 'static + ananke_placement::KillHandle,
 {
@@ -86,6 +89,8 @@ where
         // has to advance with the same clock as `tick`, or it is unreachable
         // under `start_paused = true` and the whole watchdog goes untested.
         let mut exceeded_since: Option<tokio::time::Instant> = None;
+        // The kill of a peer that this service displaces, while it lasts.
+        let mut peer_kill: Option<JoinHandle<()>> = None;
         let ceiling = ceiling_bytes(cfg.max_mb);
         let mut tick = tokio::time::interval(SAMPLE_INTERVAL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -100,6 +105,12 @@ where
                 _ = tick.tick() => {}
             }
 
+            // The samples from before the peer left say nothing about what is
+            // still in the way.
+            if peer_kill.take_if(|kill| kill.is_finished()).is_some() {
+                window.clear();
+            }
+
             // Sample the single component the reservation actually consumes,
             // never the combined footprint. On a GPU service the pledge
             // models GPU bytes, not the python interpreter's RSS: combining
@@ -112,7 +123,18 @@ where
             // at provision time: the slot is chosen per reservation, so a
             // service can land on a GPU one run and the CPU the next. The
             // window resets itself when that happens.
-            let slot = pledged_slot_of(&allocations, &service_name);
+            let (slot, pledged_mb) = pledge_of(&allocations, &service_name).unzip();
+            // A peer that is making room for its own start answers only once
+            // its victims are gone, which can take as long as their requests
+            // do. Meanwhile this service is still held out of a manual
+            // reservation. If there is none, there is nothing to do but wait.
+            if peer_kill.is_some()
+                && !slot
+                    .as_ref()
+                    .is_some_and(|slot| is_reserved(&allocations.lock(), slot))
+            {
+                continue;
+            }
             let observed = match slot {
                 Some(DeviceSlot::Cpu) => observation.read_current_rss(&service_name),
                 // No row yet (idle/draining) reads VRAM, the default for a
@@ -140,6 +162,37 @@ where
                 &allocations,
                 &events,
             );
+
+            // The use counts here, not the pledge, which ignores a small
+            // change and stops at `max_mb`. Only a service that uses more
+            // than it was pledged can be at fault: every pledge is checked
+            // against the reservation before it enters the table, so a
+            // balloon that merely shares the device with the one that grew
+            // stays up.
+            let used_mb = observed / (1024 * 1024);
+            if pledged_mb.is_some_and(|pledged_mb| used_mb > pledged_mb) {
+                let snapshot = snapshot.read().clone();
+                let overrun = overruns_reservation(
+                    &service_name,
+                    used_mb,
+                    &allocations.lock(),
+                    &registry,
+                    &snapshot,
+                );
+                if overrun {
+                    warn!(
+                        service = %service_name,
+                        observed,
+                        "balloon: grew into a manual reservation; fast-killing dynamic service",
+                    );
+                    if let Some(handle) = registry.get(&service_name) {
+                        handle.fast_kill(DrainReason::Eviction).await;
+                    }
+                    window.clear();
+                    exceeded_since = None;
+                    continue;
+                }
+            }
 
             // Fast-kill self once current usage has stayed above
             // `max_mb * 110 %` for the whole grace period. The reading is
@@ -191,6 +244,11 @@ where
                 }
             }
 
+            // One peer at a time: the kill under way may be all it takes.
+            if peer_kill.is_some() {
+                continue;
+            }
+
             // Contention resolver. Pre-condition for firing:
             // 1. Growth detected in the recent sample window.
             // 2. A GPU the service holds is OOM-pressured — physical
@@ -238,7 +296,9 @@ where
                                 "balloon: over-committed GPU; evicting lower-ranked peer",
                             );
                             if let Some(handle) = registry.get(&peer) {
-                                handle.fast_kill(DrainReason::Eviction).await;
+                                peer_kill = Some(tokio::spawn(async move {
+                                    handle.fast_kill(DrainReason::Eviction).await;
+                                }));
                             }
                             window.clear();
                         }
@@ -280,14 +340,19 @@ where
     })
 }
 
-/// Read the slot a service's reservation currently sits on, holding the
-/// allocation lock only for the lookup. Split out so the guard is provably
-/// dropped before the `.await`-bearing body that follows.
-fn pledged_slot_of(
+/// Read the slot a service's reservation currently sits on and the MiB it
+/// pledges there, holding the allocation lock only for the lookup. Split out
+/// so the guard is provably dropped before the `.await`-bearing body that
+/// follows.
+fn pledge_of(
     allocations: &Mutex<AllocationTable>,
     service_name: &SmolStr,
-) -> Option<DeviceSlot> {
-    allocations.lock().get(service_name).and_then(pledged_slot)
+) -> Option<(DeviceSlot, u64)> {
+    let table = allocations.lock();
+    let row = table.get(service_name)?;
+    let slot = pledged_slot(row)?;
+    let mb = row.get(&slot).copied()?;
+    Some((slot, mb))
 }
 
 /// Whether the operator has declared this service CPU-placed, read from the

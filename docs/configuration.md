@@ -162,7 +162,7 @@ These fields appear at the top level of every `[[service]]` block, regardless of
 Each service runs in one of two modes:
 
 - **On-Demand (Default)**: Loaded only when a request arrives. Unloaded after a configurable `idle_timeout` (default: 10m) to free up VRAM.
-- **Persistent**: Stays loaded in memory indefinitely, ensuring zero-latency startup for critical models.
+- **Persistent**: Stays loaded in memory indefinitely, ensuring zero-latency startup for critical models. A persistent service that stops is started again when there is room; to make room it evicts another persistent service only if that one has a lower `priority`. Give the service you want up the higher priority when two do not fit together.
 
 ```toml
 [[service]]
@@ -274,6 +274,8 @@ min_reserve_gb = 2.0         # dynamic: minimum reservation in GiB
 max_reserve_gb = 12.0        # dynamic: maximum reservation in GiB
 min_borrower_runtime = "60s" # dynamic: balloon resolver grace period
 ```
+
+A dynamic service's pledge follows the memory it is seen to use, sampled every two seconds. If it grows past the room left beside a manual reservation, on a GPU or in host RAM, ananke stops that service rather than any other. This is reactive: nothing prevents the process from allocating, so it can hold part of the reserved memory until the next sample catches it and the stop completes. What counts is the memory the service uses. Its pledge ignores a change of less than 5 % or 256 MiB, whichever is larger, so the service can use a little more than it has pledged, and a reservation for all the memory that is left beside the pledges can stop it. Only dynamic services are watched: a `static` service that uses more than its `reserve_gb` is not noticed.
 
 **Eviction**: When VRAM is exhausted, ananke uses a priority-based eviction system. Higher priority services can displace dormant on-demand services.
 
@@ -1054,3 +1056,21 @@ migrate_from = "old-gemma-31b"
 port = 8200
 model = "/models/gemma-4-31B.gguf"
 ```
+
+The logs and metrics move when the daemon starts, provided that the new name has none of its own. If a running daemon picks up the rename from the config, the new name starts a new history and a later restart does not merge the two, so stop the daemon before renaming a service whose history you want to keep.
+
+An operator's disable follows the service in both cases, and each name keeps its disable until it is enabled. When a name changes hands, a disable can therefore reach a service that it was not meant for, which then has to be enabled:
+
+- A service that takes over the old name, whether it is new or renamed, can start disabled too.
+- While `migrate_from` stays in the config, disabling the service that now has the old name also disables the renamed one at the next start.
+
+Remove `migrate_from` once the rename has been applied. The daemon logs a warning when it matches no service.
+
+To rename a service back, or to correct its new name, set `migrate_from` to the name that it has now. A running daemon also recognises a rename that is simply undone or corrected, but it knows a service only by its name and its `migrate_from`. Some edits look the same as tidying up the config or adding a service, and the disable is then lost:
+
+- Reverting an edit that renamed a service and also gave its old name to another service, or renamed it to a name that was in use.
+- Repeating a rename that the config still declares, while giving the old name to a new service.
+
+After such an edit, check that the service is still disabled. If the config is edited while the daemon is stopped, the daemon recognises neither an undone rename nor a corrected new name. It treats the service as a new one, which starts enabled unless a service was disabled before under its name or under the one in its `migrate_from`.
+
+`migrate_from` is not inherited through `extends`. Services that name each other in `migrate_from`, such as `a` from `b` and `b` from `a`, are a config error, so swap two names in two edits.
