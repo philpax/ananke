@@ -11,7 +11,7 @@ use std::{sync::atomic::Ordering, time::Duration};
 use ananke::{
     api::{management, openai},
     config::{AliasConfig, EffectiveConfig},
-    supervise::state::ServiceState,
+    supervise::{EnsureResponse, SupervisorCommand, SupervisorHandle, state::ServiceState},
 };
 use ananke_api::metrics::MetricsResponse;
 use ananke_db::{History, MetricBucket, Rename};
@@ -355,6 +355,27 @@ async fn the_per_service_proxy_records_its_rejections() {
 
     let handle = h.state.registry.get("demo").unwrap();
     handle.shutdown().await;
+    h.cleanup().await;
+}
+
+/// The service stops between the moment that a request is let through and the
+/// moment that it is forwarded, so there is no child to forward it to.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_request_that_finds_no_child_is_recorded_too() {
+    let h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
+    let (stub, mut commands) = SupervisorHandle::stub_with_mailbox();
+    h.state.registry.insert("demo".into(), stub.into());
+    tokio::spawn(async move {
+        while let Some(command) = commands.recv().await {
+            if let SupervisorCommand::Ensure { ack, .. } = command {
+                let _ = ack.send(EnsureResponse::AlreadyRunning);
+            }
+        }
+    });
+    assert_eq!(chat(&h).await, StatusCode::SERVICE_UNAVAILABLE);
+    let bucket = recorded(&h, 1).await;
+    assert_eq!((bucket.error_count, bucket.rejected_count), (1, 1));
+    assert!(h.echo_state.requests.lock().is_empty());
     h.cleanup().await;
 }
 
