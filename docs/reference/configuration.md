@@ -45,14 +45,14 @@ None of ananke's listeners has authentication. If you bind the management API, t
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `management_listen` | string | `127.0.0.1:7071` | Bind address for the management API. Non-loopback requires `allow_external_management = true`. |
-| `data_dir` | path | `$XDG_DATA_HOME/ananke` (or `~/.local/share/ananke`) | Directory for the SQLite database and runtime state. |
-| `shutdown_timeout` | duration string | `120s` | Max time to wait for services to drain on daemon shutdown. |
-| `allow_external_management` | bool | `false` | Must be `true` when `management_listen` is non-loopback. The management API is unauthenticated, so only set this on a trusted network. |
-| `allow_external_services` | bool | `false` | Bind per-service reverse proxies on `0.0.0.0` instead of `127.0.0.1`. Controls only the per-service proxies, not the OpenAI multiplexer (which honours `openai_api.listen`). |
-| `private_port_start` | u16 | `40000` | Inclusive lower bound of the loopback port range that services' private ports come from. |
-| `private_port_end` | u16 | `59999` | Inclusive upper bound of that range. Move the range when another process uses ports in it. |
-| `llama_server` | path | `llama-server` (from `$PATH`) | Default llama-server executable for every llama-cpp service. Overridable per-service. |
+| `management_listen` | string | `127.0.0.1:7071` | Address of the management API and the web dashboard. |
+| `data_dir` | path | `~/.local/share/ananke` | Directory for the database. Under `$XDG_DATA_HOME` instead, if that is set. |
+| `shutdown_timeout` | duration string | `120s` | How long the daemon waits for its services to stop when it shuts down. |
+| `allow_external_management` | bool | `false` | Has to be `true` for `management_listen` to be anything but a loopback address. |
+| `allow_external_services` | bool | `false` | Make each service's own `port` reachable from other machines. The OpenAI API has its own address, `openai_api.listen`. |
+| `private_port_start` | u16 | `40000` | First of the loopback ports that ananke gives to services. |
+| `private_port_end` | u16 | `59999` | Last of those ports. Move the range if another program uses ports in it. |
+| `llama_server` | path | `llama-server` (from `$PATH`) | The llama-server program for services that do not set their own. |
 
 ## `[openai_api]`
 
@@ -62,7 +62,7 @@ One endpoint for every model. It reads the `model` field of a request and passes
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `listen` | string | `127.0.0.1:7070` | Bind address for the OpenAI-compatible API. |
+| `listen` | string | `127.0.0.1:7070` | Address of the OpenAI-compatible API. |
 | `enabled` | bool | `true` | Set to `false` to disable the OpenAI API entirely. |
 | `max_request_duration` | duration string | `10m` | Max wall-clock duration per proxied request, for services that do not set their own. |
 | `allow_cors` | bool | `true` | Allow cross-origin requests from browsers. Set to `false` to block browser-based access. |

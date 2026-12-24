@@ -59,36 +59,31 @@ pub struct RawConfig {
 #[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DaemonConfig {
-    /// Bind address for the management API. Non-loopback requires
-    /// `allow_external_management = true`.
+    /// Address of the management API and the web dashboard.
     #[serde(default = "default_management_listen")]
     pub management_listen: String,
-    /// Directory for the SQLite database and runtime state.
-    #[config_schema(doc_default = "`$XDG_DATA_HOME/ananke` (or `~/.local/share/ananke`)")]
+    /// Directory for the database. Under `$XDG_DATA_HOME` instead, if that is set.
+    #[config_schema(doc_default = "`~/.local/share/ananke`")]
     pub data_dir: Option<PathBuf>,
-    /// Max time to wait for services to drain on daemon shutdown.
+    /// How long the daemon waits for its services to stop when it shuts down.
     #[serde(default = "default_shutdown_timeout")]
     #[config_schema(duration)]
     pub shutdown_timeout: String,
-    /// Must be `true` when `management_listen` is non-loopback. The management API
-    /// is unauthenticated, so only set this on a trusted network.
+    /// Has to be `true` for `management_listen` to be anything but a loopback
+    /// address.
     #[serde(default)]
     pub allow_external_management: bool,
-    /// Bind per-service reverse proxies on `0.0.0.0` instead of `127.0.0.1`.
-    /// Controls only the per-service proxies, not the OpenAI multiplexer (which
-    /// honours `openai_api.listen`).
+    /// Make each service's own `port` reachable from other machines. The OpenAI API
+    /// has its own address, `openai_api.listen`.
     #[serde(default)]
     pub allow_external_services: bool,
-    /// Inclusive lower bound of the loopback port range that services' private
-    /// ports come from.
+    /// First of the loopback ports that ananke gives to services.
     #[config_schema(default = crate::docs::DEFAULT_PRIVATE_PORT_START)]
     pub private_port_start: Option<u16>,
-    /// Inclusive upper bound of that range. Move the range when another process uses
-    /// ports in it.
+    /// Last of those ports. Move the range if another program uses ports in it.
     #[config_schema(default = crate::docs::DEFAULT_PRIVATE_PORT_END)]
     pub private_port_end: Option<u16>,
-    /// Default llama-server executable for every llama-cpp service. Overridable
-    /// per-service.
+    /// The llama-server program for services that do not set their own.
     #[config_schema(doc_default = "`llama-server` (from `$PATH`)")]
     pub llama_server: Option<PathBuf>,
 }
@@ -142,7 +137,7 @@ pub struct CpuConfig {
 #[derive(Debug, Default, Deserialize, Clone, ConfigSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OpenAiApiConfig {
-    /// Bind address for the OpenAI-compatible API.
+    /// Address of the OpenAI-compatible API.
     #[config_schema(default = crate::defaults::OPENAI_LISTEN)]
     pub listen: Option<String>,
     /// Set to `false` to disable the OpenAI API entirely.

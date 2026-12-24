@@ -20,14 +20,14 @@ let
     reserved_gb = optional types.ints.unsigned "Host RAM (GiB) the daemon keeps free. Bounds how much expert weight a hybrid MoE service may offload to the CPU; a placement that would exceed it is rejected.";
   };
   DaemonConfig = table {
-    management_listen = optional string "Bind address for the management API. Non-loopback requires `allow_external_management = true`.";
-    data_dir = optional string "Directory for the SQLite database and runtime state.";
-    shutdown_timeout = optional string "Max time to wait for services to drain on daemon shutdown.";
-    allow_external_management = optional types.bool "Must be `true` when `management_listen` is non-loopback. The management API is unauthenticated, so only set this on a trusted network.";
-    allow_external_services = optional types.bool "Bind per-service reverse proxies on `0.0.0.0` instead of `127.0.0.1`. Controls only the per-service proxies, not the OpenAI multiplexer (which honours `openai_api.listen`).";
-    private_port_start = optional types.ints.u16 "Inclusive lower bound of the loopback port range that services' private ports come from.";
-    private_port_end = optional types.ints.u16 "Inclusive upper bound of that range. Move the range when another process uses ports in it.";
-    llama_server = optional string "Default llama-server executable for every llama-cpp service. Overridable per-service.";
+    management_listen = optional string "Address of the management API and the web dashboard.";
+    data_dir = optional string "Directory for the database. Under `$XDG_DATA_HOME` instead, if that is set.";
+    shutdown_timeout = optional string "How long the daemon waits for its services to stop when it shuts down.";
+    allow_external_management = optional types.bool "Has to be `true` for `management_listen` to be anything but a loopback address.";
+    allow_external_services = optional types.bool "Make each service's own `port` reachable from other machines. The OpenAI API has its own address, `openai_api.listen`.";
+    private_port_start = optional types.ints.u16 "First of the loopback ports that ananke gives to services.";
+    private_port_end = optional types.ints.u16 "Last of those ports. Move the range if another program uses ports in it.";
+    llama_server = optional string "The llama-server program for services that do not set their own.";
   };
   DefaultsConfig = table {
     idle_timeout = optional string "Default idle timeout for on-demand services.";
@@ -46,7 +46,7 @@ let
     safety_factor = optional types.number "Accepted, but not used yet. To keep more memory free, set `devices.gpu_headroom_mb`.";
   };
   OpenAiApiConfig = table {
-    listen = optional string "Bind address for the OpenAI-compatible API.";
+    listen = optional string "Address of the OpenAI-compatible API.";
     enabled = optional types.bool "Set to `false` to disable the OpenAI API entirely.";
     max_request_duration = optional string "Max wall-clock duration per proxied request, for services that do not set their own.";
     allow_cors = optional types.bool "Allow cross-origin requests from browsers. Set to `false` to block browser-based access.";
