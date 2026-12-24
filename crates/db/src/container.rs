@@ -21,6 +21,7 @@ use std::{
 
 use ananke_errors::ExpectedError;
 use rusqlite::{Connection, OptionalExtension, params};
+use tracing::info;
 
 use crate::{
     Database,
@@ -53,8 +54,11 @@ pub struct Relocation {
 /// and the two cannot be told apart, so both are treated as a new
 /// installation. The new UUID and the removal of the old records commit
 /// together: a crash between them would leave records that startup
-/// reconciliation acts on. A row with no directory predates the column and
-/// adopts this one.
+/// reconciliation acts on.
+///
+/// A row with no directory predates the column and adopts this one. A copy
+/// made before then looks exactly the same, so the adoption is logged: it is
+/// the only sign that two installations may still share an identity.
 pub(crate) fn settle_identity(
     conn: &mut Connection,
     data_dir: &Path,
@@ -77,6 +81,11 @@ pub(crate) fn settle_identity(
             params![current, INSTALLATION_VERSION],
         )?;
         tx.commit()?;
+        info!(
+            data_dir = %data_dir.display(),
+            owner = %previous_owner,
+            "recorded the data directory of an existing installation, which keeps its identity; if the directory is a copy of another installation's, the two still share it"
+        );
         return Ok(None);
     };
     if previous_dir == current {

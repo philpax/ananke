@@ -21,7 +21,7 @@ let
   };
   DaemonConfig = table {
     management_listen = optional string "Bind address for the management API. Non-loopback requires `allow_external_management = true`.";
-    data_dir = optional string "Directory for the SQLite database and runtime state. A daemon started from a copied or moved directory gets a new identity, and leaves the containers started from the old one alone.";
+    data_dir = optional string "Directory for the SQLite database and runtime state. Before starting a second daemon from a copy of it, read \"Copying or moving the data directory\" in `docs/configuration.md`.";
     shutdown_timeout = optional string "Max time to wait for services to drain on daemon shutdown.";
     allow_external_management = optional types.bool "Must be `true` when `management_listen` is non-loopback. The management API is unauthenticated, so only set this on a trusted network.";
     allow_external_services = optional types.bool "Bind per-service reverse proxies on `0.0.0.0` instead of `127.0.0.1`. Controls only the per-service proxies, not the OpenAI multiplexer (which honours `openai_api.listen`).";

@@ -37,7 +37,7 @@ llama_server = "/opt/llama-build/llama-server" # Default binary for every llama-
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `management_listen` | string | `127.0.0.1:7071` | Bind address for the management API. Non-loopback requires `allow_external_management = true`. |
-| `data_dir` | path | `$XDG_DATA_HOME/ananke` (or `~/.local/share/ananke`) | Directory for the SQLite database and runtime state. A daemon started from a copied or moved directory gets a new identity, and leaves the containers started from the old one alone. |
+| `data_dir` | path | `$XDG_DATA_HOME/ananke` (or `~/.local/share/ananke`) | Directory for the SQLite database and runtime state. Before starting a second daemon from a copy of it, read "Copying or moving the data directory" in `docs/configuration.md`. |
 | `shutdown_timeout` | duration string | `120s` | Max time to wait for services to drain on daemon shutdown. |
 | `allow_external_management` | bool | `false` | Must be `true` when `management_listen` is non-loopback. The management API is unauthenticated, so only set this on a trusted network. |
 | `allow_external_services` | bool | `false` | Bind per-service reverse proxies on `0.0.0.0` instead of `127.0.0.1`. Controls only the per-service proxies, not the OpenAI multiplexer (which honours `openai_api.listen`). |
@@ -1002,15 +1002,19 @@ At startup ananke reconciles what it finds against those records. Every containe
 
 #### Copying or moving the data directory
 
-The owner UUID lives in the database, so a copied `data_dir` arrives with the original's UUID and its records of what was running. ananke stores the directory's path beside the UUID, and compares the two each time it opens the database. If the path has changed, the daemon takes a new UUID, forgets the copied records, and leaves every container and process started from the old directory alone. This makes it safe to run a second daemon from a copy, with its own listen ports, while the first is up.
+The owner UUID lives in the database, so a copied `data_dir` arrives with the original's UUID and its records of what was running. ananke stores the directory's path beside the UUID, and compares the two each time it opens the database. If the path has changed, the daemon takes a new UUID, forgets the copied records, and leaves every container and process started from the old directory alone. A second daemon can then run from the copy, with its own listen ports, while the first is up.
 
-A move looks the same as a copy, so containers that outlived the daemon before a move are not cleaned up after it. The daemon warns at startup and names each container and process it found, so that you can remove them by hand. Stopping the daemon before the move avoids this, because it leaves none behind.
-
-The path is compared after resolving symlinks, so reaching the same directory through a link changes nothing. A bind mount has a path of its own: opening one directory through two mount points counts as a move each time. The reverse cannot be detected. Two daemons in separate mount namespaces, such as two containers, that each see their own copy at the same path share a UUID and remove each other's containers. Mount the copies at different paths, or clear the UUID in one of them before its daemon first starts:
+**This only works if the original has started at least once on this version, or a later one, before you copy it.** That start is what records its path. A copy with no recorded path cannot be recognised: its daemon keeps the original's UUID and removes the original's containers. If the original has not started on this version, or you are not sure, clear the identity in the copy before its daemon first starts. This needs the `sqlite3` command-line tool:
 
 ```sh
 sqlite3 <data_dir>/ananke.sqlite "DELETE FROM installation_metadata"
 ```
+
+A daemon that finds a UUID with no recorded path logs a line saying that it recorded the path and kept the UUID. Seeing that line from a copy means it still shares the original's UUID.
+
+A move looks the same as a copy, so containers that outlived the daemon before a move are not cleaned up after it. The daemon warns at startup and names each container and process it found, so that you can remove them by hand. Stopping the daemon before the move avoids this, because it leaves none behind.
+
+The path is compared after resolving symlinks, so reaching the same directory through a link changes nothing. A bind mount has a path of its own: opening one directory through two mount points counts as a move each time. The reverse cannot be detected. Two daemons in separate mount namespaces, such as two containers, that each see their own copy at the same path share a UUID and remove each other's containers. Mount the copies at different paths, or clear the identity in one of them with the command above before its daemon first starts.
 
 #### What happens when ananke stops
 
