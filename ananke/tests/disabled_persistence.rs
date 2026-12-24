@@ -6,20 +6,26 @@
 
 mod common;
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 use ananke::{
     api::{management::router, openai},
     config::{EffectiveConfig, Lifecycle, manager::ConfigManager},
     supervise::{
-        DisableResult, EnableResult,
+        DisableResult, EnableResult, EnsureSource, ServiceIdentity, SupervisorInit,
         provision::apply_migrations,
         registry::SupervisorRegistry,
+        spawn_supervisor,
         state::{DisableReason, ServiceState},
     },
 };
 use ananke_api::events::Event;
-use ananke_system::{Fs, InMemoryFs};
+use ananke_devices::Allocation;
+use ananke_system::{FakeProcessState, Fs, InMemoryFs};
 use axum::{body::to_bytes, http::StatusCode};
 use common::{build_harness, minimal_llama_service, wait_until};
 use smol_str::SmolStr;
@@ -261,6 +267,118 @@ async fn disabling_a_running_service_stores_the_mark() {
         }
     );
 
+    h.cleanup().await;
+}
+
+/// The mark is written before the start is aborted, so a daemon that dies while
+/// the child is still being killed has it on the next boot.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn disabling_a_starting_service_stores_the_mark_before_the_child_is_dead() {
+    let h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
+    let handle = h.supervisors[0].clone();
+    h.process_spawner.set_ignore_sigterm(true);
+    h.echo_state.unhealthy.store(true, Ordering::Relaxed);
+    drop(handle.ensure(EnsureSource::UserRequest).await);
+    wait_until("the child to spawn", || handle.peek().pid.is_some()).await;
+
+    let disable = tokio::spawn({
+        let handle = handle.clone();
+        async move { handle.disable().await }
+    });
+    // Into the 5 s SIGTERM grace.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        h.process_spawner.children()[0].state,
+        FakeProcessState::Running
+    );
+    assert!(disabled_at(&h, "demo").await.is_some());
+
+    assert_eq!(disable.await.unwrap(), DisableResult::Disabled);
+    assert_eq!(
+        handle.peek_state(),
+        ServiceState::Disabled {
+            reason: DisableReason::UserDisabled
+        }
+    );
+
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_health_timeout_is_not_stored() {
+    let h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
+    let handle = h.supervisors[0].clone();
+    h.echo_state.unhealthy.store(true, Ordering::Relaxed);
+    drop(handle.ensure(EnsureSource::UserRequest).await);
+
+    wait_until("the health check to time out", || {
+        handle.peek_state()
+            == ServiceState::Disabled {
+                reason: DisableReason::HealthTimeout,
+            }
+    })
+    .await;
+    assert_eq!(disabled_at(&h, "demo").await, None);
+
+    h.cleanup().await;
+}
+
+/// A service id without a row makes the write fail on its foreign key.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_disable_that_cannot_be_stored_changes_nothing() {
+    let h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
+    let svc = h.state.config.effective().services[0].clone();
+    let init = SupervisorInit {
+        identity: ServiceIdentity::from_service(&svc),
+        allocation: Allocation::from_override(&svc.placement_override),
+        service_id: 9999,
+        last_activity: h.state.activity.get_or_init(&svc.name),
+        inflight: h.state.inflight.counter(&svc.name),
+        disabled: false,
+    };
+    let handle = spawn_supervisor(init, svc, h.state.supervisor_deps());
+    let assert_refused_in = async |state: ServiceState| {
+        assert_eq!(handle.peek_state(), state);
+        let result = handle.disable().await;
+        assert!(
+            matches!(result, DisableResult::PersistFailed(_)),
+            "{state:?}: {result:?}"
+        );
+        assert_eq!(handle.peek_state(), state);
+    };
+
+    assert_refused_in(ServiceState::Idle).await;
+
+    h.echo_state.unhealthy.store(true, Ordering::Relaxed);
+    drop(handle.ensure(EnsureSource::UserRequest).await);
+    wait_until("the child to spawn", || handle.peek().pid.is_some()).await;
+    assert_refused_in(ServiceState::Starting).await;
+
+    let timed_out = ServiceState::Disabled {
+        reason: DisableReason::HealthTimeout,
+    };
+    wait_until("the health check to time out", || {
+        handle.peek_state() == timed_out
+    })
+    .await;
+    assert_refused_in(timed_out).await;
+
+    assert_eq!(handle.enable().await, EnableResult::Enabled);
+    h.echo_state.unhealthy.store(false, Ordering::Relaxed);
+    drop(handle.ensure(EnsureSource::UserRequest).await);
+    wait_until("the service to run", || {
+        handle.peek_state() == ServiceState::Running
+    })
+    .await;
+    assert_refused_in(ServiceState::Running).await;
+
+    let pid = handle.peek().pid.unwrap();
+    h.process_spawner.exit(pid as u32, 1);
+    let failed = ServiceState::Failed { retry_count: 0 };
+    wait_until("the exit to be seen", || handle.peek_state() == failed).await;
+    assert_refused_in(failed).await;
+
+    handle.shutdown().await;
     h.cleanup().await;
 }
 
