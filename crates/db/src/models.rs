@@ -4,7 +4,7 @@
 //! from `rusqlite::Row` are defined in one place and every caller reads the
 //! same definition.
 
-use ananke_api::internal::log_line::LogLine;
+use ananke_api::{internal::log_line::LogLine, shared::FailureKind};
 use rusqlite::Row;
 
 #[derive(Debug, Clone)]
@@ -212,6 +212,39 @@ impl ServiceRestart {
     }
 
     pub const COLUMNS: &'static str = "restart_id, service_id, run_id, at_ms, trigger_name, detail";
+}
+
+/// One failure of a service, persisted so that the reason outlives the live
+/// event stream. See migration `0017_service_failures`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceFailure {
+    pub service_id: i64,
+    /// The run whose log ends with the same message.
+    pub run_id: Option<i64>,
+    pub at_ms: i64,
+    pub kind: FailureKind,
+    pub message: String,
+}
+
+impl ServiceFailure {
+    pub fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        let kind: String = row.get(3)?;
+        Ok(Self {
+            service_id: row.get(0)?,
+            run_id: row.get(1)?,
+            at_ms: row.get(2)?,
+            kind: FailureKind::from_name(&kind).ok_or_else(|| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    3,
+                    rusqlite::types::Type::Text,
+                    format!("unknown failure kind `{kind}`").into(),
+                )
+            })?,
+            message: row.get(4)?,
+        })
+    }
+
+    pub const COLUMNS: &'static str = "service_id, run_id, at_ms, kind, message";
 }
 
 #[derive(Debug, Clone)]

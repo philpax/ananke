@@ -12,6 +12,7 @@
 mod container;
 mod devices;
 mod disabled;
+mod failures;
 #[cfg(target_os = "linux")]
 mod lock;
 mod metrics;
