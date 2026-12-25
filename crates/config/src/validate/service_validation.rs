@@ -23,7 +23,7 @@ use crate::{
         ServiceConfig, ServiceValidationState, Template, TemplateConfig, build_ananke_metadata,
         command_uses_port_placeholder, fail, params_to_json, parse_duration_ms, validate_aliases,
         validate_auto_restart, validate_bridge_command_endpoint, validate_command,
-        validate_container, validate_llama_cpp, validate_tracking,
+        validate_container, validate_group, validate_llama_cpp, validate_tracking,
     },
 };
 
@@ -448,6 +448,7 @@ pub(crate) fn validate_service(
     };
 
     let tracking = validate_tracking(&name, common.tracking.as_ref())?;
+    let group = validate_group(&name, common.group.as_deref())?;
 
     // auto_restart resolves as a whole block: a service's own block replaces
     // `[defaults.auto_restart]` entirely rather than merging field-by-field.
@@ -511,6 +512,7 @@ pub(crate) fn validate_service(
         allocation_mode,
         openai_compat,
         description: common.description.clone(),
+        group,
         modality,
         listed,
         aliases,

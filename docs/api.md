@@ -653,6 +653,7 @@ List all services
       bytes: number
       device: string
     }[]
+    group?: string | null
     has_mmproj?: boolean | null
     inflight_count?: number
     last_used_ms?: number | null
@@ -717,6 +718,7 @@ Get service detail
     kv_per_token: number
     weights_bytes: number
   } | null
+  group?: string | null
   idle_timeout_ms: number
   last_used_ms?: number | null
   lifecycle: "persistent" | "on_demand"

@@ -61,6 +61,7 @@ fn comfy_like_service(name: &str, port: u16) -> ServiceConfig {
         },
         openai_compat: false,
         description: None,
+        group: None,
         modality: ananke_api::shared::Modality::Chat,
         listed: true,
         aliases: Vec::new(),

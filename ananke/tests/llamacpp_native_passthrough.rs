@@ -66,6 +66,7 @@ fn command_service(name: &str) -> ServiceConfig {
         allocation_mode: AllocationMode::Static { reserve_mb: 100 },
         openai_compat: false,
         description: None,
+        group: None,
         modality: ananke_api::shared::Modality::Chat,
         listed: true,
         aliases: Vec::new(),

@@ -194,3 +194,32 @@ async fn openai_compat_and_command_settings_reach_the_wire() {
     assert!(detail["placement"].get("split").is_none());
     h.cleanup().await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn groups_reach_the_service_list_and_detail_but_not_the_openai_listing() {
+    let mut grouped = minimal_llama_service("grouped", 0);
+    grouped.group = Some("Qwen4 35B/Long context".into());
+    let h = build_harness(vec![grouped, minimal_llama_service("loose", 0)]).await;
+
+    let list = get_json(&h, "/api/services").await;
+    let services = list["services"].as_array().unwrap();
+    assert_eq!(services[0]["group"], "Qwen4 35B/Long context");
+    assert!(services[1].get("group").is_none());
+
+    let detail = get_json(&h, "/api/services/grouped").await;
+    assert_eq!(detail["group"], "Qwen4 35B/Long context");
+    let detail = get_json(&h, "/api/services/loose").await;
+    assert!(detail.get("group").is_none());
+
+    let openai = ananke::api::openai::router(h.state.clone());
+    let req = axum::http::Request::builder()
+        .uri("/v1/models")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let resp = openai.oneshot(req).await.unwrap();
+    let bytes = to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
+    let listing = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(listing.contains("grouped"));
+    assert!(!listing.contains("Long context"));
+    h.cleanup().await;
+}

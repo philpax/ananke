@@ -136,6 +136,7 @@
       "noEvents": "No events for this service in this range."
     },
     "selectService": "Select a service to see its state, placement, and activity.",
+    "ungrouped": "Ungrouped",
     "list": {
       "hide": "Hide the service list",
       "show": "Show the service list",
@@ -148,6 +149,12 @@
         "size": "Size"
       },
       "favouritesOnly": "Favourites only",
+      "grouping": "Grouping",
+      "groupings": {
+        "group": "By group",
+        "state": "By state"
+      },
+      "groupRunning": "{{running}} of {{total}} running",
       "noMatch": "No services match.",
       "favourite": "Favourite {{name}}",
       "inflight_one": "{{count}} in flight",
@@ -317,6 +324,7 @@
     "license": "License",
     "tokensValue": "{{value}} tokens",
     "template": "Template",
+    "group": "Group",
     "runtime": "Runtime",
     "serving": "Serving",
     "binary": "Binary",

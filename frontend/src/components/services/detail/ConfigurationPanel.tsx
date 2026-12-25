@@ -27,6 +27,10 @@ export function ConfigurationPanel({
             value: detail.template,
             mono: true,
           },
+          detail.group && {
+            label: t("serviceDetail.group"),
+            value: detail.group.replaceAll("/", " / "),
+          },
           {
             label: t("serviceDetail.lifecycle"),
             value: t(`serviceDetail.lifecycles.${detail.lifecycle}`),

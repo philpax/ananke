@@ -732,6 +732,72 @@ lifecycle = "on_demand"
         assert_eq!(target.service.name, "demo");
     }
 
+    /// A rename hands the old name's history to the new one. Everything that
+    /// the service says of itself, or takes from its base, stays with it, and
+    /// clients can go on using the old name as an alias.
+    #[tokio::test]
+    async fn a_renamed_service_keeps_what_it_declares_and_inherits() {
+        let base = r#"
+[[service]]
+name = "base"
+template = "command"
+command = ["/bin/true"]
+port = 11435
+allocation = { mode = "static", reserve_gb = 1 }
+openai_proxy = { upstream_model = "m" }
+group = "Runtime / Long context"
+listed = false
+max_input_tokens = 114688
+max_tokens = 16384
+"#;
+        let child = |name: &str, more: &str| {
+            format!(
+                "{base}\n[[service]]\nname = \"{name}\"\nextends = \"base\"\n\
+                 template = \"command\"\nport = 11436\nmax_tokens = 4096\n{more}"
+            )
+        };
+        let (fs, _, path) = fixture();
+        fs.write(&path, child("old", "").as_bytes()).unwrap();
+        let manager = ConfigManager::open_with_fs(path, EventBus::new(), fs)
+            .await
+            .unwrap();
+        assert!(manager.take_renames().is_empty());
+
+        let renamed = child(
+            "new",
+            "migrate_from = \"old\"\n[[service.alias]]\nname = \"old\"\n",
+        );
+        let (_, hash) = manager.raw();
+        let result = manager.apply(renamed, hash).await;
+        assert!(matches!(result, Ok(())), "{result:?}");
+
+        let renames = manager.take_renames();
+        assert_eq!(renames.len(), 1);
+        assert_eq!(
+            (&*renames[0].old_name, &*renames[0].new_name),
+            ("old", "new")
+        );
+        let eff = manager.effective();
+        for name in ["old", "new"] {
+            let target = eff.resolve_model(name).unwrap();
+            assert_eq!(target.alias.is_some(), name == "old");
+            let service = target.service;
+            assert_eq!(service.name, "new");
+            assert_eq!(service.group.as_deref(), Some("Runtime/Long context"));
+            assert!(!service.listed);
+            let limits = service.context_limits();
+            assert_eq!(limits.max_input_tokens.map(u32::from), Some(114_688));
+            assert_eq!(limits.max_tokens.map(u32::from), Some(4_096));
+        }
+        assert!(
+            eff.resolve_model("base")
+                .unwrap()
+                .service
+                .aliases
+                .is_empty()
+        );
+    }
+
     #[tokio::test]
     async fn apply_rejects_invalid_toml() {
         let (fs, _toml, path) = fixture();

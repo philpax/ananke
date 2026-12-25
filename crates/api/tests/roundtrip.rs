@@ -42,6 +42,7 @@ fn service_summary_roundtrips() {
     let v = ServiceSummary {
         name: "demo".into(),
         description: None,
+        group: None,
         openai_compat: true,
         listed: true,
         state: ServiceStateKind::Running,
@@ -252,6 +253,7 @@ fn service_detail_roundtrips() {
         private_port: 40000,
         template: "llamacpp".into(),
         description: Some("A chat model.".into()),
+        group: Some("Qwen4 35B/Long context".into()),
         openai_compat: true,
         listed: true,
         placement: PlacementConfig {
@@ -340,6 +342,7 @@ fn service_detail_roundtrips_mainline() {
         private_port: 40000,
         template: "llamacpp".into(),
         description: None,
+        group: None,
         openai_compat: true,
         listed: true,
         placement: PlacementConfig {
@@ -396,6 +399,7 @@ fn service_detail_roundtrips_no_runtime() {
         private_port: 40000,
         template: "command".into(),
         description: None,
+        group: None,
         openai_compat: false,
         listed: false,
         placement: PlacementConfig {

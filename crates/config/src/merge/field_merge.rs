@@ -184,6 +184,7 @@ fn merge_common(
     take!(priority);
     take!(idle_timeout);
     take!(description);
+    take!(group);
     take!(modality);
     take!(listed);
     take!(max_input_tokens);
@@ -318,6 +319,39 @@ context = 16384
         let c = find_llama(&cfg, "child");
         assert_eq!(c.context, Some(16384));
         assert_eq!(c.model.as_ref().unwrap().to_str(), Some("/m/a.gguf"));
+    }
+    #[test]
+    fn group_is_inherited_and_a_child_can_override_it() {
+        let mut cfg = parse(
+            r#"
+[[service]]
+name = "base"
+template = "llama-cpp"
+model = "/m/a.gguf"
+port = 11000
+group = "Qwen4 35B"
+
+[[service]]
+name = "inherits"
+template = "llama-cpp"
+extends = "base"
+port = 11001
+
+[[service]]
+name = "overrides"
+template = "llama-cpp"
+extends = "base"
+port = 11002
+group = "Qwen4 35B/Long context"
+"#,
+        );
+        resolve_inheritance(&mut cfg).unwrap();
+        let group = |name| find_llama(&cfg, name).common.group.clone();
+        assert_eq!(group("inherits").as_deref(), Some("Qwen4 35B"));
+        assert_eq!(
+            group("overrides").as_deref(),
+            Some("Qwen4 35B/Long context")
+        );
     }
     #[test]
     fn extra_args_append_concatenates() {

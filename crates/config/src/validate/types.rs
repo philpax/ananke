@@ -158,6 +158,9 @@ pub struct ServiceConfig {
     pub openai_compat: bool,
     /// Free-form description surfaced in `/v1/models` and `/api/services`.
     pub description: Option<String>,
+    /// Display group as a slash-separated path, outermost first. Every name in
+    /// it is non-empty and trimmed; see `validate_group`.
+    pub group: Option<String>,
     /// What kind of model the service exposes (chat or embedding).
     /// Defaults to [`Modality::Chat`], so a config that says nothing gets a
     /// chat service. Embedding services opt in with `modality = "embedding"`

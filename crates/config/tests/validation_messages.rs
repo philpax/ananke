@@ -64,6 +64,8 @@ const CORPUS: &[&str] = &[
     "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\nalias = [{ name = \" x\" }]\n",
     "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\nalias = [{ name = \"x\\n\" }]\n",
     "[[service]]\nname = \"a\"\ntemplate = \"command\"\ncommand = [\"x\"]\nport = 1\nallocation.mode = \"static\"\nallocation.reserve_gb = 1\nalias = [{ name = \"x\" }]\n",
+    "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\ngroup = \"Qwen4 35B//Long context\"\n",
+    "[[service]]\nname = \"a\"\ntemplate = \"llama-cpp\"\nmodel = \"/m/x.gguf\"\nport = 1\ngroup = \"1/2/3/4/5/6/7/8/9\"\n",
 ];
 /// Path of the pinned rendering, relative to this test file.
 const EXPECTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/validation_messages.txt");

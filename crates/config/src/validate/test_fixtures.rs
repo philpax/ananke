@@ -94,6 +94,7 @@ pub fn minimal_llama_cpp_service(name: &str) -> ServiceConfig {
         allocation_mode: AllocationMode::None,
         openai_compat: true,
         description: None,
+        group: None,
         modality: Modality::Chat,
         listed: true,
         aliases: Vec::new(),

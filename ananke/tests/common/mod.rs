@@ -298,6 +298,7 @@ pub fn minimal_llama_service(name: &str, port: u16) -> ServiceConfig {
         allocation_mode: AllocationMode::None,
         openai_compat: true,
         description: None,
+        group: None,
         modality: ananke_api::shared::Modality::Chat,
         listed: true,
         aliases: Vec::new(),

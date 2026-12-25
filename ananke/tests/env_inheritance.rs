@@ -62,6 +62,7 @@ fn env_test_service(name: &str, port: u16, env_inherit: bool) -> ServiceConfig {
         allocation_mode: AllocationMode::None,
         openai_compat: false,
         description: None,
+        group: None,
         modality: ananke_api::shared::Modality::Chat,
         listed: true,
         aliases: Vec::new(),
