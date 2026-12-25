@@ -35,6 +35,16 @@ pub fn parse_duration_ms(s: &str) -> Result<u64, String> {
         .ok_or_else(|| format!("duration too long: {s}"))
 }
 
+/// Parse an `idle_timeout`: a duration, or `"never"`, which is `None`.
+pub fn parse_idle_timeout_ms(s: &str) -> Result<Option<u64>, String> {
+    if s.trim() == "never" {
+        return Ok(None);
+    }
+    parse_duration_ms(s)
+        .map(Some)
+        .map_err(|e| format!("{e} (expected a duration such as \"1h\", or \"never\")"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

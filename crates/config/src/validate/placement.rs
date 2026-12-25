@@ -205,7 +205,37 @@ devices.placement_override = { "gpu:0" = 1000 }
 "#,
         );
         let ec = validate(&cfg).unwrap();
-        assert_eq!(ec.services[0].idle_timeout_ms, 300_000);
+        assert_eq!(ec.services[0].idle_timeout_ms, Some(300_000));
+    }
+
+    #[test]
+    fn an_idle_timeout_of_never_can_be_the_default_or_the_exception() {
+        let timeouts = |default: &str, own: &str| {
+            let cfg = parse_and_merge(&format!(
+                r#"
+[defaults]
+idle_timeout = "{default}"
+[[service]]
+name = "own"
+template = "llama-cpp"
+model = "/m/x.gguf"
+port = 11000
+idle_timeout = "{own}"
+[[service]]
+name = "inherits"
+template = "llama-cpp"
+model = "/m/x.gguf"
+port = 11001
+"#
+            ));
+            let services = validate(&cfg).unwrap().services;
+            ["own", "inherits"].map(|name| {
+                let svc = services.iter().find(|s| s.name == name).unwrap();
+                svc.idle_timeout_ms
+            })
+        };
+        assert_eq!(timeouts("never", "5m"), [Some(300_000), None]);
+        assert_eq!(timeouts("5m", "never"), [None, Some(300_000)]);
     }
     #[test]
     fn command_template_with_static_allocation() {

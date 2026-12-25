@@ -30,7 +30,7 @@ async fn persistent_service_never_idle_times_out() {
     // Deliberately short idle timeout: an unguarded service drains ~100 ms
     // after entering Running. Any higher value exposes the same hazard; this
     // just makes the assertion cheap to wait on.
-    svc.idle_timeout_ms = 100;
+    svc.idle_timeout_ms = Some(100);
 
     let h = build_harness(vec![svc]).await;
 

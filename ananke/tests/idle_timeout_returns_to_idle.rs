@@ -24,7 +24,7 @@ use tower::util::ServiceExt;
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn service_returns_to_idle_after_timeout_and_restarts() {
     let mut svc = minimal_llama_service("alpha", 0);
-    svc.idle_timeout_ms = 500;
+    svc.idle_timeout_ms = Some(500);
 
     let h = build_harness(vec![svc]).await;
 

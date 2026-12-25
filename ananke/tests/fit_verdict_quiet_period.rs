@@ -33,7 +33,7 @@ use tower::util::ServiceExt;
 fn sized(name: &str, gib: u64) -> ServiceConfig {
     let mut svc = gpu_service(name);
     svc.placement_override = [(DeviceSlot::Gpu(0), gib * 1024)].into();
-    svc.idle_timeout_ms = 3_600_000;
+    svc.idle_timeout_ms = Some(3_600_000);
     svc
 }
 

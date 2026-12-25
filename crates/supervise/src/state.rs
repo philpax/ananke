@@ -50,14 +50,7 @@ impl ServiceState {
     /// An `Idle` service can have a pledge too, while its start makes room. It
     /// has nothing on the devices yet, so it does not count.
     pub fn is_active(&self) -> bool {
-        match self {
-            ServiceState::Starting | ServiceState::Running | ServiceState::Draining => true,
-            ServiceState::Idle
-            | ServiceState::Stopped
-            | ServiceState::Evicted
-            | ServiceState::Failed { .. }
-            | ServiceState::Disabled { .. } => false,
-        }
+        self.kind().is_active()
     }
 
     /// Why the service is disabled, when it is.

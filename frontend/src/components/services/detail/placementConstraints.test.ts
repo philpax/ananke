@@ -63,7 +63,7 @@ describe("constraintRows", () => {
       Policy: "GPU only",
       GPUs: "all GPUs",
       Split: "by layer",
-      Allocation: "1.00 GiB to 4.00 GiB, borrowers run at least 30.0s",
+      Allocation: "1.00 GiB to 4.00 GiB, borrowers run at least 30s",
     });
   });
 });

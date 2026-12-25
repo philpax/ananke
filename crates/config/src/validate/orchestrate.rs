@@ -11,7 +11,7 @@ use ananke_errors::ExpectedError;
 use smol_str::SmolStr;
 
 use crate::{
-    docs::DEFAULT_OPENAI_MAX_BODY_MB,
+    docs::{DEFAULT_OPENAI_MAX_BODY_MB, DEFAULT_PERSISTENT_RETURN_DELAY_MS},
     parse::{CpuConfig, DevicesConfig, OpenAiApiConfig, RawConfig},
     validate::{
         DaemonSettings, DeviceReserves, EffectiveConfig, LivePorts, NoopPlaceholderChecker,
@@ -61,6 +61,14 @@ pub(crate) fn validate_around(
     };
     let shutdown_timeout_ms = parse_duration_ms(shutdown_timeout_str)
         .map_err(|e| fail(format!("daemon.shutdown_timeout: {e}")))?;
+    let persistent_return_delay_ms = cfg
+        .daemon
+        .persistent_return_delay
+        .as_deref()
+        .map(parse_duration_ms)
+        .transpose()
+        .map_err(|e| fail(format!("daemon.persistent_return_delay: {e}")))?
+        .unwrap_or(DEFAULT_PERSISTENT_RETURN_DELAY_MS);
 
     let management_addr = if cfg.daemon.management_listen.is_empty() {
         crate::defaults::MANAGEMENT_LISTEN.into()
@@ -136,6 +144,7 @@ pub(crate) fn validate_around(
             openai_listen,
             data_dir,
             shutdown_timeout_ms,
+            persistent_return_delay_ms,
             allow_external_management: cfg.daemon.allow_external_management,
             allow_external_services: cfg.daemon.allow_external_services,
             openai_enabled: cfg

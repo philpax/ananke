@@ -759,7 +759,7 @@ Get service detail
     weights_bytes: number
   } | null
   group?: string | null
-  idle_timeout_ms: number
+  idle_timeout_ms?: number | null
   last_error?: {
     at_ms: number
     consequence?: string | null
@@ -866,6 +866,16 @@ Get service detail
     run_id?: number | null
     trigger: string
   }[]
+  return_wait?:
+    // on_demand_loaded
+    | {
+      kind: "on_demand_loaded"
+    }
+    // delay
+    | {
+      kind: "delay"
+      until_ms: number
+    } | null
   rolling_mean?: number | null
   rolling_mean_host?: number | null
   rolling_samples: number

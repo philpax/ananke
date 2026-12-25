@@ -37,7 +37,8 @@ pub struct RawServiceCommon {
     /// Eviction priority; higher wins eviction contests.
     #[config_schema(default = crate::docs::DEFAULT_SERVICE_PRIORITY, inherits_defaults)]
     pub priority: Option<u8>,
-    /// Idle timeout for on-demand services.
+    /// How long an on-demand service stays loaded without a request. `"never"` keeps
+    /// it loaded until something else needs its memory (see [Lifecycle](#lifecycle)).
     #[config_schema(duration, default = crate::docs::DEFAULT_IDLE_TIMEOUT_MS, inherits_defaults)]
     pub idle_timeout: Option<String>,
     /// Human-readable description exposed through `/v1/models` and `/api/services`.

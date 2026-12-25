@@ -24,6 +24,7 @@ shutdown_timeout = "120s"        # Max time to wait for services to drain
 private_port_start = 40000      # Start of loopback port range for private listeners
 private_port_end = 59999        # End of loopback port range
 llama_server = "/opt/llama-build/llama-server" # Default binary for every llama-cpp service
+persistent_return_delay = "5m"   # Wait before persistent services are loaded again
 ```
 
 > **Security Note:** Both the Management API (`management_listen`) and per-service reverse proxies (`allow_external_services`) are **unauthenticated**. If you bind them to non-loopback addresses:
@@ -39,6 +40,7 @@ llama_server = "/opt/llama-build/llama-server" # Default binary for every llama-
 | `management_listen` | string | `127.0.0.1:7071` | Bind address for the management API. Non-loopback requires `allow_external_management = true`. |
 | `data_dir` | path | `$XDG_DATA_HOME/ananke` (or `~/.local/share/ananke`) | Directory for the SQLite database and runtime state. Before starting a second daemon from a copy of it, read "Copying or moving the data directory" in `docs/configuration.md`. |
 | `shutdown_timeout` | duration string | `120s` | Max time to wait for services to drain on daemon shutdown. |
+| `persistent_return_delay` | duration string | `5m` | How long a persistent service that was unloaded waits, after the last on-demand service has unloaded, before it is loaded again on its own (see [Lifecycle](#lifecycle)). `"0s"` loads it as soon as there is room. |
 | `allow_external_management` | bool | `false` | Must be `true` when `management_listen` is non-loopback. The management API is unauthenticated, so only set this on a trusted network. |
 | `allow_external_services` | bool | `false` | Bind per-service reverse proxies on `0.0.0.0` instead of `127.0.0.1`. Controls only the per-service proxies, not the OpenAI multiplexer (which honours `openai_api.listen`). |
 | `private_port_start` | u16 | `40000` | Inclusive lower bound of the loopback port range handed to llama-server children for their private listener. Services get their ports in config order at boot, and each then keeps its own across reloads. |
@@ -72,7 +74,7 @@ These values apply to all services unless overridden per-service:
 
 ```toml
 [defaults]
-idle_timeout = "10m"
+idle_timeout = "1h"
 priority = 50
 start_queue_depth = 10
 ```
@@ -81,7 +83,7 @@ start_queue_depth = 10
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `idle_timeout` | duration string | `10m` | Default idle timeout for on-demand services. |
+| `idle_timeout` | duration string | `1h` | Default `idle_timeout` for on-demand services, or `"never"`. |
 | `priority` | u8 | `50` | Default eviction priority (higher wins eviction contests). |
 | `start_queue_depth` | u32 | `10` | Default concurrency cap on pending start requests waiting for the same supervisor before they are rejected with `QueueFull`. |
 | `auto_restart` | table | none | Default [auto-restart](#auto-restart) policy, for services without an `auto_restart` block of their own. |
@@ -138,7 +140,7 @@ These fields appear at the top level of every `[[service]]` block, regardless of
 | `port` | u16 | *required* | Public-facing port for the service's reverse proxy. |
 | `lifecycle` | string | `"on_demand"` | `"on_demand"` or `"persistent"` (see [Lifecycle](#lifecycle)). |
 | `priority` | u8 | `50` (or `[defaults]` value) | Eviction priority; higher wins eviction contests. |
-| `idle_timeout` | duration string | `10m` (or `[defaults]` value) | Idle timeout for on-demand services. |
+| `idle_timeout` | duration string | `1h` (or `[defaults]` value) | How long an on-demand service stays loaded without a request. `"never"` keeps it loaded until something else needs its memory (see [Lifecycle](#lifecycle)). |
 | `description` | string | none | Human-readable description exposed through `/v1/models` and `/api/services`. |
 | `group` | string | none | Group the web UI shows the service under, outermost first, such as `"Qwen4 35B/Long context"` (see [Groups](#groups)). |
 | `modality` | string | `"chat"` | `"chat"` or `"embedding"` (see [Embedding Services](#embedding-services)). On `llama-cpp` services, `"embedding"` also passes `--embeddings` to llama-server. Any other string is a hard config error. |
@@ -166,8 +168,17 @@ These fields appear at the top level of every `[[service]]` block, regardless of
 
 Each service runs in one of two modes:
 
-- **On-Demand (Default)**: Loaded only when a request arrives. Unloaded after a configurable `idle_timeout` (default: 10m) to free up VRAM.
+- **On-Demand (Default)**: Loaded only when a request arrives. Unloaded after a configurable `idle_timeout` (default: 1h) to free up VRAM.
+  With `idle_timeout = "never"`, it stays loaded until something else needs its memory: a request for another service, which may evict it whenever it has no request in flight, or a manual reservation, which evicts it in any case, once its requests have finished.
 - **Persistent**: Stays loaded in memory indefinitely, ensuring zero-latency startup for critical models. A persistent service that stops is started again when there is room; to make room it evicts another persistent service only if that one has a lower `priority`. Give the service you want up the higher priority when two do not fit together.
+
+A persistent service can still be unloaded, for example when a request for a service of a higher priority, or a manual reservation, needs its memory. The daemon brings it back on its own once no on-demand service is loaded, after waiting for `daemon.persistent_return_delay` (default: 5m) from when the last one unloaded, so that a model that has just been unloaded can be used again without a contest for the memory. The start of the daemon, a request for the persistent service, and starting it from the API, the CLI, or the web UI do not wait.
+
+The rule is about whether an on-demand service is loaded, not about memory: a persistent service stays away even when there is room for both. A service that is starting counts as loaded from when it claims its memory, while the services that it displaces still finish their requests, and the wait begins as well if that start comes to nothing. One that a config reload removes or renames counts until it has stopped. What is already under way is not called off, though: if the daemon is bringing a persistent service back, and a service of a lower priority is being stopped for it, an on-demand service that is requested meanwhile does not prevent that, and both can end up loaded. With the default settings, one that was displaced returns about 65 minutes after the last request to the service that displaced it: an hour until that service is unloaded, and then the 5 minutes. Lower `idle_timeout` or `persistent_return_delay` to have it back sooner. Its page in the web UI, `anankectl show`, and the service detail (`return_wait`) say what it waits for.
+
+With `idle_timeout = "never"`, an on-demand service that has been used keeps persistent services away for good. One that is not loaded then returns only when it is requested or started, or after the on-demand service has been stopped or evicted.
+
+A new `idle_timeout` applies as soon as the config is reloaded, to services that are already loaded as well.
 
 ```toml
 [[service]]
@@ -544,7 +555,7 @@ A start fails when the model file cannot be read or estimated, when the process 
 
 A start is refused while another service is on the same private port. That stops no other service and never counts either, however long it goes on. The service detail names the service on the port in `last_error`. To keep the history for other failures, it reports the refusal again only once the service has run, has failed in another way, or finds another service on the port. If two persistent services are set to the same port, one of them runs, and the other is tried again every 30 seconds and stays enabled.
 
-A failed start does not disable the service at once, because the cause may pass: a cold disk, a busy CPU, or a GPU that needs a moment. The next request starts it again. If the start failed at once, because it could not be planned or launched or because the process exited, the service waits a few seconds first, longer each time, and turns requests away until then. A persistent service is started again in the background after 30 seconds, and then after 5 minutes, without waiting for a request.
+A failed start does not disable the service at once, because the cause may pass: a cold disk, a busy CPU, or a GPU that needs a moment. The next request starts it again. If the start failed at once, because it could not be planned or launched or because the process exited, the service waits a few seconds first, longer each time, and turns requests away until then. A persistent service is started again in the background after 30 seconds, and then after 5 minutes, without waiting for a request, but it does not begin a start while [on-demand services are using the memory](#lifecycle).
 
 A service is disabled once `max_restarts` starts have failed within `flap_window`: three within 30 minutes by default. Both are fields of its [`auto_restart`](#auto-restart) block, which count failed starts apart from auto-restarts, and apply even if every trigger is off. A start that works does not reset the count. Enabling the service does, and so does restarting the daemon.
 

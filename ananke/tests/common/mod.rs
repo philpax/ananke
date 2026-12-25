@@ -218,6 +218,7 @@ pub async fn build_harness(services: Vec<ServiceConfig>) -> TestHarness {
         shutting_down: shutting_down_rx,
         started_at: tokio::time::Instant::now(),
         reservations: ananke::reservations::ReservationStore::default(),
+        return_hold: Default::default(),
     };
 
     // Drain-on-remove + spawn-on-add reconciler. Matches what daemon::run
@@ -296,7 +297,7 @@ pub fn minimal_llama_service(name: &str, port: u16) -> ServiceConfig {
         tensor_split_weights: None,
         gpu_headroom_mb: 0,
         reserves: Arc::new(DeviceReserves::default()),
-        idle_timeout_ms: 60_000,
+        idle_timeout_ms: Some(60_000),
         drain_timeout_ms: 1_000,
         stop_grace_ms: 10_000,
         extended_stream_drain_ms: 1_000,

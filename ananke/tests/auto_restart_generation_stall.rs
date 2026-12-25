@@ -63,7 +63,7 @@ fn genstall_only(timeout_ms: u64, max_restarts: u32) -> AutoRestartSettings {
 async fn genstall_watchdog_restarts_wedged_service() {
     let mut svc = minimal_llama_service("alpha", 0);
     // Keep the idle timeout well out of the way so only the watchdog can drain.
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     svc.auto_restart = genstall_only(60_000, 3);
 
     let h = build_harness(vec![svc]).await;
@@ -140,7 +140,7 @@ async fn genstall_watchdog_restarts_wedged_service() {
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn advancing_counters_never_fire() {
     let mut svc = minimal_llama_service("alpha", 0);
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     svc.auto_restart = genstall_only(30_000, 3);
 
     let h = build_harness(vec![svc]).await;
@@ -183,7 +183,7 @@ async fn advancing_counters_never_fire() {
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn repeated_genstalls_trip_flap_cap_and_disable() {
     let mut svc = minimal_llama_service("alpha", 0);
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     // One restart tolerated; the second stall disables instead.
     svc.auto_restart = genstall_only(60_000, 1);
 
@@ -257,7 +257,7 @@ async fn repeated_genstalls_trip_flap_cap_and_disable() {
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn missing_metrics_endpoint_never_fires() {
     let mut svc = minimal_llama_service("alpha", 0);
-    svc.idle_timeout_ms = 600_000;
+    svc.idle_timeout_ms = Some(600_000);
     svc.auto_restart = genstall_only(30_000, 3);
 
     let h = build_harness(vec![svc]).await;

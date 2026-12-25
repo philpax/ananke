@@ -25,8 +25,9 @@ use crate::{
             },
         },
     },
-    config::{DeviceSlot, ServiceConfig},
+    config::{DeviceSlot, Lifecycle, ServiceConfig},
     daemon::app_state::AppState,
+    supervise::persistent_watcher::dormant,
 };
 
 #[utoipa::path(
@@ -90,11 +91,16 @@ pub(crate) async fn service_detail_snapshot(
     let (state_kind, disabled_reason) = wire_state(snap.as_ref().map(|s| &s.state));
     let history = service_history(state, name, disabled_reason).await;
     let context_limits = svc_cfg.context_limits();
+    // One with memory of its own is on its way back already.
+    let is_away = svc_cfg.lifecycle == Lifecycle::Persistent
+        && snap.as_ref().is_some_and(|s| dormant(&s.state))
+        && current_allocation.is_empty();
     let detail = ServiceDetail {
         name: svc_cfg.name.to_string(),
         state: state_kind,
         disabled_reason,
         lifecycle: svc_cfg.lifecycle,
+        return_wait: is_away.then(|| state.return_hold.get()).flatten(),
         priority: svc_cfg.priority,
         port: svc_cfg.port,
         private_port,

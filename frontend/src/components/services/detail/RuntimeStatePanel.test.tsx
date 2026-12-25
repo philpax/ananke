@@ -53,6 +53,30 @@ describe("RuntimeStatePanel", () => {
     expect(screen.queryByText("Container ID")).not.toBeInTheDocument();
   });
 
+  it("says what a persistent service waits for before it returns", () => {
+    const { rerender } = render(
+      <RuntimeStatePanel
+        detail={serviceDetail({ return_wait: { kind: "on_demand_loaded" } })}
+      />,
+    );
+    expect(
+      screen.getByText("once no on-demand service is loaded"),
+    ).toBeInTheDocument();
+
+    const until_ms = Date.UTC(2026, 11, 24, 12);
+    rerender(
+      <RuntimeStatePanel
+        detail={serviceDetail({ return_wait: { kind: "delay", until_ms } })}
+      />,
+    );
+    expect(
+      screen.getByText(`not before ${new Date(until_ms).toLocaleString()}`),
+    ).toBeInTheDocument();
+
+    rerender(<RuntimeStatePanel detail={serviceDetail()} />);
+    expect(screen.queryByText("Returns")).not.toBeInTheDocument();
+  });
+
   it("labels a fixed private port", () => {
     render(
       <RuntimeStatePanel

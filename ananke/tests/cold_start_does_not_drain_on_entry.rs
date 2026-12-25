@@ -37,7 +37,7 @@ use tower::util::ServiceExt;
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn cold_start_does_not_drain_on_entry_to_running() {
     let mut svc = minimal_llama_service("alpha", 0);
-    svc.idle_timeout_ms = 500;
+    svc.idle_timeout_ms = Some(500);
 
     let h = build_harness(vec![svc]).await;
     let app = openai::router(h.state.clone());

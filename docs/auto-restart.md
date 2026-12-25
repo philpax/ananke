@@ -16,7 +16,7 @@ Each trigger covers part of this space.
 
 ## Triggers
 
-When any trigger fires, the service drains (SIGTERM with a grace period, then SIGKILL) and returns to `Idle`. The normal ensure path respawns it: on the next request for an on-demand service, or within a few seconds for a persistent one.
+When any trigger fires, the service drains (SIGTERM with a grace period, then SIGKILL) and returns to `Idle`. The normal ensure path respawns it: on the next request for an on-demand service, or in the background for a persistent one: within a few seconds, unless an on-demand service is loaded or [has only just unloaded](configuration.md#lifecycle).
 
 ### error_rate
 

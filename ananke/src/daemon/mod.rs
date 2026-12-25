@@ -147,6 +147,7 @@ pub async fn run() -> Result<(), ExpectedError> {
         shutting_down: shutdown_rx.clone(),
         started_at: tokio::time::Instant::now(),
         reservations: crate::reservations::ReservationStore::default(),
+        return_hold: Default::default(),
     };
     // Reservations go into the allocation table before any service starts,
     // so persistent services are placed around them.
@@ -261,10 +262,7 @@ pub async fn run() -> Result<(), ExpectedError> {
     let sampler_task =
         ananke_tracking::sampler::spawn(db.clone(), shared_snapshot.clone(), shutdown_rx.clone());
     let persistent_watcher_task = tokio::spawn(crate::supervise::persistent_watcher::run_loop(
-        crate::supervise::PersistentWatchDeps {
-            config: app_state.config.clone(),
-            registry: app_state.registry.clone(),
-        },
+        app_state.persistent_watch_deps(),
         shutdown_rx.clone(),
     ));
 

@@ -95,7 +95,7 @@ curl http://127.0.0.1:7070/v1/chat/completions \
   -d '{"model": "my-model", "messages": [{"role": "user", "content": "Hello!"}]}'
 ```
 
-ananke loads the model on the first request, serves the response, then unloads it after 10 minutes of idle time to free VRAM.
+ananke loads the model on the first request, serves the response, then unloads it after an hour of idle time, or sooner if another model needs the VRAM.
 
 ## Configuration
 

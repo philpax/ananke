@@ -51,6 +51,9 @@ pub struct AppState {
     pub started_at: Instant,
     /// Operator-placed reservations, mirrored into `allocations`.
     pub reservations: crate::reservations::ReservationStore,
+    /// What keeps persistent services from returning, as the loop that brings
+    /// them back sees it.
+    pub return_hold: crate::supervise::persistent_watcher::ReturnHold,
 }
 
 impl AppState {
@@ -73,6 +76,17 @@ impl AppState {
             estimate_cache: self.estimate_cache.clone(),
             mirror_changed: self.mirror_changed.clone(),
             shutting_down: self.shutting_down.clone(),
+        }
+    }
+
+    /// What the loop that brings persistent services back needs.
+    pub fn persistent_watch_deps(&self) -> crate::supervise::PersistentWatchDeps {
+        crate::supervise::PersistentWatchDeps {
+            config: self.config.clone(),
+            registry: self.registry.clone(),
+            allocations: self.allocations.clone(),
+            events: self.events.clone(),
+            hold: self.return_hold.clone(),
         }
     }
 

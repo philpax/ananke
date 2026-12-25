@@ -58,4 +58,25 @@ describe("ConfigurationPanel", () => {
     expect(screen.getByText("comfy stop")).toBeInTheDocument();
     expect(screen.queryByText(":48202 (fixed)")).not.toBeInTheDocument();
   });
+
+  it("says when the service is unloaded, if ever", () => {
+    const { rerender } = render(
+      <ConfigurationPanel
+        detail={serviceDetail({ idle_timeout_ms: 90_000 })}
+      />,
+    );
+    expect(screen.getByText("1m30s")).toBeInTheDocument();
+    rerender(
+      <ConfigurationPanel detail={serviceDetail({ idle_timeout_ms: null })} />,
+    );
+    expect(
+      screen.getByText("never (until its memory is needed)"),
+    ).toBeInTheDocument();
+    rerender(
+      <ConfigurationPanel
+        detail={serviceDetail({ lifecycle: "persistent" })}
+      />,
+    );
+    expect(screen.getByText("never (persistent)")).toBeInTheDocument();
+  });
 });
