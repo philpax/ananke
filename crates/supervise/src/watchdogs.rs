@@ -94,7 +94,7 @@ impl RunLoop {
                 .unwrap_or_else(|_| unreachable!("reqwest client from default builder builds")),
             url: format!(
                 "http://127.0.0.1:{}/metrics",
-                self.init.identity.private_port
+                self.current_svc().private_port
             ),
             warned_unreachable: false,
         })

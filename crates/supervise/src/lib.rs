@@ -45,7 +45,7 @@ mod watchdogs;
 use std::{sync::Arc, time::Duration};
 
 use ananke_allocator::{AllocationTable, placement::Packed};
-use ananke_config::validate::ServiceConfig;
+use ananke_config::{manager::PortHold, validate::ServiceConfig};
 pub use ananke_placement::{DrainReason, KillHandle};
 pub use orphans::{OrphanDisposition, reconcile};
 use parking_lot::Mutex as SyncMutex;
@@ -162,6 +162,8 @@ struct RunLoop {
     /// Carries the placement-derived `CommandArgs` from Idle (where they are
     /// computed) into Starting (where `render_argv` consumes them).
     packed_for_spawn: Option<Packed>,
+    /// The private port of the current run, held until its child is gone.
+    port: Option<PortHold>,
     /// Counts consecutive OOM kills for the current service.
     oom_attempts: u32,
     /// The placement inputs the rolling correction needs, captured when this

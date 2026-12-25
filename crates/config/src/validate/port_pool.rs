@@ -1,10 +1,17 @@
 //! Hand out the private loopback ports supervised children bind to, from the
 //! bounded range configured by `daemon.private_port_start` / `_end`.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use ananke_errors::ExpectedError;
 use smol_str::SmolStr;
 
-use crate::validate::{DEFAULT_PRIVATE_PORT_END, DEFAULT_PRIVATE_PORT_START, fail};
+use crate::{
+    parse::RawService,
+    validate::{
+        DEFAULT_PRIVATE_PORT_END, DEFAULT_PRIVATE_PORT_START, EffectiveConfig, ServiceConfig, fail,
+    },
+};
 
 // `DEFAULT_PRIVATE_PORT_START` / `DEFAULT_PRIVATE_PORT_END` are re-exported
 // from `ananke_config` (see the `pub use` at the top of this module).
@@ -33,45 +40,98 @@ impl PrivatePortRange {
         }
         Ok(Self { start, end })
     }
+
+    fn contains(self, port: u16) -> bool {
+        (self.start..=self.end).contains(&port)
+    }
 }
 
-/// Hand out unique private ports from a bounded range. First-come
-/// first-served from `range.start` upward. External-process collisions are
-/// detected at spawn time by llama-server's bind failure, not by this
-/// allocator — probing here would only narrow a race window that the
-/// supervisor already surfaces as a `StartFailure`.
+/// The private ports that a reload has to work around. Empty at boot.
+#[derive(Debug, Default)]
+pub(crate) struct LivePorts {
+    /// The port that ananke assigned to each service of the config in force.
+    assigned: BTreeMap<SmolStr, u16>,
+    /// Every port of the config in force, and those that children are on.
+    in_use: BTreeSet<u16>,
+}
+
+impl LivePorts {
+    pub(crate) fn new(config: &EffectiveConfig, running: impl Iterator<Item = u16>) -> Self {
+        let services = &config.services;
+        let is_fixed = |s: &&ServiceConfig| {
+            s.command()
+                .is_some_and(|c| c.private_port_override.is_some())
+        };
+        let assigned = services.iter().filter(|s| !is_fixed(s));
+        Self {
+            assigned: assigned.map(|s| (s.name.clone(), s.private_port)).collect(),
+            in_use: services
+                .iter()
+                .map(|s| s.private_port)
+                .chain(running)
+                .collect(),
+        }
+    }
+}
+
+/// Hand out unique private ports from a bounded range. A service that has a
+/// port keeps it, and the others take the lowest free ones in config order.
+/// External-process collisions are detected at spawn time by llama-server's
+/// bind failure, not by this allocator — probing here would only narrow a race
+/// window that the supervisor already surfaces as a `StartFailure`.
 pub(crate) struct PrivatePortAllocator {
-    pub(crate) range: PrivatePortRange,
-    next: u32,
+    range: PrivatePortRange,
+    /// The ports of the services that keep theirs.
+    kept: BTreeMap<SmolStr, u16>,
+    /// The ports that services of the new config have.
+    taken: BTreeSet<u16>,
+    /// See [`LivePorts::in_use`].
+    in_use: BTreeSet<u16>,
 }
 
 impl PrivatePortAllocator {
-    pub(crate) fn new(range: PrivatePortRange) -> Self {
+    pub(crate) fn new(range: PrivatePortRange, services: &[RawService], live: LivePorts) -> Self {
+        let (fixed, assigned): (Vec<_>, Vec<_>) = services
+            .iter()
+            .partition(|s| s.fixed_private_port().is_some());
+        let mut taken: BTreeSet<u16> = fixed
+            .iter()
+            .filter_map(|s| s.fixed_private_port())
+            .collect();
+        let kept: BTreeMap<_, _> = assigned
+            .iter()
+            .filter_map(|s| live.assigned.get_key_value(s.common().name.as_ref()?))
+            .filter(|(_, port)| range.contains(**port) && !taken.contains(port))
+            .map(|(name, port)| (name.clone(), *port))
+            .collect();
+        taken.extend(kept.values());
         Self {
             range,
-            next: range.start as u32,
+            kept,
+            taken,
+            in_use: live.in_use,
         }
     }
 
+    /// The port for a service that the config fixes none for.
+    ///
+    /// One that is in use is given out only if the range has no other. Its
+    /// service is about to leave it, and a start fails for as long as it has not.
     pub(crate) fn allocate(&mut self, svc_name: &SmolStr) -> Result<u16, ExpectedError> {
-        if self.next > self.range.end as u32 {
+        if let Some(port) = self.kept.get(svc_name) {
+            return Ok(*port);
+        }
+        let PrivatePortRange { start, end } = self.range;
+        let mut free = (start..=end).filter(|port| !self.taken.contains(port));
+        let unused = free.clone().find(|port| !self.in_use.contains(port));
+        let Some(port) = unused.or_else(|| free.next()) else {
             return Err(fail(format!(
-                "service {svc_name}: private_port_range [{}, {}] exhausted ({} slots) — widen the range or reduce service count",
-                self.range.start,
-                self.range.end,
+                "service {svc_name}: private_port_range [{start}, {end}] exhausted ({} slots) — widen the range or reduce service count",
                 self.range.width()
             )));
-        }
-        let port = self.next as u16;
-        self.next += 1;
+        };
+        self.taken.insert(port);
         Ok(port)
-    }
-
-    /// `true` when `port` is within the allocator's range (and would be
-    /// a candidate for auto-assignment). Used to warn operators whose
-    /// `private_port` override happens to overlap the auto-pool.
-    pub(crate) fn contains(&self, port: u16) -> bool {
-        port >= self.range.start && port <= self.range.end
     }
 }
 
@@ -182,27 +242,5 @@ devices.placement_override = { "gpu:0" = 1000 }
             msg.contains("private_port_end") && msg.contains("must exceed"),
             "expected inverted-bounds error; got: {msg}"
         );
-    }
-    #[test]
-    fn private_port_override_outside_pool_does_not_warn() {
-        // Smoke-test the code path; we don't capture tracing output,
-        // but this at least exercises the branch.
-        let cfg = parse_and_merge(
-            r#"
-[daemon]
-private_port_start = 40000
-private_port_end = 40100
-
-[[service]]
-name = "ext"
-template = "command"
-command = ["/bin/true"]
-port = 8500
-private_port = 18188
-allocation.mode = "static"
-allocation.reserve_gb = 1
-"#,
-        );
-        assert!(validate(&cfg).is_ok());
     }
 }

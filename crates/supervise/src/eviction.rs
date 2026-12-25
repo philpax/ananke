@@ -28,6 +28,7 @@ use ananke_allocator::{
 };
 use ananke_config::{
     DeviceSlot,
+    manager::PortInUse,
     validate::{DEFAULT_SERVICE_PRIORITY, Lifecycle, ServiceConfig},
 };
 use ananke_devices::DeviceSnapshot;
@@ -142,6 +143,23 @@ impl RunLoop {
         let eviction = Eviction::announce(&self.deps.registry, name, standing)?;
         eviction.take_over(&mut table, name, want);
         Some(Claim { view, eviction })
+    }
+
+    /// Who keeps this start off its port, unless it is one of the `victims`. Such
+    /// a start fails whatever memory it gets, so it must not evict anyone for it.
+    ///
+    /// That goes for a service that is stopping, too: it can take minutes to
+    /// leave the port, and a start that waited would keep the memory unused, and
+    /// its own commands unread, for as long. The next try finds out.
+    pub(crate) fn port_conflict(&mut self, victims: &[SmolStr]) -> Option<PortInUse> {
+        let port = self.current_svc().private_port;
+        let in_use = self.deps.config.port_in_use(port)?;
+        if victims.contains(&in_use.service) {
+            return None;
+        }
+        warn!(service = %self.init.identity.name, reason = %in_use, "start refused");
+        self.packed_for_spawn = None;
+        Some(in_use)
     }
 
     /// Whether this start may drain `candidate`; see the module docs for why

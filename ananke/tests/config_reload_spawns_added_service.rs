@@ -36,12 +36,10 @@ async fn reload_added_persistent_service_is_provisioned_and_runs() {
     );
 
     // Build the "after reload" config: add a Persistent "beta" that
-    // points at the same echo-server port as alpha. The build_harness
-    // rewrote alpha's private_port to the echo port, so we can reuse it
-    // for beta's health probe.
+    // points at an echo-server port of its own, for its health probe.
     let mut beta = minimal_llama_service("beta", 0);
     beta.lifecycle = ananke::config::Lifecycle::Persistent;
-    beta.private_port = alpha.private_port;
+    beta.private_port = h.echo_port;
     // Distinct public port so the proxy bind doesn't collide with
     // alpha's listener (we're in an isolated harness — the OS just
     // needs unique ports).

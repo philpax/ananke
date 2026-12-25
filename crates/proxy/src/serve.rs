@@ -17,7 +17,7 @@ use tokio::{net::TcpListener, sync::watch};
 use tracing::{info, warn};
 
 use crate::{
-    InflightGuard, ProxyBody, ProxyError, handle, inflight::InflightCounter,
+    InflightGuard, ProxyBody, ProxyError, UpstreamPort, handle, inflight::InflightCounter,
     metrics::RecorderFactory,
 };
 
@@ -118,6 +118,7 @@ pub async fn serve(
                 tokio::spawn(async move {
                     let svc = service_fn(move |req: Request<Incoming>| {
                         let client = client.clone();
+                        let upstream_port = Arc::new(move || Some(upstream_port));
                         async move { handle(req, client, upstream_port, peer, None, None).await }
                     });
                     if let Err(e) = auto::Builder::new(TokioExecutor::new())
@@ -143,6 +144,8 @@ pub async fn serve(
 /// `inflight_counter` is incremented for each in-flight request and
 /// decremented when the response completes; the same counter is reused
 /// inside [`WebSocketLifecycle`] for the long-running splice guard.
+/// `upstream_port` is asked once `before_request` has let a request through and
+/// its body has arrived. With `None`, the client gets a 502.
 ///
 /// When the returned future ends, on `shutdown` or by being dropped, the
 /// listener closes and every accepted connection is told to finish: an idle one
@@ -150,7 +153,7 @@ pub async fn serve(
 /// for them here. A session that was upgraded is no longer HTTP and carries on.
 pub async fn serve_with_activity(
     listen: SocketAddr,
-    upstream_port: u16,
+    upstream_port: UpstreamPort,
     mut shutdown: watch::Receiver<bool>,
     before_request: Arc<dyn Fn() -> BoxFuture<'static, Option<ProxyError>> + Send + Sync>,
     inflight_counter: Arc<InflightCounter>,
@@ -160,7 +163,7 @@ pub async fn serve_with_activity(
     let listener = TcpListener::bind(listen)
         .await
         .map_err(|e| ExpectedError::bind_failed(listen.to_string(), e.to_string()))?;
-    info!(%listen, upstream_port, "proxy listening");
+    info!(%listen, "proxy listening");
 
     let client = Client::builder(TokioExecutor::new()).build_http::<ProxyBody>();
     let ws_lifecycle = WebSocketLifecycle::new(inflight_counter.clone(), activity_ping);
@@ -183,6 +186,7 @@ pub async fn serve_with_activity(
                 };
                 let client = client.clone();
                 let before_request = before_request.clone();
+                let upstream_port = upstream_port.clone();
                 let counter = inflight_counter.clone();
                 let ws_lifecycle = ws_lifecycle.clone();
                 let metrics = metrics.clone();
@@ -204,6 +208,7 @@ pub async fn serve_with_activity(
                         let fut = (before_request)();
                         let counter = counter.clone();
                         let client = client.clone();
+                        let upstream_port = upstream_port.clone();
                         let ws_lifecycle = ws_lifecycle.clone();
                         let metrics = metrics.clone();
                         async move {

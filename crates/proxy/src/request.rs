@@ -4,7 +4,7 @@
 //! `upgrade` module.
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
-use std::{convert::Infallible, error::Error, net::SocketAddr, time::Instant};
+use std::{convert::Infallible, error::Error, net::SocketAddr, sync::Arc, time::Instant};
 
 use bytes::Bytes;
 use futures::TryStreamExt;
@@ -21,6 +21,13 @@ use crate::{
     ApiErrorCode, MetricsBody, ProxyBody, ProxyError, ProxyMetrics, WebSocketLifecycle,
     handle_upgrade,
 };
+
+/// Returns the port of the upstream as it is now, or `None` if there is none.
+///
+/// Ask for it right before connecting, and not before anything that takes time,
+/// such as a body that is still arriving: by then the upstream may be gone, and
+/// another service on its port.
+pub type UpstreamPort = Arc<dyn Fn() -> Option<u16> + Send + Sync>;
 
 /// Map a request path to the token-generating endpoint whose responses carry
 /// `usage`/`timings`. Returns the matched `&'static str` for the metric's
@@ -63,7 +70,7 @@ pub fn error_response(code: ApiErrorCode) -> ProxyError {
 pub(crate) async fn handle(
     req: Request<Incoming>,
     client: Client<hyper_util::client::legacy::connect::HttpConnector, ProxyBody>,
-    upstream_port: u16,
+    upstream_port: UpstreamPort,
     peer: SocketAddr,
     ws_lifecycle: Option<WebSocketLifecycle>,
     metrics: Option<ProxyMetrics>,
@@ -82,18 +89,26 @@ pub(crate) async fn handle(
 async fn try_handle(
     req: Request<Incoming>,
     client: Client<hyper_util::client::legacy::connect::HttpConnector, ProxyBody>,
-    upstream_port: u16,
+    upstream_port: UpstreamPort,
     peer: SocketAddr,
     ws_lifecycle: Option<WebSocketLifecycle>,
     metrics: Option<ProxyMetrics>,
 ) -> Result<Response<ProxyBody>, Box<dyn std::error::Error + Send + Sync>> {
+    let stopped = || {
+        error_response(ApiErrorCode::UpstreamUnavailable {
+            reason: "the service has stopped".into(),
+        })
+    };
     // Upgrade requests (WebSocket and friends) need a raw byte splice between
     // the client and the upstream after the 101 — the pooled HTTP client
     // can't model that, and stripping the response's `Connection` header
     // would make aiohttp's WebSocket client reject the handshake. Upgrades
     // never carry token usage, so they bypass the metrics path entirely.
     if is_upgrade_request(&req) {
-        return handle_upgrade(req, upstream_port, peer, ws_lifecycle).await;
+        let Some(port) = upstream_port() else {
+            return Ok(stopped());
+        };
+        return handle_upgrade(req, port, peer, ws_lifecycle).await;
     }
 
     // Only the token-generating endpoints get recorded; every other path is a
@@ -106,12 +121,16 @@ async fn try_handle(
     let request_start = Instant::now();
 
     let (parts, body) = req.into_parts();
+    let body_bytes = body.collect().await?.to_bytes();
+    let Some(port) = upstream_port() else {
+        return Ok(stopped());
+    };
     let path_and_query = parts
         .uri
         .path_and_query()
         .map(|p| p.as_str())
         .unwrap_or("/");
-    let uri = format!("http://127.0.0.1:{upstream_port}{path_and_query}").parse::<hyper::Uri>()?;
+    let uri = format!("http://127.0.0.1:{port}{path_and_query}").parse::<hyper::Uri>()?;
 
     let mut upstream_req = Request::builder().method(parts.method.clone()).uri(uri);
     for (k, v) in parts.headers.iter() {
@@ -120,7 +139,6 @@ async fn try_handle(
         }
         upstream_req = upstream_req.header(k, v);
     }
-    let body_bytes = body.collect().await?.to_bytes();
     let upstream_body: ProxyBody = http_body_util::Full::new(body_bytes)
         .map_err(|never| match never {})
         .boxed();

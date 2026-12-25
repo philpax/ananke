@@ -13,6 +13,7 @@ use ananke_placement::DrainReason;
 use common::{
     TestHarness, build_harness,
     daemon::{Daemon, PATH, Service, settle, toml},
+    random::Random,
 };
 
 /// A service in the config of the random test.
@@ -33,22 +34,6 @@ const COMMANDS: [&str; 20] = [
 ];
 
 const SEQUENCES: u64 = 250;
-
-/// An xorshift generator, so that a seed always gives the same sequence.
-struct Random(u64);
-
-impl Random {
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 >> 16) as usize % n
-    }
-
-    fn percent(&mut self, p: usize) -> bool {
-        self.below(100) < p
-    }
-}
 
 /// What really happened, for the daemon to be compared with.
 struct Truth {
@@ -282,7 +267,7 @@ fn random_edits_keep_disables_and_histories_with_their_services() {
 }
 
 async fn random_sequence(seed: u64) {
-    let mut r = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut r = Random::new(seed);
     let mut truth = Truth {
         config: Vec::new(),
         before: None,

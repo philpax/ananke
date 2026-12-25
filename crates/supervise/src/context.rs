@@ -55,6 +55,7 @@ impl RunLoop {
             queued_pledges: AllocationTable::new(),
             queue_wait: None,
             packed_for_spawn: None,
+            port: None,
             oom_attempts: 0,
             rolling_base: RollingBase::default(),
             boot_svc,
@@ -82,11 +83,17 @@ impl RunLoop {
     /// arc-swap guard is released before any `.await`.
     pub(crate) fn current_svc(&self) -> ServiceConfig {
         let eff = self.deps.config.effective();
-        eff.services
+        let mut svc = eff
+            .services
             .iter()
             .find(|s| s.name == self.init.identity.name)
             .cloned()
-            .unwrap_or_else(|| self.boot_svc.clone())
+            .unwrap_or_else(|| self.boot_svc.clone());
+        // A child stays on the port it was launched on.
+        if let Some(port) = &self.port {
+            svc.private_port = port.port();
+        }
+        svc
     }
 
     pub(crate) fn set_state(&mut self, new_state: ServiceState) {
@@ -246,10 +253,12 @@ impl RunLoop {
         self.release_memory();
     }
 
-    /// Drop this service's reservation and observed usage. A live child still
-    /// holds its memory, so kill it first: a peer admitted against a
-    /// reservation released early is packed on top of it.
+    /// Drop this service's reservation, observed usage, and private port. A
+    /// live child still holds them, so kill it first: a peer admitted against a
+    /// reservation released early is packed on top of it. Acknowledge a drain
+    /// only afterwards, as a peer that waits for it may start on the same port.
     pub(crate) fn release_memory(&mut self) {
+        self.port = None;
         self.deps.observation.clear(&self.init.identity.name);
         self.deps
             .allocations

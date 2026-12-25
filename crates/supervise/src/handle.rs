@@ -471,9 +471,8 @@ impl KillHandle for SupervisorHandle {
 /// not a frozen `Arc<EffectiveConfig>`. Every supervisor reads its current
 /// `ServiceConfig` through it so that `PUT /api/config` edits (priority,
 /// context, override_tensor, idle_timeout, etc.) take effect on the next
-/// spawn or eviction check without requiring a daemon restart. Identity
-/// fields the supervisor can't live-update — name, port, private_port —
-/// stay on `SupervisorInit` which is boot-time.
+/// spawn or eviction check without requiring a daemon restart. The name
+/// can't change under a supervisor, so it stays on `SupervisorInit`.
 #[derive(Clone)]
 pub struct SupervisorDeps {
     pub db: Database,
@@ -509,11 +508,6 @@ pub struct ServiceIdentity {
     /// Service name — the primary key for registry lookups, events, the
     /// allocation table, etc.
     pub name: smol_str::SmolStr,
-    /// Upstream port bound at daemon start; used to build the health probe
-    /// URL. The reconciler refuses to change `private_port` across a
-    /// reload (a port change respawns the supervisor), so freezing it
-    /// here is safe.
-    pub private_port: u16,
 }
 
 impl ServiceIdentity {
@@ -521,7 +515,6 @@ impl ServiceIdentity {
     pub fn from_service(svc: &ServiceConfig) -> Self {
         Self {
             name: svc.name.clone(),
-            private_port: svc.private_port,
         }
     }
 }

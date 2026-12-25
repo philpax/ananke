@@ -39,16 +39,21 @@ impl RunLoop {
             .map(|p| &p.allocation)
             .unwrap_or(&self.init.allocation);
 
-        let launched = match launch_workload(
-            &current,
-            spawn_alloc,
-            self.packed_for_spawn.as_ref().map(|p| &p.args),
-            self.init.service_id,
-            &self.deps.system,
-            &self.deps.db,
-        )
-        .await
-        {
+        let port = &mut self.port;
+        let launch = async {
+            let (name, private_port) = (current.name.clone(), current.private_port);
+            *port = Some(self.deps.config.hold_port(name, private_port)?);
+            launch_workload(
+                &current,
+                spawn_alloc,
+                self.packed_for_spawn.as_ref().map(|p| &p.args),
+                self.init.service_id,
+                &self.deps.system,
+                &self.deps.db,
+            )
+            .await
+        };
+        let launched = match launch.await {
             Ok(l) => l,
             Err(e) => {
                 error!(error = %e, "launch failed; aborting spawn");
@@ -142,10 +147,7 @@ impl RunLoop {
         // immediately after spawn.
         if let Some(http_path) = &current.health.http_path {
             let health_cfg = HealthConfig {
-                url: format!(
-                    "http://127.0.0.1:{}{}",
-                    self.init.identity.private_port, http_path
-                ),
+                url: format!("http://127.0.0.1:{}{}", current.private_port, http_path),
                 probe_interval: Duration::from_millis(current.health.probe_interval_ms),
                 timeout: Duration::from_millis(current.health.timeout_ms),
             };

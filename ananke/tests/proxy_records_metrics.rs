@@ -77,7 +77,7 @@ async fn per_service_proxy_records_token_endpoints_only() {
 
     tokio::spawn(proxy::serve_with_activity(
         proxy_addr,
-        echo_port,
+        Arc::new(move || Some(echo_port)),
         shutdown_rx,
         before_request,
         inflight,

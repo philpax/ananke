@@ -14,7 +14,7 @@ use crate::{
     docs::DEFAULT_OPENAI_MAX_BODY_MB,
     parse::{CpuConfig, DevicesConfig, OpenAiApiConfig, RawConfig},
     validate::{
-        DaemonSettings, DeviceReserves, EffectiveConfig, NoopPlaceholderChecker,
+        DaemonSettings, DeviceReserves, EffectiveConfig, LivePorts, NoopPlaceholderChecker,
         PlaceholderChecker, PrivatePortAllocator, PrivatePortRange, fail, parse_duration_ms,
         validate_service,
     },
@@ -32,6 +32,16 @@ pub fn validate(cfg: &RawConfig) -> Result<EffectiveConfig, ExpectedError> {
 pub fn validate_with_checks(
     cfg: &RawConfig,
     checker: &dyn PlaceholderChecker,
+) -> Result<EffectiveConfig, ExpectedError> {
+    validate_around(cfg, checker, LivePorts::default())
+}
+
+/// [`validate_with_checks`] for a config that may replace one in force, whose
+/// services keep their private ports.
+pub(crate) fn validate_around(
+    cfg: &RawConfig,
+    checker: &dyn PlaceholderChecker,
+    live: LivePorts,
 ) -> Result<EffectiveConfig, ExpectedError> {
     let data_dir = cfg.daemon.data_dir.clone().unwrap_or_else(|| {
         std::env::var("XDG_DATA_HOME")
@@ -85,7 +95,7 @@ pub fn validate_with_checks(
 
     let private_port_range =
         PrivatePortRange::from_config(cfg.daemon.private_port_start, cfg.daemon.private_port_end)?;
-    let mut private_ports = PrivatePortAllocator::new(private_port_range);
+    let mut private_ports = PrivatePortAllocator::new(private_port_range, &cfg.services, live);
     let daemon_llama_server = cfg.daemon.llama_server.clone();
     let device_reserves = Arc::new(resolve_device_reserves(&cfg.devices)?);
 

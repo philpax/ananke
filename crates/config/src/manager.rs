@@ -14,7 +14,9 @@ use sha2::{Digest, Sha256};
 use smol_str::SmolStr;
 use tracing::{info, warn};
 
-use crate::{EffectiveConfig, Migration, load_config_with_fs};
+use crate::{
+    EffectiveConfig, Migration, load_config_with_fs, reload_config_with_fs, validate::LivePorts,
+};
 
 /// Base64-encoded SHA-256 of the raw TOML bytes. Callers treat it as opaque.
 pub type ConfigHash = String;
@@ -27,8 +29,55 @@ pub struct ConfigManager {
     events: EventBus,
     _watcher: RwLock<Option<notify::RecommendedWatcher>>,
     renames: Mutex<Renames>,
+    /// See [`Self::hold_port`].
+    running_ports: RunningPorts,
+    /// Held from before a new config is checked until it is in force, so that
+    /// what comes into force is what was checked, against the config that it
+    /// replaces.
+    reloading: Mutex<()>,
     fs: Arc<dyn ananke_fs::Fs>,
 }
+
+/// The private port of each live child, with the service that it belongs to.
+/// No port is in it twice.
+type RunningPorts = Arc<Mutex<Vec<(u16, SmolStr)>>>;
+
+/// Keeps a private port for one child of a service until it is dropped.
+pub struct PortHold {
+    ports: RunningPorts,
+    port: u16,
+}
+
+impl PortHold {
+    /// The port that is held.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+impl Drop for PortHold {
+    fn drop(&mut self) {
+        self.ports.lock().retain(|(port, _)| *port != self.port);
+    }
+}
+
+/// A child cannot have a private port, because another one is still on it.
+#[derive(Debug)]
+pub struct PortInUse {
+    /// The port that was asked for.
+    pub port: u16,
+    /// The service whose child is on it.
+    pub service: SmolStr,
+}
+
+impl std::fmt::Display for PortInUse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { port, service } = self;
+        write!(f, "private port {port} is in use by service {service}")
+    }
+}
+
+impl std::error::Error for PortInUse {}
 
 /// The renames that `migrate_from` fields declare.
 #[derive(Default)]
@@ -104,6 +153,8 @@ impl ConfigManager {
                 declared: migrations.clone(),
                 pending: migrations,
             }),
+            running_ports: RunningPorts::default(),
+            reloading: Mutex::new(()),
             fs,
         });
         this.spawn_watcher();
@@ -121,6 +172,8 @@ impl ConfigManager {
             events,
             _watcher: RwLock::new(None),
             renames: Mutex::default(),
+            running_ports: RunningPorts::default(),
+            reloading: Mutex::new(()),
             fs: Arc::new(ananke_fs::InMemoryFs::new()),
         })
     }
@@ -167,6 +220,46 @@ impl ConfigManager {
         validate_toml(self.fs.as_ref(), &self.path, toml)
     }
 
+    /// Claim `port` for a child of `service` that is about to be launched, until
+    /// the returned hold is dropped.
+    ///
+    /// Nothing may be launched without it. The config alone does not keep two
+    /// children off one port: it can change while they run, and several
+    /// services can fix the same one. A second child would be probed, and its
+    /// requests answered, by the first.
+    pub fn hold_port(&self, service: SmolStr, port: u16) -> Result<PortHold, PortInUse> {
+        let mut running = self.running_ports.lock();
+        if let Some(in_use) = find_holder(&running, port) {
+            return Err(in_use);
+        }
+        running.push((port, service));
+        Ok(PortHold {
+            ports: self.running_ports.clone(),
+            port,
+        })
+    }
+
+    /// What [`Self::hold_port`] would fail with now, for a start that has yet to
+    /// make room for itself.
+    pub fn port_in_use(&self, port: u16) -> Option<PortInUse> {
+        find_holder(&self.running_ports.lock(), port)
+    }
+
+    /// The private port that the child of `service` was launched on, if it has
+    /// one. The config may have another by now, for the next start. Do not
+    /// forward a request there instead: another service's child can be on it.
+    pub fn child_port(&self, service: &str) -> Option<u16> {
+        let running = self.running_ports.lock();
+        // The latest, if a removed service is back before its old child is gone.
+        let child = running.iter().rev().find(|(_, holder)| holder == service)?;
+        Some(child.0)
+    }
+
+    fn live_ports(&self) -> LivePorts {
+        let running = self.running_ports.lock();
+        LivePorts::new(&self.effective(), running.iter().map(|(port, _)| *port))
+    }
+
     /// Take the renames that the config has brought about since the last call:
     /// all that it declares at first, and then those of each reload. After
     /// reading [`Self::effective`], this returns the renames of every service
@@ -188,6 +281,7 @@ impl ConfigManager {
         new_toml: String,
         if_match: ConfigHash,
     ) -> Result<(), ApplyError> {
+        let _reloading = self.reloading.lock();
         {
             let (current_raw, current_hash) = self.raw();
             if current_hash != if_match {
@@ -200,14 +294,17 @@ impl ConfigManager {
             }
         }
 
-        validate_toml(self.fs.as_ref(), &self.path, &new_toml).map_err(ApplyError::Invalid)?;
+        let loaded = self
+            .load(&new_toml)
+            .map_err(|e| ApplyError::Invalid(validation_errors(&e)))?;
         persist_atomically(self.fs.as_ref(), &self.path, &new_toml)
             .map_err(ApplyError::PersistFailed)?;
-        self.reload_from_disk();
+        self.install(new_toml, loaded);
         Ok(())
     }
 
     fn reload_from_disk(self: &Arc<Self>) {
+        let _reloading = self.reloading.lock();
         let raw = match self.fs.read_to_string(&self.path) {
             Ok(s) => s,
             Err(e) => {
@@ -222,14 +319,20 @@ impl ConfigManager {
                 return;
             }
         }
-        let (effective, migrations) = match load_config_with_fs(&self.path, self.fs.as_ref(), &raw)
-        {
-            Ok(v) => v,
-            Err(e) => {
-                warn!(error = %e, "config reload: validate failed; keeping live config");
-                return;
-            }
-        };
+        match self.load(&raw) {
+            Ok(loaded) => self.install(raw, loaded),
+            Err(e) => warn!(error = %e, "config reload: validate failed; keeping live config"),
+        }
+    }
+
+    /// Load `raw` as the config that comes after the one in force.
+    fn load(&self, raw: &str) -> Result<(EffectiveConfig, Vec<Migration>), ExpectedError> {
+        reload_config_with_fs(&self.path, self.fs.as_ref(), raw, self.live_ports())
+    }
+
+    /// Put a config in force that [`Self::load`] made of `raw`. The caller holds
+    /// `reloading` for both.
+    fn install(&self, raw: String, (effective, migrations): (EffectiveConfig, Vec<Migration>)) {
         let previous = self.effective.load_full();
         let changed = diff_services(&previous, &effective);
         *self.raw.write() = raw;
@@ -376,6 +479,14 @@ impl Declared<'_> {
     }
 }
 
+fn find_holder(running: &[(u16, SmolStr)], port: u16) -> Option<PortInUse> {
+    let (_, service) = running.iter().find(|(held, _)| *held == port)?;
+    Some(PortInUse {
+        port,
+        service: service.clone(),
+    })
+}
+
 fn hash_of(s: &str) -> ConfigHash {
     let digest = Sha256::digest(s.as_bytes());
     B64.encode(digest)
@@ -415,12 +526,16 @@ fn validate_toml(
     // directly so we don't need a sibling tempfile.
     match load_config_with_fs(path, fs, content) {
         Ok(_) => Ok(()),
-        Err(e) => Err(vec![ValidationError {
-            line: 0,
-            column: 0,
-            message: e.to_string(),
-        }]),
+        Err(e) => Err(validation_errors(&e)),
     }
+}
+
+fn validation_errors(e: &ExpectedError) -> Vec<ValidationError> {
+    vec![ValidationError {
+        line: 0,
+        column: 0,
+        message: e.to_string(),
+    }]
 }
 
 fn diff_services(old: &EffectiveConfig, new: &EffectiveConfig) -> Vec<smol_str::SmolStr> {

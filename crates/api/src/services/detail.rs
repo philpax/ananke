@@ -32,7 +32,8 @@ pub struct ServiceDetail {
     pub priority: u8,
     /// Public port.
     pub port: u16,
-    /// Private (upstream) port.
+    /// Private (upstream) port: the one the running child was launched on, or
+    /// without a child the one for the next start.
     pub private_port: u16,
     /// Template name, e.g. `"llamacpp"` or `"command"`.
     pub template: String,
@@ -208,8 +209,8 @@ pub struct CommandDetail {
     /// The command run to stop the workload, when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shutdown_command: Option<Vec<String>>,
-    /// `true` when the config fixes the private port; `false` when it comes
-    /// from the daemon's pool.
+    /// `true` when the config fixes `private_port`; `false` when it comes from
+    /// the daemon's pool.
     pub private_port_fixed: bool,
     /// The working directory the command runs in, when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -18,8 +18,8 @@ pub use errors::ApiErrorCode;
 use hyper::Response;
 pub use inflight::{InflightCounter, InflightGuard};
 pub use metrics::{ErasedRecorder, MetricsBody, NoRecorder, RecorderFactory, no_recorder_factory};
-pub use request::error_response;
 pub(crate) use request::handle;
+pub use request::{UpstreamPort, error_response};
 pub use serve::{ProxyMetrics, WebSocketLifecycle, serve, serve_with_activity};
 pub(crate) use upgrade::handle_upgrade;
 

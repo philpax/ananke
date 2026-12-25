@@ -41,8 +41,8 @@ llama_server = "/opt/llama-build/llama-server" # Default binary for every llama-
 | `shutdown_timeout` | duration string | `120s` | Max time to wait for services to drain on daemon shutdown. |
 | `allow_external_management` | bool | `false` | Must be `true` when `management_listen` is non-loopback. The management API is unauthenticated, so only set this on a trusted network. |
 | `allow_external_services` | bool | `false` | Bind per-service reverse proxies on `0.0.0.0` instead of `127.0.0.1`. Controls only the per-service proxies, not the OpenAI multiplexer (which honours `openai_api.listen`). |
-| `private_port_start` | u16 | `40000` | Inclusive lower bound of the loopback port range handed to llama-server children for their private listener. |
-| `private_port_end` | u16 | `59999` | Inclusive upper bound of the private-listener port range. Override when another process occupies the default window. |
+| `private_port_start` | u16 | `40000` | Inclusive lower bound of the loopback port range handed to llama-server children for their private listener. Services get their ports in config order at boot, and each then keeps its own across reloads. |
+| `private_port_end` | u16 | `59999` | Inclusive upper bound of the private-listener port range. Override when another process occupies the default window. After a reload that changes the range, a service whose port is outside it gets another at its next start. |
 | `llama_server` | path | `llama-server` (from `$PATH`) | Default llama-server executable for every llama-cpp service. Overridable per-service. |
 
 ## OpenAI API Settings
@@ -766,7 +766,7 @@ ananke ensures the upstream container is started (cold-starting it on first requ
 | `command` | array of string | *required* | argv to execute. Accepts placeholders (see below). |
 | `workdir` | path | none | Working directory for the spawned process. |
 | `allocation` | table | none | Memory reservation (see [Resource Allocation](#resource-allocation)). Required for command services. |
-| `private_port` | u16 | auto-assigned | Upstream port ananke's reverse proxy should forward to. When absent, ananke picks one from the daemon's private-port pool and substitutes it into `command`/`env` via the `${port}` placeholder. Set explicitly when the external service binds a fixed port (e.g. a docker container exposing 18188 on the host). |
+| `private_port` | u16 | auto-assigned | Upstream port ananke's reverse proxy should forward to. When absent, ananke picks one from the daemon's private-port pool and substitutes it into `command`/`env` via the `${port}` placeholder. Set explicitly when the external service binds a fixed port (e.g. a docker container exposing 18188 on the host). If ananke has assigned the port to another service, that one moves to a free port. Several services can set the same port, but only one of them can run at a time: a start fails while another service is still on the port. A running service takes a changed port at its next start. |
 | `shutdown_command` | array of string | none | Optional argv run at drain time after SIGTERM-then-SIGKILL completes. Useful for external services that don't stop via signal - e.g. a docker-run wrapper where SIGTERM reaches the host shell but the container needs an explicit `docker stop`. Accepts the same placeholder substitutions as `command`. Rejected alongside `[service.container]`, whose runtime does its own cleanup. |
 | `openai_proxy` | table | none | Opt the service into the OpenAI-compatible multiplexer (see [OpenAI Proxy](#openai-proxy)). |
 | `container` | table | none | Run the service in a container (see [Container Workloads](#container-workloads)). |

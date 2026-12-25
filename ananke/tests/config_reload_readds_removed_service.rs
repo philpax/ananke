@@ -51,7 +51,7 @@ async fn removed_then_readded_service_serves_on_its_port() {
     let alpha = h.state.config.effective().services[0].clone();
 
     let mut beta = minimal_llama_service("beta", common::free_port());
-    beta.private_port = alpha.private_port;
+    beta.private_port = h.echo_port;
     let port = beta.port;
     // A fresh connection per request, so a kept-alive connection to an old
     // listener cannot answer for a new one.
@@ -117,7 +117,7 @@ async fn renamed_service_takes_over_the_port() {
     let h = build_harness(vec![minimal_llama_service("keep", 0)]).await;
     let keep = h.state.config.effective().services[0].clone();
     let mut zeta = minimal_llama_service("zeta", common::free_port());
-    zeta.private_port = keep.private_port;
+    zeta.private_port = h.echo_port;
     let mut alpha = zeta.clone();
     alpha.name = "alpha".into();
     let port = zeta.port;
@@ -153,7 +153,7 @@ async fn renamed_service_takes_over_the_port() {
 /// its whole 10 s `stop_grace`.
 async fn add_slow_to_stop(h: &common::TestHarness, name: &str) -> ServiceConfig {
     let mut svc = minimal_llama_service(name, common::free_port());
-    svc.private_port = h.echo_port;
+    svc.private_port = h.new_echo_port();
     let mut services = h.state.config.effective().services.clone();
     services.push(svc.clone());
     reload(h, services, &[name]);
@@ -315,7 +315,7 @@ async fn removing_a_service_closes_its_idle_connections() {
     let h = build_harness(vec![minimal_llama_service("keep", 0)]).await;
     let keep = h.state.config.effective().services[0].clone();
     let mut beta = minimal_llama_service("beta", common::free_port());
-    beta.private_port = keep.private_port;
+    beta.private_port = h.echo_port;
     let port = beta.port;
 
     reload(&h, vec![keep.clone(), beta], &["beta"]);

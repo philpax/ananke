@@ -133,7 +133,9 @@ pub(crate) fn placement_config(svc_cfg: &ServiceConfig) -> PlacementConfig {
 }
 
 /// A command service's settings that its launch command does not show.
-pub(crate) fn command_detail(svc_cfg: &ServiceConfig) -> Option<CommandDetail> {
+/// `private_port` is the one that the detail reports. After an edit, a running
+/// child can still have a port that the config does not fix.
+pub(crate) fn command_detail(svc_cfg: &ServiceConfig, private_port: u16) -> Option<CommandDetail> {
     let cmd = svc_cfg.command()?;
     Some(CommandDetail {
         upstream_model: cmd
@@ -141,7 +143,7 @@ pub(crate) fn command_detail(svc_cfg: &ServiceConfig) -> Option<CommandDetail> {
             .as_ref()
             .map(|p| p.upstream_model.to_string()),
         shutdown_command: cmd.shutdown_command.clone(),
-        private_port_fixed: cmd.private_port_override.is_some(),
+        private_port_fixed: cmd.private_port_override == Some(private_port),
         workdir: cmd
             .workdir
             .as_ref()
@@ -219,7 +221,7 @@ mod tests {
             }
         );
         assert_eq!(
-            command_detail(&svc),
+            command_detail(&svc, 9000),
             Some(CommandDetail {
                 upstream_model: Some("upstream".into()),
                 shutdown_command: Some(vec!["stop".into(), "now".into()]),
@@ -227,6 +229,7 @@ mod tests {
                 workdir: Some("/srv/comfy".into()),
             })
         );
+        assert!(command_detail(&svc, 40_000).is_some_and(|c| !c.private_port_fixed));
         assert_eq!(serving_config(&svc), None);
     }
 
@@ -240,12 +243,15 @@ mod tests {
                 reserve_bytes: 2048 * MIB
             }
         );
-        assert!(command_detail(&svc).is_some_and(|c| !c.private_port_fixed));
+        assert!(command_detail(&svc, 40_000).is_some_and(|c| !c.private_port_fixed));
     }
 
     #[test]
     fn llama_cpp_service_has_no_command_detail() {
-        assert_eq!(command_detail(&minimal_llama_cpp_service("demo")), None);
+        assert_eq!(
+            command_detail(&minimal_llama_cpp_service("demo"), 40_000),
+            None
+        );
     }
 
     #[test]

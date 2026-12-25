@@ -395,7 +395,7 @@ async fn unknown_service_errors_then_recovers_on_reload() {
     }
 
     let mut ghost = minimal_llama_service("ghost", 0);
-    ghost.private_port = alpha.private_port;
+    ghost.private_port = h.echo_port;
     let daemon = h.state.config.effective().daemon.clone();
     h.state.config.swap_effective_for_test(EffectiveConfig {
         daemon,
