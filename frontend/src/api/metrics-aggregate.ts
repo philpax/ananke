@@ -1,7 +1,12 @@
 // Shared metric bucket aggregation. Used by both the stats view
 // (MetricsView) and the per-service metrics section (ServiceDetailView).
 
-import type { MetricBucketResponse, ServiceRestartEntry } from "./client.ts";
+import type {
+  MetricBucketResponse,
+  ServiceFailureEntry,
+  ServiceRestartEntry,
+} from "./client.ts";
+import { isStartFailure } from "./failures.ts";
 
 export type AggregatedBucket = {
   ts: number;
@@ -109,13 +114,16 @@ export function groupByService(
     );
 }
 
-// One time grid for the errors-and-restarts card: epoch-aligned buckets
-// (matching the backend's `(timestamp_ms / bucket) * bucket` grid) with
-// error counts mapped from the aggregated metric buckets and restart
-// events binned onto the same grid. Both series are zero-filled across
-// the window so the lines sit on the axis between incidents.
-export function toErrorsRestartsData(
+// One time grid for the errors card: epoch-aligned buckets (matching the
+// backend's `(timestamp_ms / bucket) * bucket` grid) with error counts mapped
+// from the aggregated metric buckets, and failed starts and restarts binned
+// onto the same grid. Every series is zero-filled across the window so the
+// lines sit on the axis between incidents. A crash is not a failed start and
+// has no line here. It need not show as an error either: a response that was
+// cut short while streaming is recorded with the 200 already sent.
+export function toErrorsData(
   buckets: readonly AggregatedBucket[],
+  failures: readonly ServiceFailureEntry[],
   restarts: readonly ServiceRestartEntry[],
   sinceMs: number,
   endMs: number,
@@ -128,10 +136,12 @@ export function toErrorsRestartsData(
   );
   const ts: number[] = [];
   const errors: number[] = [];
+  const failedStarts: number[] = [];
   const restartCounts: number[] = [];
   for (let i = 0; i < binCount; i++) {
     ts.push(Math.floor((firstBucketMs + i * bucketWidthMs) / 1000));
     errors.push(0);
+    failedStarts.push(0);
     restartCounts.push(0);
   }
   const binOf = (ms: number) =>
@@ -140,9 +150,14 @@ export function toErrorsRestartsData(
     const i = binOf(b.ts * 1000);
     if (i >= 0 && i < binCount) errors[i] = (errors[i] ?? 0) + b.errorCount;
   }
+  for (const f of failures) {
+    if (!isStartFailure(f.kind)) continue;
+    const i = binOf(f.at_ms);
+    if (i >= 0 && i < binCount) failedStarts[i] = (failedStarts[i] ?? 0) + 1;
+  }
   for (const r of restarts) {
     const i = binOf(r.at_ms);
     if (i >= 0 && i < binCount) restartCounts[i] = (restartCounts[i] ?? 0) + 1;
   }
-  return [ts, errors, restartCounts];
+  return [ts, errors, failedStarts, restartCounts];
 }

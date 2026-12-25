@@ -45,12 +45,17 @@ export function formatTimestamp(ms: number): string {
   return new Date(ms).toLocaleString();
 }
 
-export function relativeTime(ms: number): string {
-  const diff = Date.now() - ms;
-  if (diff < 60_000) return `${Math.floor(diff / 1000)}s ago`;
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
-  return `${Math.floor(diff / 86_400_000)}d ago`;
+/// How long ago `ms` was. Hand in a `now` that ticks, such as
+/// `useSteppedNow`'s, for an age that is on show for long: without one, the
+/// React Compiler sees nothing that changes and keeps the first answer.
+export function relativeTime(ms: number, now = Date.now()): string {
+  // Whole seconds on both sides, because a ticking clock has no others. It is
+  // also a moment behind what has only just happened.
+  const age = Math.max(0, Math.floor(now / 1000) - Math.floor(ms / 1000));
+  if (age < 60) return `${age}s ago`;
+  if (age < 3_600) return `${Math.floor(age / 60)}m ago`;
+  if (age < 86_400) return `${Math.floor(age / 3_600)}h ago`;
+  return `${Math.floor(age / 86_400)}d ago`;
 }
 
 export function formatTokenRate(tokensPerSecond: number): string {

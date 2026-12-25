@@ -1,8 +1,10 @@
-//! `GET /api/metrics` and `GET /api/devices/samples` handlers.
+//! `GET /api/metrics`, `GET /api/restarts`, `GET /api/failures`, and
+//! `GET /api/devices/samples` handlers.
 
 use ananke_api::{
     devices::samples::{DeviceSampleResponse, DeviceSamplesResponse},
     metrics::{
+        failures::{FailuresResponse, ServiceFailureEntry},
         get::{MetricBucketResponse, MetricsResponse},
         restarts::{RestartsResponse, ServiceRestartEntry},
     },
@@ -187,6 +189,77 @@ pub async fn get_restarts(
 }
 
 #[derive(Debug, Deserialize)]
+pub struct FailuresQuery {
+    pub service: Option<String>,
+    pub since: Option<i64>,
+    pub until: Option<i64>,
+}
+
+#[utoipa::path(
+    summary = "Get service failures",
+    get,
+    path = "/api/failures",
+    params(
+        ("service" = Option<String>, Query, description = "Filter to one service name"),
+        ("since" = Option<i64>, Query, description = "Earliest at_ms, inclusive (default: 1h ago)"),
+        ("until" = Option<i64>, Query, description = "Latest at_ms, inclusive (default: now)"),
+    ),
+    responses((status = 200, body = FailuresResponse), (status = 500, body = ApiError, description = "query_failed"))
+)]
+pub async fn get_failures(
+    State(state): State<AppState>,
+    Query(q): Query<FailuresQuery>,
+) -> Response {
+    let now = ananke_time::now_unix_ms();
+    let until = q.until.unwrap_or(now);
+    let since = q.since.unwrap_or(now - 3_600_000);
+
+    let service_id = match &q.service {
+        None => None,
+        Some(name) => match state.db.resolve_service_id(name).await {
+            Ok(Some(id)) => Some(id),
+            // An unknown service name matches nothing rather than everything.
+            Ok(None) => {
+                let resp = FailuresResponse { failures: vec![] };
+                return (StatusCode::OK, Json(resp)).into_response();
+            }
+            Err(e) => {
+                return ApiErrorCode::QueryFailed {
+                    reason: e.to_string(),
+                }
+                .into_response();
+            }
+        },
+    };
+
+    match state
+        .db
+        .query_service_failures(service_id, since, until)
+        .await
+    {
+        Ok(rows) => {
+            let resp = FailuresResponse {
+                failures: rows
+                    .into_iter()
+                    .map(|(service, f)| ServiceFailureEntry {
+                        service,
+                        at_ms: f.at_ms,
+                        kind: f.kind,
+                        message: f.verdict(),
+                        run_id: f.run_id,
+                    })
+                    .collect(),
+            };
+            (StatusCode::OK, Json(resp)).into_response()
+        }
+        Err(e) => ApiErrorCode::QueryFailed {
+            reason: e.to_string(),
+        }
+        .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
 pub struct DeviceSamplesQuery {
     pub device: Option<String>,
     pub since: Option<i64>,
@@ -243,6 +316,7 @@ pub fn register(router: Router, state: AppState) -> Router {
     let mgmt: Router = Router::new()
         .route("/api/metrics", get(get_metrics))
         .route("/api/restarts", get(get_restarts))
+        .route("/api/failures", get(get_failures))
         .route("/api/devices/samples", get(get_device_samples))
         .with_state(state);
     router.merge(mgmt)

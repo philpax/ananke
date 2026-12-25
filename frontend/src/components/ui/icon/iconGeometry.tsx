@@ -39,7 +39,8 @@ export type IconName =
   | "moon"
   | "eye"
   | "scatter"
-  | "unlisted";
+  | "unlisted"
+  | "alert";
 
 export type IconGeometry = {
   readonly shape: ReactNode;
@@ -243,6 +244,17 @@ export const ICON_GEOMETRY: Readonly<Record<IconName, IconGeometry>> = {
       <>
         <path d="M3 6h18M3 12h9M3 18h9" />
         <path d="M16 13l5 5M21 13l-5 5" />
+      </>
+    ),
+  },
+  alert: {
+    strokeWidth: STROKE,
+    strokeLinejoin: "round",
+    shape: (
+      <>
+        <path d="M12 3.5 21.5 20h-19z" />
+        <path d="M12 10v4.5" strokeLinecap="round" />
+        <circle cx="12" cy="17.2" r="0.9" fill="currentColor" stroke="none" />
       </>
     ),
   },

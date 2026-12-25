@@ -1,7 +1,9 @@
-// One service's detail pane: the header, its configuration and placement
-// panels, and its activity over the shared time range (history, recent
-// events, and logs). The pane is its own scroller and container, so the
-// panels go two-up by the pane's width rather than the window's.
+// One service's detail pane: the header, what is wrong if something is, its
+// configuration and placement panels, and its activity over the shared time
+// range (history, recent events, and logs). Failures that the service has
+// recovered from are history, and sit with it rather than leading the pane.
+// The pane is its own scroller and container, so the panels go two-up by the
+// pane's width rather than the window's.
 
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,8 +24,11 @@ import { ModelPanel } from "./ModelPanel.tsx";
 import { PlacementPanel } from "./PlacementPanel.tsx";
 import { RuntimeStatePanel } from "./RuntimeStatePanel.tsx";
 import { ServingPanel } from "./ServingPanel.tsx";
+import { LastError } from "./history/LastError.tsx";
+import { RecentProblems } from "./history/RecentProblems.tsx";
 import { ServiceEvents } from "./history/ServiceEvents.tsx";
 import { ServiceHistory } from "./history/ServiceHistory.tsx";
+import { hasProblem } from "./history/problems.ts";
 
 export function ServiceDetail({
   name,
@@ -38,14 +43,18 @@ export function ServiceDetail({
   const [range, setRange] = useTimeRange();
   const resolved = useResolvedRange(range);
   const d = detail.data;
+  const failing = d !== undefined && hasProblem(d);
   const header: HeaderService | undefined = d
     ? { ...d, has_mmproj: d.model_info?.has_mmproj }
     : summary;
 
   return (
+    // `relative` keeps the panels' visually hidden text, which is positioned
+    // absolutely, inside this scroller. Without it, text below the fold makes
+    // the page itself scroll into blank space.
     <section
       aria-labelledby={titleId}
-      className="@container/detail h-full min-h-0 overflow-y-auto bg-canvas"
+      className="@container/detail relative h-full min-h-0 overflow-y-auto bg-canvas"
     >
       {header ? (
         <DetailHeader service={header} titleId={titleId} />
@@ -66,6 +75,12 @@ export function ServiceDetail({
             }
           />
         )}
+        {/* Always there, because a live region only announces what changes
+            in it, and laid out as if it were not. */}
+        <div aria-live="polite" className="contents">
+          {failing && <LastError detail={d} />}
+        </div>
+        {failing && <RecentProblems detail={d} />}
         {d && (
           <div className="grid grid-cols-1 gap-4 @min-detail-2col/detail:grid-cols-2">
             <PlacementPanel detail={d} />
@@ -91,6 +106,7 @@ export function ServiceDetail({
             onRangeChange={setRange}
           />
         )}
+        {d && !failing && <RecentProblems detail={d} />}
         <ServiceEvents name={name} resolved={resolved} />
         <Panel heading={t("serviceDetail.logs")} padding="none">
           <LogsViewer name={name} range={range} />

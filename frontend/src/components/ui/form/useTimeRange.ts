@@ -54,15 +54,35 @@ export function useResolvedRange(
   };
 }
 
-/// Wall-clock time floored to `stepMs`, re-read every step while `active`.
+/// Where the charts of a range end, given the events drawn in them. A rolling
+/// range's `end` is the time of the last step, so an event since then is later
+/// than it, and still belongs. The clocks of the daemon and the browser can
+/// differ, so no event moves the end by more than a step.
+export function endWith(
+  { until, end }: ResolvedRange,
+  events: readonly { readonly at_ms: number }[],
+): number {
+  if (until !== undefined) return end;
+  const newest = Math.max(end, ...events.map((e) => e.at_ms + 1));
+  return Math.min(newest, end + DEFAULT_STEP_MS);
+}
+
+/// Wall-clock time floored to `stepMs`, re-read at each step while `active`.
+///
+/// The timer aims at the step itself. An interval would run from when the
+/// component mounted, and could leave the time almost two steps behind.
 export function useSteppedNow(stepMs: number, active = true): number {
   const [now, setNow] = useState(() => floorTo(Date.now(), stepMs));
   useEffect(() => {
     if (!active) return;
-    const tick = () => setNow(floorTo(Date.now(), stepMs));
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const at = Date.now();
+      setNow(floorTo(at, stepMs));
+      timer = setTimeout(tick, stepMs - (at % stepMs));
+    };
     tick();
-    const id = setInterval(tick, stepMs);
-    return () => clearInterval(id);
+    return () => clearTimeout(timer);
   }, [stepMs, active]);
   return now;
 }

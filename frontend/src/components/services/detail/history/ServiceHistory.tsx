@@ -3,17 +3,18 @@
 
 import { useTranslation } from "react-i18next";
 
-import { useMetrics, useRestarts } from "../../../../api/hooks.ts";
+import { useFailures, useMetrics, useRestarts } from "../../../../api/hooks.ts";
 import {
   aggregateBuckets,
-  toErrorsRestartsData,
+  toErrorsData,
 } from "../../../../api/metrics-aggregate.ts";
 import { bucketMsOf } from "../../../../util.ts";
+import { errorsSeries } from "../../../metrics/errorsSeries.ts";
 import { Chart, type ChartSeries } from "../../../ui/chart/Chart.tsx";
 import { Stat } from "../../../ui/data/Stat.tsx";
 import { TimeRangeSelect } from "../../../ui/form/TimeRangeSelect.tsx";
 import { rangeLabel, type TimeRange } from "../../../ui/form/timeRange.ts";
-import type { ResolvedRange } from "../../../ui/form/useTimeRange.ts";
+import { endWith, type ResolvedRange } from "../../../ui/form/useTimeRange.ts";
 import { Panel } from "../../../ui/layout/Panel.tsx";
 import { summariseBuckets } from "./historySummary.ts";
 
@@ -29,9 +30,14 @@ export function ServiceHistory({
   readonly onRangeChange: (range: TimeRange) => void;
 }) {
   const { t } = useTranslation();
-  const { since, until, end, bucket } = resolved;
+  const { since, until, bucket } = resolved;
   const metrics = useMetrics({ service: name, since, until, bucket });
-  const restarts = useRestarts(name, since, until ?? end);
+  const failures = useFailures(name, since, until);
+  const restarts = useRestarts(name, since, until);
+  const end = endWith(resolved, [
+    ...(failures.data ?? []),
+    ...(restarts.data ?? []),
+  ]);
   const buckets = aggregateBuckets(metrics.data?.buckets ?? []);
   const summary = summariseBuckets(buckets);
   const xMin = since / 1000;
@@ -171,23 +177,21 @@ export function ServiceHistory({
             series={tpsSeries}
           />
         </Panel>
-        {/* The error storm and the watchdog firing it provokes belong on
-            the same axis. */}
-        <Panel heading={t("stats.errorsRestarts")}>
+        {/* The failed start, the error storm after it, and the watchdog
+            firing a storm provokes belong on the same axis. */}
+        <Panel heading={t("stats.errorsChart")}>
           <Chart
             xMin={xMin}
             xMax={xMax}
-            data={toErrorsRestartsData(
+            data={toErrorsData(
               buckets,
+              failures.data ?? [],
               restarts.data ?? [],
               since,
               end,
               bucketMsOf(bucket),
             )}
-            series={[
-              { label: t("stats.errors"), color: "danger", fill: true },
-              { label: t("stats.restarts"), color: "warn", fill: true },
-            ]}
+            series={errorsSeries(t)}
           />
         </Panel>
       </div>

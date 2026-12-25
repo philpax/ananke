@@ -80,6 +80,35 @@ impl Database {
             .map_err(|e| self.db_err(e))
     }
 
+    /// The failures within a time window, oldest first, each with the name of
+    /// its service. `service_id` narrows them to one. A removed service's are
+    /// included.
+    pub async fn query_service_failures(
+        &self,
+        service_id: Option<i64>,
+        since_ms: i64,
+        until_ms: i64,
+    ) -> Result<Vec<(String, ServiceFailure)>, ExpectedError> {
+        // `from_row` reads by position, so the name comes after its columns.
+        let sql = format!(
+            "SELECT {},
+                    (SELECT name FROM services s WHERE s.service_id = f.service_id) AS service
+             FROM service_failures f
+             WHERE at_ms >= ?1 AND at_ms <= ?2 AND (?3 IS NULL OR service_id = ?3)
+             ORDER BY at_ms ASC, failure_id ASC",
+            ServiceFailure::COLUMNS
+        );
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(&sql).map_err(|e| self.db_err(e))?;
+        let rows = stmt
+            .query_map(params![since_ms, until_ms, service_id], |row| {
+                Ok((row.get("service")?, ServiceFailure::from_row(row)?))
+            })
+            .map_err(|e| self.db_err(e))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| self.db_err(e))
+    }
+
     /// The newest failures of a service, most recent first.
     pub async fn recent_service_failures(
         &self,
@@ -150,6 +179,26 @@ mod tests {
 
         db.insert_service_failure(&failure(a, 4)).await.unwrap();
         assert_eq!(unresolved_at(&db, a).await, Some(4));
+    }
+
+    #[tokio::test]
+    async fn a_window_holds_both_its_ends_and_can_name_one_service() {
+        let db = Database::open_in_memory().await.unwrap();
+        let a = db.upsert_service("a", 0).await.unwrap();
+        let b = db.upsert_service("b", 0).await.unwrap();
+        for (id, at) in [(a, 5), (a, 1), (b, 3), (a, 2), (b, 4)] {
+            db.insert_service_failure(&failure(id, at)).await.unwrap();
+        }
+        let found = async |service_id| {
+            let rows = db.query_service_failures(service_id, 2, 4).await.unwrap();
+            rows.into_iter()
+                .map(|(service, f)| (service, f.at_ms))
+                .collect::<Vec<_>>()
+        };
+
+        let of = |service: &str, at_ms: i64| (service.to_string(), at_ms);
+        assert_eq!(found(None).await, [of("a", 2), of("b", 3), of("b", 4)]);
+        assert_eq!(found(Some(a)).await, [of("a", 2)]);
     }
 
     #[tokio::test]

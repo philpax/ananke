@@ -156,6 +156,13 @@ pub const MIGRATIONS: &[Migration] = &[
         digest: "c589c55c2e090e661bff663e7d45d2b5b1733769104cfda467bc6f6faaea38e5",
         sql: include_str!("migrations/0018_rejected_requests.sql"),
     },
+    Migration {
+        version: 19,
+        name: "service_failures_at",
+        source_path: "migrations/0019_service_failures_at.sql",
+        digest: "ac9c56426ce1df6d9f5c2bcb7af2fe9972e880bbe1add860bf23cb2c106c4528",
+        sql: include_str!("migrations/0019_service_failures_at.sql"),
+    },
 ];
 
 fn validate_integrity(conn: &Connection) -> Result<(), rusqlite::Error> {
@@ -175,7 +182,7 @@ fn validate_integrity(conn: &Connection) -> Result<(), rusqlite::Error> {
 /// Migrations above the target are retained, never downgraded, and remain part
 /// of the validated history.
 pub fn apply_pending(conn: &mut Connection, now_ms: i64) -> Result<Vec<u32>, rusqlite::Error> {
-    apply_pending_to(conn, now_ms, 18)
+    apply_pending_to(conn, now_ms, 19)
 }
 
 pub fn apply_pending_to(

@@ -555,7 +555,7 @@ Two kinds of service can fail again and again without being disabled:
 
 A start that has reached its health timeout has 10 more seconds. If the health check passes in that time, the service is kept. If the process exits, the failure is reported by how it exited, which says more than the timeout does.
 
-The reason for a failure is in the service detail, in the web UI's events, in `anankectl show`, and at the end of the run's own log, on the `daemon` stream: `anankectl logs <service>` shows it right after the last line the process wrote. A crash while the service is running is reported in the same places, but does not count as a failed start.
+The reason for a failure leads the service's page in the web UI until the service is healthy again. It is also in the web UI's events, in the service detail of the API, in `anankectl show`, and at the end of the run's own log, on the `daemon` stream: `anankectl logs <service>` shows it right after the last line the process wrote. A crash while the service is running is reported in the same places, but does not count as a failed start.
 
 A client whose request could not be served is told how the start ended, such as the exit code. It is not told what the process wrote, which can hold a secret or part of someone else's prompt.
 

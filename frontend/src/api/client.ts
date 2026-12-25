@@ -13,8 +13,12 @@ export type ServiceStateKind = Schemas["ServiceStateKind"];
 export type DisableReason = Schemas["DisableReason"];
 export type ContainerDetail = Schemas["ContainerDetail"];
 export type RestartEvent = Schemas["RestartEvent"];
+export type FailureEvent = Schemas["FailureEvent"];
+export type FailureKind = Schemas["FailureKind"];
 export type RestartsResponse = Schemas["RestartsResponse"];
 export type ServiceRestartEntry = Schemas["ServiceRestartEntry"];
+export type FailuresResponse = Schemas["FailuresResponse"];
+export type ServiceFailureEntry = Schemas["ServiceFailureEntry"];
 export type LaunchCommand = Schemas["LaunchCommand"];
 export type LaunchCommandResponse = Schemas["LaunchCommandResponse"];
 export type ModelInfo = Schemas["ModelInfo"];
@@ -198,6 +202,14 @@ export const api = {
     if (until !== undefined) params.set("until", String(until));
     const qs = params.toString();
     return getJson<RestartsResponse>(`/api/restarts${qs ? `?${qs}` : ""}`);
+  },
+  getFailures: (service?: string, since?: number, until?: number) => {
+    const params = new URLSearchParams();
+    if (service !== undefined) params.set("service", service);
+    if (since !== undefined) params.set("since", String(since));
+    if (until !== undefined) params.set("until", String(until));
+    const qs = params.toString();
+    return getJson<FailuresResponse>(`/api/failures${qs ? `?${qs}` : ""}`);
   },
   getDeviceSamples: (device?: string, since?: number, until?: number) => {
     const params = new URLSearchParams();

@@ -22,15 +22,23 @@ use ananke::{
     },
 };
 use ananke_api::{
-    events::Event, internal::log_line::LogLine, services::detail::ServiceDetail,
-    shared::FailureKind,
+    events::Event,
+    internal::log_line::LogLine,
+    metrics::FailuresResponse,
+    services::detail::ServiceDetail,
+    shared::{
+        FailureKind,
+        errors::{ApiError, ApiErrorCodeSlug},
+    },
 };
 use ananke_config::validate::test_fixtures::minimal_container_config;
+use ananke_db::models::ServiceFailure;
 use axum::{
-    body::{Body, to_bytes},
-    http::Request,
+    body::{Body, Bytes, to_bytes},
+    http::{Request, StatusCode},
 };
 use common::{TestHarness, build_harness, gpu, minimal_llama_service, set_model_path, wait_until};
+use serde::de::DeserializeOwned;
 use tokio::time::{Instant, sleep};
 use tower::util::ServiceExt;
 
@@ -54,16 +62,24 @@ async fn harness(svc: ServiceConfig) -> TestHarness {
 }
 
 async fn detail(h: &TestHarness) -> ServiceDetail {
-    let request = Request::builder()
-        .uri("/api/services/demo")
-        .body(Body::empty())
-        .unwrap();
+    get(h, "/api/services/demo").await
+}
+
+async fn get<T: DeserializeOwned>(h: &TestHarness, uri: &str) -> T {
+    serde_json::from_slice(&send(h, uri).await.1).unwrap()
+}
+
+async fn send(h: &TestHarness, uri: &str) -> (StatusCode, Bytes) {
+    let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
     let response = ananke::api::management::router(h.state.clone())
         .oneshot(request)
         .await
         .unwrap();
-    let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-    serde_json::from_slice(&body).unwrap()
+    let status = response.status();
+    (
+        status,
+        to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+    )
 }
 
 /// The `(kind, message)` of why the service is down.
@@ -743,6 +759,59 @@ async fn a_persistent_service_spaces_out_its_retries() {
 
     stop.send(true).unwrap();
     watcher.await.unwrap();
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn failures_can_be_listed_across_services() {
+    let h = build_harness(vec![
+        minimal_llama_service("demo", 0),
+        minimal_llama_service("other", 0),
+    ])
+    .await;
+    h.echo_state.unhealthy.store(true, Ordering::Relaxed);
+    assert!(request(&h.supervisors[0]).await.is_err());
+    let failed = detail(&h).await.last_error.unwrap();
+    let crash = ServiceFailure {
+        service_id: h
+            .state
+            .db
+            .resolve_service_id("other")
+            .await
+            .unwrap()
+            .unwrap(),
+        run_id: None,
+        at_ms: failed.at_ms - 1,
+        kind: FailureKind::Crashed,
+        message: "the process exited".into(),
+        consequence: Some("disabled".into()),
+    };
+    h.state.db.insert_service_failure(&crash).await.unwrap();
+
+    let listed = async |query: String| {
+        let body: FailuresResponse = get(&h, &format!("/api/failures{query}")).await;
+        body.failures
+            .into_iter()
+            .map(|f| (f.service, f.kind, f.message))
+            .collect::<Vec<_>>()
+    };
+    let demo = (
+        "demo".to_string(),
+        FailureKind::HealthTimeout,
+        failed.message.clone(),
+    );
+    let other = ("other".to_string(), FailureKind::Crashed, crash.verdict());
+    assert_eq!(listed(String::new()).await, [other.clone(), demo.clone()]);
+    assert_eq!(listed("?service=other".into()).await, [other]);
+    assert_eq!(listed(format!("?since={}", failed.at_ms)).await, [demo]);
+    assert_eq!(listed("?service=unknown".into()).await, []);
+
+    // Not being able to look is not the same as finding nothing.
+    h.state.db.break_services_for_test();
+    let (status, body) = send(&h, "/api/failures?service=demo").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let error: ApiError = serde_json::from_slice(&body).unwrap();
+    assert_eq!(error.error.code, ApiErrorCodeSlug::QueryFailed);
     h.cleanup().await;
 }
 

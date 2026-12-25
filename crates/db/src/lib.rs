@@ -176,6 +176,14 @@ impl Database {
         f(&conn)
     }
 
+    /// Take the `services` table away, so that every query about a service
+    /// fails from now on, as it would with a damaged database.
+    #[cfg(any(test, feature = "test-fakes"))]
+    pub fn break_services_for_test(&self) {
+        self.with_connection(|conn| conn.execute_batch("ALTER TABLE services RENAME TO lost"))
+            .unwrap_or_else(|e| panic!("renaming the services table: {e}"));
+    }
+
     fn db_err(&self, e: rusqlite::Error) -> ExpectedError {
         ExpectedError::database_open_failed(self.path.clone(), e.to_string())
     }
