@@ -2,10 +2,9 @@
 //! without an explicit model.
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
-use std::{collections::HashSet, io};
+use std::io;
 
 use ananke_api::{
-    openai::ModelsResponse,
     services::list::{ServiceSummary, ServicesResponse},
     shared::{DisableReason, ServiceStateKind},
 };
@@ -27,27 +26,17 @@ use crate::{
     output::{StateTone, state_label, state_rank, state_tone},
 };
 
-/// Fetch services, intersect with `/v1/models`, and let the user pick
+/// Fetch services, keep those that chat can reach, and let the user pick
 /// one interactively. Returns `Ok(Some(name))` on confirm, `Ok(None)`
 /// on user-cancel (Esc/Ctrl+C), and short-circuits when there's nothing
 /// meaningful to pick:
 ///   - no OpenAI-accessible services → usage error,
 ///   - exactly one OpenAI-accessible service → returns it without showing the UI.
-///
-/// `/v1/models` is the canonical "what can chat actually accept" list:
-/// the daemon filters it to services whose template speaks OpenAI and
-/// are currently enabled (`Idle` / `Starting` / `Running`). We still hit
-/// `/api/services` so the picker can show running/idle state per row.
 pub async fn pick_service(client: &ApiClient) -> Result<Option<String>, ApiClientError> {
     let resp: ServicesResponse = client.get_json("/api/services").await?;
-    let openai_url = openai_url_from(&client.endpoint, resp.openai_api_port)?;
-    let openai_models = fetch_openai_models(&openai_url).await?;
 
-    let mut candidates: Vec<ServiceSummary> = resp
-        .services
-        .into_iter()
-        .filter(|s| openai_models.contains(&s.name))
-        .collect();
+    let mut candidates: Vec<ServiceSummary> =
+        resp.services.into_iter().filter(is_chattable).collect();
 
     // Hot models first — running, then idle, then everything else.
     // Within a tier, sort by name so the order is stable across calls.
@@ -76,39 +65,14 @@ pub async fn pick_service(client: &ApiClient) -> Result<Option<String>, ApiClien
         .map_err(|e| ApiClientError::Usage(format!("picker panicked: {e}")))?
 }
 
-/// Derive the OpenAI-compatible base URL from the management endpoint
-/// by swapping the port. Mirrors the daemon's listener split.
-fn openai_url_from(mgmt: &reqwest::Url, port: u16) -> Result<reqwest::Url, ApiClientError> {
-    let mut openai = mgmt.clone();
-    openai
-        .set_port(Some(port))
-        .map_err(|_| ApiClientError::Usage("management endpoint can't carry a port".into()))?;
-    Ok(openai)
-}
-
-/// Fetch the set of model IDs the daemon will actually accept on
-/// `/v1/chat/completions`. Errors out if the OpenAI API is unreachable —
-/// no chat will work in that state anyway, so a clear failure beats a
-/// picker silently dropping every entry.
-async fn fetch_openai_models(base: &reqwest::Url) -> Result<HashSet<String>, ApiClientError> {
-    let url = base
-        .join("v1/models")
-        .map_err(|e| ApiClientError::Usage(format!("invalid openai path: {e}")))?;
-    let resp = reqwest::Client::new()
-        .get(url)
-        .send()
-        .await
-        .map_err(ApiClientError::Connect)?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        return Err(ApiClientError::Http { status, body });
-    }
-    let payload: ModelsResponse = resp
-        .json()
-        .await
-        .map_err(|e| ApiClientError::Parse(format!("parse /v1/models: {e}")))?;
-    Ok(payload.data.into_iter().map(|m| m.id).collect())
+/// Whether chat can reach `service`: it is on the OpenAI-compatible API, and it
+/// is running or can start on demand. Whether it is listed does not matter.
+fn is_chattable(service: &ServiceSummary) -> bool {
+    service.openai_compat
+        && matches!(
+            service.state,
+            ServiceStateKind::Idle | ServiceStateKind::Starting | ServiceStateKind::Running
+        )
 }
 
 fn run_picker(services: Vec<ServiceSummary>) -> Result<Option<String>, ApiClientError> {
@@ -242,6 +206,7 @@ fn render_list(f: &mut Frame, area: Rect, services: &[ServiceSummary], selected:
             Style::default()
         };
         let state_color = state_color(svc.state, svc.disabled_reason);
+        let unlisted = if svc.listed { "" } else { " (unlisted)" };
         let line = Line::from(vec![
             Span::styled(prefix, row_style),
             Span::styled(
@@ -254,6 +219,7 @@ fn render_list(f: &mut Frame, area: Rect, services: &[ServiceSummary], selected:
                 Style::default().fg(Color::DarkGray),
             ),
             Span::styled(svc.name.clone(), row_style),
+            Span::styled(unlisted, Style::default().fg(Color::DarkGray)),
         ]);
         f.render_widget(Paragraph::new(line).style(row_style), rect);
     }
@@ -266,5 +232,42 @@ fn state_color(state: ServiceStateKind, reason: Option<DisableReason>) -> Color 
         StateTone::Quiet => Color::DarkGray,
         StateTone::Fault => Color::Red,
         StateTone::Plain => Color::White,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn service(openai_compat: bool, listed: bool, state: ServiceStateKind) -> ServiceSummary {
+        serde_json::from_value(json!({
+            "name": "demo",
+            "openai_compat": openai_compat,
+            "listed": listed,
+            "state": state,
+            "lifecycle": "on_demand",
+            "priority": 50,
+            "port": 8000,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn offers_available_services_whether_or_not_they_are_listed() {
+        for listed in [true, false] {
+            for state in [
+                ServiceStateKind::Idle,
+                ServiceStateKind::Starting,
+                ServiceStateKind::Running,
+            ] {
+                assert!(is_chattable(&service(true, listed, state)));
+                assert!(!is_chattable(&service(false, listed, state)));
+            }
+            for state in [ServiceStateKind::Disabled, ServiceStateKind::Failed] {
+                assert!(!is_chattable(&service(true, listed, state)));
+            }
+        }
     }
 }

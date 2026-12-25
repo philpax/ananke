@@ -18,7 +18,7 @@ afterEach(() => vi.unstubAllGlobals());
 const services = [
   service("qwen", "running", { description: "Code model" }),
   service("bge", "idle", { modality: "embedding" }),
-  service("llama", "idle"),
+  service("llama", "idle", { listed: false }),
   service("broken", "disabled", {
     disabled_reason: "oom",
     fit_verdict: { kind: "does_not_fit", shortfalls: [] },
@@ -49,6 +49,17 @@ describe("ServiceList", () => {
     const row = within(screen.getByRole("list", { name: "disabled" }));
     expect(row.getByText("out of memory")).toBeInTheDocument();
     expect(row.queryByText("won't fit")).not.toBeInTheDocument();
+  });
+
+  it("shows an unlisted service and marks it", () => {
+    renderList();
+    const marked = screen
+      .getAllByRole("listitem")
+      .filter((row) => within(row).queryByText("unlisted") !== null);
+    expect(marked).toHaveLength(1);
+    expect(
+      within(marked[0]!).getByRole("link", { name: "llama" }),
+    ).toBeInTheDocument();
   });
 
   it("filters by search and favourites", () => {

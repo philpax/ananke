@@ -120,6 +120,8 @@
       "static": "fixed {{bytes}}",
       "dynamic": "{{min}} to {{max}}, borrowers run at least {{runtime}}"
     },
+    "unlisted": "unlisted",
+    "unlistedHint": "Unlisted: reachable by name, but not in the model list",
     "actionFailed": "The action failed: {{message}}",
     "queueFull": "The start queue is full; try again shortly.",
     "detail": {
@@ -392,8 +394,11 @@
       "on_demand": "on demand"
     },
     "openaiApi": "OpenAI API",
-    "openaiListed": "listed",
-    "openaiNotListed": "not listed",
+    "openaiListing": {
+      "listed": "listed",
+      "unlisted": "unlisted, reachable by name",
+      "unavailable": "not available"
+    },
     "upstreamModel": "Upstream model",
     "portFixed": ":{{port}} (fixed)",
     "portFromPool": ":{{port}} (from pool)",

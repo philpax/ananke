@@ -141,6 +141,7 @@ These fields appear at the top level of every `[[service]]` block, regardless of
 | `idle_timeout` | duration string | `10m` (or `[defaults]` value) | Idle timeout for on-demand services. |
 | `description` | string | none | Human-readable description exposed through `/v1/models` and `/api/services`. |
 | `modality` | string | `"chat"` | `"chat"` or `"embedding"` (see [Embedding Services](#embedding-services)). On `llama-cpp` services, `"embedding"` also passes `--embeddings` to llama-server. Any other string is a hard config error. |
+| `listed` | bool | `true` | Whether `GET /v1/models` lists the service. An unlisted service still answers requests that name it (see [Model listing](#model-listing)). |
 | `filters` | table | none | Changes made to each request before forwarding (see [Request Filters](#request-filters)). |
 | `metadata` | map string → toml value | none | Arbitrary values exposed through the API (see [Metadata](#metadata)). |
 | `devices` | table | none | Which devices the service may use, and how it is split across them (see [Placement](#placement)). |
@@ -327,6 +328,18 @@ discord_visible = true
 ```
 
 These are opaque to the daemon - they exist only to be echoed back to clients (Discord rotation, residence flags, …).
+
+### Model listing
+
+A service on the OpenAI-compatible API appears in `GET /v1/models` while it is idle, starting, or running. Set `listed = false` to keep it out of that list, for example when only one internal client uses it, or when a proxy in front of ananke offers it under another name:
+
+```toml
+[[service]]
+name = "big-model-runtime"
+listed = false
+```
+
+Only the listing changes. A request that names the service still reaches it, with the same errors as for a listed service, so this setting does not restrict access. A service inherits `listed` through `extends`: hiding a base service also hides each of its children, until the child sets `listed = true`. The management API, `anankectl`, and the web UI still show the service, and show that it is unlisted. The setting has no effect on a `command` service without an [`openai_proxy`](#openai-proxy) block, which is never listed.
 
 ### Tracking
 
@@ -711,7 +724,7 @@ upstream_model = "qwen3.6-27b-autoround"
 
 When this is set:
 
-- The service appears in `GET /v1/models` under its `name` (here, `qwen3.6-27b-vllm`).
+- The service appears in `GET /v1/models` under its `name` (here, `qwen3.6-27b-vllm`), unless it sets `listed = false` (see [Model listing](#model-listing)).
 - `POST /v1/chat/completions` (and `/v1/completions`, `/v1/embeddings`) addressed to `qwen3.6-27b-vllm` are routed to this service. ananke ensures the command is started, then forwards the body to the service's private loopback port.
 - Before forwarding, ananke rewrites the JSON `model` field to `upstream_model` (here, `qwen3.6-27b-autoround`) - the name vLLM was started with via `--served-model-name`. Clients address ananke's name; the upstream sees its own name.
 

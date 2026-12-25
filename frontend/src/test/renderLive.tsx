@@ -87,6 +87,7 @@ export function service(
     state,
     lifecycle: "on_demand",
     openai_compat: true,
+    listed: true,
     port: 8000,
     priority: 50,
     ...extra,

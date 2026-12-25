@@ -50,7 +50,7 @@ impl ModelListing {
 pub struct ModelsResponse {
     /// Always `"list"`.
     pub object: String,
-    /// Available models.
+    /// Available models, without those whose service sets `listed = false`.
     pub data: Vec<ModelListing>,
 }
 
@@ -68,9 +68,8 @@ impl ModelsResponse {
 mod tests {
     use super::*;
 
-    /// The response has to survive the round trip a client actually makes:
-    /// serialised daemon-side, then deserialised out of an owned body.
-    /// `anankectl`'s model picker is that client.
+    /// The response has to survive the round trip a client makes: serialised
+    /// daemon-side, then deserialised out of an owned body.
     #[test]
     fn a_listing_round_trips_through_an_owned_body() {
         let listing = ModelListing::new(

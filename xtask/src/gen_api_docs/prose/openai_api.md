@@ -18,6 +18,10 @@ The OpenAI-compatible API (`/v1/*`) is the primary inference surface. Ananke act
   stripped from upstream responses so the browser doesn't misinterpret
   them.
 
+### Model listing
+
+`GET /v1/models` lists each service on this API under its name while the service is idle, starting, or running. A service whose config sets `listed = false` is left out. Requests that name it are still routed to it, with the same errors as for a listed service.
+
 ### Streaming
 
 Streaming responses (SSE) are supported on all three POST endpoints. Set `"stream": true` in the request body. The upstream's SSE chunks are proxied to the client as they arrive — there is no buffering.

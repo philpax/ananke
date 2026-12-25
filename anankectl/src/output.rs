@@ -113,6 +113,7 @@ pub fn print_services_table(services: &[ServiceSummary], show_all: bool) {
         "PRI",
         "PORT",
         "PID",
+        "OPENAI",
     ]));
 
     for s in rows {
@@ -129,6 +130,7 @@ pub fn print_services_table(services: &[ServiceSummary], show_all: bool) {
             Cell::new(s.port).set_alignment(CellAlignment::Right),
             Cell::new(s.pid.map(|p| p.to_string()).unwrap_or_else(|| "—".into()))
                 .set_alignment(CellAlignment::Right),
+            Cell::new(openai_listing(s.openai_compat, s.listed)),
         ]);
     }
 
@@ -146,6 +148,10 @@ pub fn print_service_detail(detail: &ServiceDetail, recent_logs: &[LogLine]) {
     println!("  lifecycle: {}", detail.lifecycle);
     println!("  priority:  {}", detail.priority);
     println!("  template:  {}", detail.template);
+    println!(
+        "  openai:    {}",
+        openai_listing(detail.openai_compat, detail.listed)
+    );
     println!(
         "  port:      {} (private {})",
         detail.port, detail.private_port
@@ -226,6 +232,17 @@ pub fn state_label(state: ServiceStateKind, reason: Option<DisableReason>) -> St
     match reason {
         Some(reason) => format!("{state} · {reason}"),
         None => state.to_string(),
+    }
+}
+
+/// How the config offers a service on the OpenAI-compatible API, or a dash for
+/// a service that is not on it. This is the setting and not the current state:
+/// a disabled service still reads `listed`, although `/v1/models` omits it.
+fn openai_listing(openai_compat: bool, listed: bool) -> &'static str {
+    match (openai_compat, listed) {
+        (true, true) => "listed",
+        (true, false) => "unlisted",
+        (false, _) => "—",
     }
 }
 

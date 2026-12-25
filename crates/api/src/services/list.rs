@@ -33,6 +33,10 @@ pub struct ServiceSummary {
     /// Whether the service is reachable through the OpenAI-compatible API,
     /// and so can be chatted with or embedded against.
     pub openai_compat: bool,
+    /// Whether `GET /v1/models` may list the service: `false` when its config
+    /// sets `listed = false`. Requests that name an unlisted service still
+    /// reach it. No effect unless `openai_compat` is set.
+    pub listed: bool,
     /// Current state.
     pub state: ServiceStateKind,
     /// Why the service is disabled; present exactly when `state` is

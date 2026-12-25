@@ -66,6 +66,7 @@ pub(crate) fn services_snapshot(state: &AppState) -> ServicesResponse {
             name: svc_cfg.name.to_string(),
             description: svc_cfg.description.clone(),
             openai_compat: svc_cfg.openai_compat,
+            listed: svc_cfg.listed,
             state: state_kind,
             disabled_reason,
             lifecycle: svc_cfg.lifecycle,

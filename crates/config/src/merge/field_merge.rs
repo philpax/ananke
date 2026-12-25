@@ -183,6 +183,7 @@ fn merge_common(
     take!(idle_timeout);
     take!(description);
     take!(modality);
+    take!(listed);
     take!(drain_timeout);
     take!(stop_grace);
     take!(extended_stream_drain);
@@ -436,6 +437,7 @@ model = "/m/a.gguf"
 port = 11000
 lifecycle = "persistent"
 modality = "embedding"
+listed = false
 devices = { placement = "hybrid", split = "tensor" }
 tracking.cgroup_parent = "/parent.slice"
 
@@ -446,6 +448,7 @@ extends = "base"
 port = 11001
 lifecycle = "on_demand"
 modality = "chat"
+listed = true
 devices = { placement = "gpu-only", split = "layer" }
 tracking.cgroup_parent = "/child.slice"
 "#,
@@ -454,6 +457,7 @@ tracking.cgroup_parent = "/child.slice"
         let child = &find_llama(&cfg, "child").common;
         assert_eq!(child.lifecycle, Some(Lifecycle::OnDemand));
         assert_eq!(child.modality, Some(Modality::Chat));
+        assert_eq!(child.listed, Some(true));
         let devices = child.devices.as_ref().unwrap();
         assert_eq!(devices.placement, Some(PlacementPolicy::GpuOnly));
         assert_eq!(devices.split, Some(SplitMode::Layer));

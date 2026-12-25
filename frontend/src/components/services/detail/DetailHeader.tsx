@@ -1,4 +1,4 @@
-// The service detail's sticky header: name, modality chips, a description
+// The service detail's sticky header: name, capability chips, a description
 // that adds information beyond the model path, and the lifecycle actions,
 // with any failure shown under them.
 
@@ -15,6 +15,7 @@ import { ButtonLink } from "../../ui/button/ButtonLink.tsx";
 import { CopyButton } from "../../ui/feedback/CopyButton.tsx";
 import { Message } from "../../ui/feedback/Message.tsx";
 import { Icon } from "../../ui/icon/Icon.tsx";
+import { UnlistedMark } from "../UnlistedMark.tsx";
 import { availableActions, canChat, serviceOpenUrl } from "./serviceActions.ts";
 import { useServiceAction } from "./useServiceAction.ts";
 
@@ -22,7 +23,7 @@ import { useServiceAction } from "./useServiceAction.ts";
 /// summary before then, so the state never blanks while the detail loads.
 export type HeaderService = Pick<
   ServiceSummary,
-  "name" | "port" | "openai_compat" | "modality" | "description"
+  "name" | "port" | "openai_compat" | "listed" | "modality" | "description"
 > & {
   readonly state: ServiceStateKind;
   readonly disabled_reason?: DisableReason | null;
@@ -71,6 +72,7 @@ export function DetailHeader({
             <span className="sr-only">embedding</span>
           </span>
         )}
+        <UnlistedMark service={service} />
       </div>
       {typeof service.description === "string" &&
         ![

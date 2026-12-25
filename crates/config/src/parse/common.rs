@@ -46,6 +46,10 @@ pub struct RawServiceCommon {
     /// On `llama-cpp` services, `"embedding"` also passes `--embeddings` to
     /// llama-server. Any other string is a hard config error.
     pub modality: Option<Modality>,
+    /// Whether `GET /v1/models` lists the service. An unlisted service still
+    /// answers requests that name it (see [Model listing](#model-listing)).
+    #[config_schema(default = true)]
+    pub listed: Option<bool>,
     /// Changes made to each request before forwarding (see [Request
     /// Filters](#request-filters)).
     pub filters: Option<RawFilters>,
