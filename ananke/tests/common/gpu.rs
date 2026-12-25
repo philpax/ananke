@@ -28,6 +28,7 @@ pub fn gpu_service(name: &str, gib: u64) -> ServiceConfig {
         shutdown_command: None,
         private_port_override: None,
         openai_proxy: None,
+        context_limits: Default::default(),
     });
     s.placement_override.clear();
     s.placement_policy = PlacementPolicy::GpuOnly;

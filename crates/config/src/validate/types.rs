@@ -1,7 +1,7 @@
 //! The validated configuration tree: the daemon-global settings and the
 //! per-service config each supervisor is built from.
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, num::NonZeroU32, path::PathBuf, sync::Arc};
 
 use ananke_api::shared::{metadata::AnankeMetadata, modality::Modality};
 use smol_str::SmolStr;
@@ -186,6 +186,14 @@ impl ServiceConfig {
             TemplateConfig::Command(cmd) => Some(cmd),
         }
     }
+
+    /// The token limits the config declares. Empty for a llama-cpp service,
+    /// whose limits come from its `context` and its GGUF.
+    pub fn context_limits(&self) -> ContextLimits {
+        self.command()
+            .map(|cmd| cmd.context_limits)
+            .unwrap_or_default()
+    }
 }
 
 /// The validated template-specific half of a service config.
@@ -317,6 +325,18 @@ pub struct CommandConfig {
     /// `upstream_model` before forwarding. `None` = ordinary command
     /// service that's only reachable via its per-service reverse proxy.
     pub openai_proxy: Option<OpenAiProxyConfig>,
+    /// The token limits the operator declared for the wrapped runtime.
+    pub context_limits: ContextLimits,
+}
+
+/// Token limits declared for a runtime that ananke cannot inspect. Each is
+/// `None` when undeclared.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ContextLimits {
+    /// The largest prompt the runtime accepts.
+    pub max_input_tokens: Option<NonZeroU32>,
+    /// The largest completion the runtime generates.
+    pub max_tokens: Option<NonZeroU32>,
 }
 
 /// OpenAI-proxy settings for a command service fronted by the multiplexer.

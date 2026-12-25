@@ -96,6 +96,15 @@ pub struct ServiceDetail {
     /// [`crate::services::list::ServiceSummary::modality`] for the rendering rule.
     #[serde(default, skip_serializing_if = "Modality::is_chat")]
     pub modality: Modality,
+    /// The largest prompt a command service accepts, in tokens, when its config
+    /// declares one. A llama-cpp service reports its window in `serving`,
+    /// `estimate`, and `model_info` instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_input_tokens: Option<u32>,
+    /// The largest completion a command service generates, in tokens, when its
+    /// config declares one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
     /// Passthrough entries from `[[service]] metadata.*`. See
     /// [`crate::services::list::ServiceSummary::ananke_metadata`].
     #[serde(default, skip_serializing_if = "AnankeMetadata::is_empty")]

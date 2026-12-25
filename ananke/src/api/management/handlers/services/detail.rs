@@ -1,6 +1,6 @@
 //! `GET /api/services/{name}` and the live `service` resource.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::NonZeroU32};
 
 use ananke_api::{
     services::detail::{ContainerDetail, RestartEvent, ServiceDetail},
@@ -107,6 +107,7 @@ pub(crate) async fn service_detail_snapshot(
         .child_port(&svc_cfg.name)
         .unwrap_or(svc_cfg.private_port);
     let (state_kind, disabled_reason) = wire_state(snap.as_ref().map(|s| &s.state));
+    let context_limits = svc_cfg.context_limits();
     let detail = ServiceDetail {
         name: svc_cfg.name.to_string(),
         state: state_kind,
@@ -146,6 +147,8 @@ pub(crate) async fn service_detail_snapshot(
         placement_preview,
         current_allocation,
         modality: svc_cfg.modality,
+        max_input_tokens: context_limits.max_input_tokens.map(NonZeroU32::get),
+        max_tokens: context_limits.max_tokens.map(NonZeroU32::get),
         ananke_metadata: svc_cfg.metadata.clone(),
         last_used_ms: state.activity.last_ms(&svc_cfg.name),
         recent_restarts,

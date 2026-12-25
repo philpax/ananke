@@ -13,6 +13,7 @@ import { Message } from "../../ui/feedback/Message.tsx";
 import { useResolvedRange, useTimeRange } from "../../ui/form/useTimeRange.ts";
 import { Panel } from "../../ui/layout/Panel.tsx";
 import { ConfigurationPanel } from "./ConfigurationPanel.tsx";
+import { ContextLimitsPanel } from "./ContextLimitsPanel.tsx";
 import { DetailHeader, type HeaderService } from "./DetailHeader.tsx";
 import { EstimatePanel } from "./EstimatePanel.tsx";
 import { LaunchCommandPanel } from "./LaunchCommandPanel.tsx";
@@ -70,6 +71,7 @@ export function ServiceDetail({
             <ConfigurationPanel detail={d} />
             <RuntimeStatePanel detail={d} />
             {d.model_info && <ModelPanel model={d.model_info} />}
+            <ContextLimitsPanel detail={d} />
             {d.serving && (
               <ServingPanel serving={d.serving} runtime={d.runtime} />
             )}

@@ -111,6 +111,6 @@ pub use tracking::TrackingSettings;
 pub(crate) use tracking::validate_tracking;
 pub use types::{
     CommandConfig, ContainerConfig, ContainerIpc, ContainerMount, ContainerNetwork,
-    ContainerPortPublication, ContainerRuntime, DaemonSettings, EffectiveConfig, LlamaCppConfig,
-    OpenAiProxyConfig, ServiceConfig, TemplateConfig,
+    ContainerPortPublication, ContainerRuntime, ContextLimits, DaemonSettings, EffectiveConfig,
+    LlamaCppConfig, OpenAiProxyConfig, ServiceConfig, TemplateConfig,
 };

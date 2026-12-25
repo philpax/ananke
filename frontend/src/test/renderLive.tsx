@@ -13,16 +13,19 @@ import { vi } from "vitest";
 import type {
   DaemonInfoResponse,
   DeviceSummary,
+  ServiceDetail,
   ServiceStateKind,
   ServiceSummary,
 } from "../api/client.ts";
 import { FakeWebSocket } from "../api/live/fakeWebSocket.ts";
+import { serviceDetailQuery } from "../api/live/resources.ts";
 import { LiveSocket } from "../api/live/socket.ts";
 import { LiveSocketContext } from "../api/live/useLive.ts";
 
 export type LiveSeed = {
   readonly route?: string;
   readonly services?: readonly ServiceSummary[];
+  readonly detail?: ServiceDetail;
   readonly devices?: readonly DeviceSummary[];
   readonly info?: DaemonInfoResponse;
 };
@@ -52,6 +55,11 @@ export function renderLive(ui: ReactNode, seed: LiveSeed = {}): LiveRender {
       services: seed.services,
     });
   }
+  if (seed.detail !== undefined)
+    client.setQueryData(
+      serviceDetailQuery(seed.detail.name).queryKey,
+      seed.detail,
+    );
   if (seed.devices !== undefined)
     client.setQueryData(["devices"], seed.devices);
   if (seed.info !== undefined) client.setQueryData(["info"], seed.info);

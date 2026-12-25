@@ -2,6 +2,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 use std::{
+    num::NonZeroU32,
     task::Poll,
     time::{Duration, Instant},
 };
@@ -36,6 +37,7 @@ use crate::{
         stall::{self, StallDisarm},
         stream_options,
     },
+    config::ServiceConfig,
     daemon::app_state::AppState,
     supervise::{EnsureFailure, EnsureOutcome, await_ensure, state::ServiceState},
 };
@@ -123,11 +125,7 @@ pub async fn list_models(State(state): State<AppState>) -> Response {
                 // Routing does not read `listed`: a request that names an
                 // unlisted service is handled like any other.
                 if svc.listed {
-                    data.push(ModelListing::new(
-                        name.to_string(),
-                        svc.modality,
-                        svc.metadata.clone(),
-                    ));
+                    data.push(model_listing(&name, svc));
                 }
             }
             _ => {}
@@ -135,6 +133,16 @@ pub async fn list_models(State(state): State<AppState>) -> Response {
     }
     let body = ModelsResponse::new(data);
     (StatusCode::OK, Json(body)).into_response()
+}
+
+/// The listing entry that offers `svc` as `id`.
+fn model_listing(id: &str, svc: &ServiceConfig) -> ModelListing {
+    let limits = svc.context_limits();
+    ModelListing {
+        max_input_tokens: limits.max_input_tokens.map(NonZeroU32::get),
+        max_tokens: limits.max_tokens.map(NonZeroU32::get),
+        ..ModelListing::new(id.to_string(), svc.modality, svc.metadata.clone())
+    }
 }
 
 #[utoipa::path(

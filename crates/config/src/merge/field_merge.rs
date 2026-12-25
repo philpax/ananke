@@ -184,6 +184,8 @@ fn merge_common(
     take!(description);
     take!(modality);
     take!(listed);
+    take!(max_input_tokens);
+    take!(max_tokens);
     take!(drain_timeout);
     take!(stop_grace);
     take!(extended_stream_drain);

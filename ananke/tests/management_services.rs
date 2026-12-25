@@ -3,9 +3,12 @@
 
 mod common;
 
+use std::num::NonZeroU32;
+
 use ananke::config::SplitMode;
 use ananke_config::validate::{
-    OpenAiProxyConfig, TemplateConfig, test_fixtures::minimal_command_service,
+    ContextLimits, OpenAiProxyConfig, TemplateConfig,
+    test_fixtures::{expect_command, minimal_command_service},
 };
 use axum::{body::to_bytes, http::StatusCode};
 use common::{build_harness, minimal_llama_service};
@@ -104,6 +107,26 @@ async fn an_unlisted_service_is_shown_as_unlisted() {
     assert_eq!(listed, [("alpha", true), ("hidden", false)]);
     let detail = get_json(&h, "/api/services/hidden").await;
     assert_eq!(detail["listed"], false);
+    h.cleanup().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn detail_reports_each_declared_context_limit() {
+    let mut both = minimal_command_service("both", vec!["serve".into()]);
+    expect_command(&mut both).context_limits = ContextLimits {
+        max_input_tokens: NonZeroU32::new(114_688),
+        max_tokens: NonZeroU32::new(16_384),
+    };
+    let mut cap = minimal_command_service("cap", vec!["serve".into()]);
+    expect_command(&mut cap).context_limits.max_tokens = NonZeroU32::new(4_096);
+    let h = build_harness(vec![both, cap]).await;
+
+    let detail = get_json(&h, "/api/services/both").await;
+    assert_eq!(detail["max_input_tokens"], 114_688);
+    assert_eq!(detail["max_tokens"], 16_384);
+    let detail = get_json(&h, "/api/services/cap").await;
+    assert!(detail.get("max_input_tokens").is_none());
+    assert_eq!(detail["max_tokens"], 4_096);
     h.cleanup().await;
 }
 
