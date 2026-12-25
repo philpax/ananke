@@ -67,7 +67,9 @@ pub struct DaemonConfig {
     /// `allow_external_management = true`.
     #[serde(default = "default_management_listen")]
     pub management_listen: String,
-    /// Directory for the SQLite database and runtime state.
+    /// Directory for the SQLite database and runtime state. Before starting a
+    /// second daemon from a copy of it, read "Copying or moving the data
+    /// directory" in `docs/configuration.md`.
     #[config_schema(doc_default = "`$XDG_DATA_HOME/ananke` (or `~/.local/share/ananke`)")]
     pub data_dir: Option<PathBuf>,
     /// Max time to wait for services to drain on daemon shutdown.

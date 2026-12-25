@@ -6,7 +6,7 @@
 pub mod app_state;
 mod signals;
 
-use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use ananke_allocator::AllocationTable;
 use ananke_db::{Database, History, Rename, Renamed, logs::spawn as spawn_batcher, retention};
@@ -23,7 +23,7 @@ use crate::{
         app_state::AppState,
         signals::{ShutdownKind, await_shutdown},
     },
-    supervise::{SupervisorHandle, orphans::reconcile, registry::SupervisorRegistry},
+    supervise::{SupervisorHandle, orphans::reconcile, registry::SupervisorRegistry, relocation},
 };
 
 pub async fn run() -> Result<(), ExpectedError> {
@@ -64,6 +64,17 @@ pub async fn run() -> Result<(), ExpectedError> {
             avail = m.available_bytes,
             "CPU memory"
         );
+    }
+
+    if let Some(moved) = db.take_relocation() {
+        let left = relocation::survey(
+            &moved,
+            &configured_runtimes(&effective),
+            system.proc.as_ref(),
+            system.container_engine.as_ref(),
+        )
+        .await;
+        relocation::report(&moved, &left);
     }
 
     // Resolve the stable owner UUID before any container reconciliation or
@@ -370,21 +381,7 @@ async fn sweep_containers_on_shutdown(
     db: &Database,
     system: &ananke_system::SystemDeps,
 ) {
-    // Keyed by the executable each service would actually run, not by the
-    // runtime's bare name: a service naming a store path or a wrapper is
-    // only reachable through that binary.
-    let mut runtimes: Vec<String> = Vec::new();
-    for svc in &effective.services {
-        if let Some(container) = &svc.container {
-            let exe = container
-                .runtime_executable
-                .clone()
-                .unwrap_or_else(|| container.runtime.executable().to_string());
-            if !runtimes.contains(&exe) {
-                runtimes.push(exe);
-            }
-        }
-    }
+    let runtimes = configured_runtimes(effective);
     if runtimes.is_empty() {
         return;
     }
@@ -393,7 +390,7 @@ async fn sweep_containers_on_shutdown(
     };
 
     let swept = tokio::time::timeout(SHUTDOWN_SWEEP_BOUND, async {
-        let skip = std::collections::BTreeSet::new();
+        let skip = BTreeSet::new();
         for runtime in &runtimes {
             let engine = system.container_engine.for_executable(runtime);
             for removal in
@@ -413,6 +410,25 @@ async fn sweep_containers_on_shutdown(
     if swept.is_err() {
         warn!("container sweep did not finish before the shutdown bound");
     }
+}
+
+/// The runtime binaries the config's container services use.
+///
+/// Keyed by the executable each service would actually run, not by the
+/// runtime's bare name: a service naming a store path or a wrapper is only
+/// reachable through that binary.
+fn configured_runtimes(effective: &ananke_config::validate::EffectiveConfig) -> BTreeSet<String> {
+    effective
+        .services
+        .iter()
+        .filter_map(|svc| svc.container.as_ref())
+        .map(|container| {
+            container
+                .runtime_executable
+                .clone()
+                .unwrap_or_else(|| container.runtime.executable().to_string())
+        })
+        .collect()
 }
 
 /// Cap on the shutdown container sweep, so an unresponsive runtime CLI

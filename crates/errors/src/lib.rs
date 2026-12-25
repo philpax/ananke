@@ -17,6 +17,7 @@ enum ExpectedErrorKind {
     ConfigUnparseable { path: PathBuf, cause: String },
     ConfigFileMissing { path: PathBuf },
     DatabaseOpenFailed { path: PathBuf, cause: String },
+    ExecutableMissing { executable: String },
     NoDevices,
 }
 
@@ -45,6 +46,18 @@ impl ExpectedError {
         }
     }
 
+    pub fn executable_missing(executable: String) -> Self {
+        Self {
+            kind: ExpectedErrorKind::ExecutableMissing { executable },
+        }
+    }
+
+    /// Whether a program could not be run because it is not installed, as
+    /// opposed to running and failing.
+    pub fn is_executable_missing(&self) -> bool {
+        matches!(self.kind, ExpectedErrorKind::ExecutableMissing { .. })
+    }
+
     pub fn no_devices() -> Self {
         Self {
             kind: ExpectedErrorKind::NoDevices,
@@ -56,6 +69,7 @@ impl ExpectedError {
             ExpectedErrorKind::BindFailed { .. } => 2,
             ExpectedErrorKind::ConfigUnparseable { .. } => 3,
             ExpectedErrorKind::ConfigFileMissing { .. } => 3,
+            ExpectedErrorKind::ExecutableMissing { .. } => 3,
             ExpectedErrorKind::DatabaseOpenFailed { .. } => 5,
             ExpectedErrorKind::NoDevices => 4,
         }
@@ -76,6 +90,9 @@ impl fmt::Display for ExpectedError {
             }
             ExpectedErrorKind::DatabaseOpenFailed { path, cause } => {
                 write!(f, "failed to open database at {}: {cause}", path.display())
+            }
+            ExpectedErrorKind::ExecutableMissing { executable } => {
+                write!(f, "failed to run {executable}: it is not installed")
             }
             ExpectedErrorKind::NoDevices => {
                 write!(f, "no devices available: NVML and CPU probes both failed")

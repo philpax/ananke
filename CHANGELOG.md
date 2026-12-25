@@ -84,6 +84,14 @@ The audience is an operator deciding whether to upgrade and what they will have 
 
 ### Fixed
 
+- A daemon started from a copy of another daemon's `data_dir` no longer removes the other's containers, as long as the original has started at least once on this version before it is copied. The copy is then recognised by its path: it gets its own owner UUID, forgets the runs it was copied with, and warns at startup, naming the containers and processes it left alone. A moved directory is treated the same way, so stop the daemon before moving one. See [Copying or moving the data directory](docs/configuration.md#copying-or-moving-the-data-directory).
+
+  An existing installation keeps its UUID and records its current path on its first start on this version, and logs a line saying so. A directory copied before that start has no recorded path, so its daemon keeps the original's UUID and still removes the original's containers. Clear the copy's identity and its copied run records before its daemon first starts, with `sqlite3 <data_dir>/ananke.sqlite "DELETE FROM installation_metadata; DELETE FROM running_services; DELETE FROM container_launch_intents;"`. This needs the `sqlite3` command-line tool.
+
+  Two daemons that already run from copies sharing a UUID cannot be told apart either, and both keep it. This affects only directories copied after running a build newer than 0.2.0. To check, compare `sqlite3 <data_dir>/ananke.sqlite "SELECT owner_uuid FROM installation_metadata"` in each. If they match, do this before upgrading either daemon:
+
+  1. Run the command above in one of them. If its daemon is running, do this before stopping it, because a daemon that stops with the shared UUID removes the other's containers.
+  2. Restart that daemon, so that its containers carry the new UUID, before restarting the other.
 - The web UI's config editor no longer replaces unsaved edits when the config is reloaded from disk. It keeps them and says the file changed, offering to keep the edits (the next save overwrites the file) or to reload the version on disk.
 - A `}` with nothing to close made the placeholder scanner loop forever, hanging config load.
 - A typo in an `env` or `container.env` value now fails at config load, naming the variable, rather than at the launch it breaks.

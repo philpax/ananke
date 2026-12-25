@@ -6,14 +6,17 @@
 
 use std::collections::BTreeSet;
 
-use ananke_db::Database;
+use ananke_db::{
+    Database,
+    models::{ContainerLaunchIntent, RunningService},
+};
 use ananke_errors::ExpectedError;
 use ananke_system::ProcFs;
 use tracing::{info, warn};
 
 /// Ownership label every ananke-managed container carries. Cleanup requires
 /// it to match this installation's UUID; a name alone is never enough.
-const OWNER_LABEL: &str = "io.ananke.owner";
+pub(crate) const OWNER_LABEL: &str = "io.ananke.owner";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OrphanDisposition {
@@ -153,22 +156,38 @@ async fn sweep_owned_orphans(
 /// Every runtime binary the persisted records name. Docker's default is
 /// included so a deployment that has never recorded one is still swept.
 async fn runtimes_seen(db: &Database) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
+    let mut out = runtimes_named(
+        &db.list_running().await.unwrap_or_default(),
+        &db.list_launch_intents().await.unwrap_or_default(),
+    );
     out.insert(
         ananke_spawn::ContainerRuntime::Docker
             .executable()
             .to_string(),
     );
-    for row in db.list_running().await.unwrap_or_default() {
-        if let Some(exe) = row.runtime_executable.filter(|e| !e.trim().is_empty()) {
-            out.insert(exe);
-        } else if let Some(rt) = row.runtime {
-            out.insert(rt);
+    out
+}
+
+/// Every runtime binary these records name, and no default.
+pub(crate) fn runtimes_named(
+    running: &[RunningService],
+    intents: &[ContainerLaunchIntent],
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for row in running {
+        if let Some(exe) = row
+            .runtime_executable
+            .as_ref()
+            .filter(|e| !e.trim().is_empty())
+        {
+            out.insert(exe.clone());
+        } else if let Some(rt) = &row.runtime {
+            out.insert(rt.clone());
         }
     }
-    for intent in db.list_launch_intents().await.unwrap_or_default() {
+    for intent in intents {
         if !intent.runtime_executable.trim().is_empty() {
-            out.insert(intent.runtime_executable);
+            out.insert(intent.runtime_executable.clone());
         }
     }
     out
@@ -212,10 +231,11 @@ pub struct OwnedRemoval {
 /// Remove every container labelled with `owner`, except those in `skip`.
 ///
 /// The owner label is the whole safety argument: it is minted once per
-/// installation and applied by ananke alone, so a container carrying it is
-/// this installation's by construction. Nothing here matches on names or on
-/// the broader `io.ananke.managed` label, either of which could belong to a
-/// second ananke sharing the runtime.
+/// installation, replaced when the data directory is copied or moved, and
+/// applied by ananke alone, so a container carrying it is this
+/// installation's. Nothing here matches on names or on the broader
+/// `io.ananke.managed` label, either of which could belong to a second ananke
+/// sharing the runtime.
 pub async fn remove_owned_containers(
     engine: &dyn ananke_system::container::ContainerEngine,
     owner: &str,
@@ -480,7 +500,7 @@ async fn reconcile_container_row(
     ctx: &Reconciler<'_>,
     service_id: i64,
     run_id: i64,
-    row: ananke_db::models::RunningService,
+    row: RunningService,
     resolved: &mut BTreeSet<String>,
     out: &mut Vec<OrphanDisposition>,
 ) {
@@ -609,7 +629,6 @@ async fn cleanup_row(db: &Database, service_id: i64, run_id: i64) {
 
 #[cfg(test)]
 mod tests {
-    use ananke_db::models::RunningService;
     use ananke_system::{InMemoryProcFs, container::FakeContainerEngine};
 
     use super::*;

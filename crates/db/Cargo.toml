@@ -9,7 +9,9 @@ name = "ananke_db"
 path = "src/lib.rs"
 
 [features]
-test-fakes = []
+# Includes copying one in-memory database into another, which stands in for
+# copying a data directory.
+test-fakes = ["rusqlite/backup"]
 
 [dependencies]
 ananke-api.workspace = true
@@ -24,5 +26,6 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rusqlite = { workspace = true, features = ["backup"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -34,6 +34,7 @@ use std::{
 };
 
 use ananke_errors::ExpectedError;
+pub use container::Relocation;
 pub use metrics_query::MetricBucket;
 use parking_lot::Mutex;
 pub use restarts::SpecAcceptance;
@@ -49,11 +50,22 @@ pub use services::{History, Rename, Renamed};
 pub struct Database {
     conn: Arc<Mutex<Connection>>,
     path: PathBuf,
+    /// The canonical directory the installation identity is bound to. `None`
+    /// for an in-memory database that was given no directory.
+    data_dir: Option<PathBuf>,
+    relocation: Arc<Mutex<Option<Relocation>>>,
     #[cfg(target_os = "linux")]
     _lock: Option<Arc<lock::DatabaseLock>>,
 }
 
 impl Database {
+    /// Open the database at `path`, creating it if absent.
+    ///
+    /// The installation identity is settled here rather than by the caller, so
+    /// no handle ever exposes the identity or the workload records of the
+    /// installation a database was copied from. A path that cannot be
+    /// canonicalised is an error for the same reason: without it, a copy
+    /// cannot be recognised.
     pub async fn open(path: &Path) -> Result<Self, ExpectedError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| {
@@ -86,9 +98,15 @@ impl Database {
             .map_err(|e| ExpectedError::database_open_failed(normalized.clone(), e.to_string()))?;
         migrations::apply_pending(&mut conn, ananke_time::now_unix_ms())
             .map_err(|e| ExpectedError::database_open_failed(normalized.clone(), e.to_string()))?;
+        let data_dir = canonical_dir(&normalized)
+            .map_err(|e| ExpectedError::database_open_failed(normalized.clone(), e.to_string()))?;
+        let relocation = container::settle_identity(&mut conn, &data_dir)
+            .map_err(|e| ExpectedError::database_open_failed(normalized.clone(), e.to_string()))?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             path: normalized,
+            data_dir: Some(data_dir),
+            relocation: Arc::new(Mutex::new(relocation)),
             #[cfg(target_os = "linux")]
             _lock: Some(lock),
         })
@@ -97,18 +115,48 @@ impl Database {
     /// Open a `:memory:` database with the same schema applied. Used by
     /// tests that want a full DB surface without touching disk.
     pub async fn open_in_memory() -> Result<Self, ExpectedError> {
-        let mut conn = Connection::open_in_memory().map_err(|e| {
-            ExpectedError::database_open_failed(PathBuf::from(":memory:"), e.to_string())
-        })?;
-        pragma::configure_connection(&conn).map_err(|e| {
-            ExpectedError::database_open_failed(PathBuf::from(":memory:"), e.to_string())
-        })?;
-        migrations::apply_pending(&mut conn, ananke_time::now_unix_ms()).map_err(|e| {
-            ExpectedError::database_open_failed(PathBuf::from(":memory:"), e.to_string())
-        })?;
+        Connection::open_in_memory()
+            .and_then(|conn| Self::from_memory(conn, None))
+            .map_err(memory_err)
+    }
+
+    /// Open a `:memory:` database as though it were stored in `data_dir`.
+    #[cfg(any(test, feature = "test-fakes"))]
+    pub async fn open_in_memory_at(data_dir: &Path) -> Result<Self, ExpectedError> {
+        Connection::open_in_memory()
+            .and_then(|conn| Self::from_memory(conn, Some(data_dir)))
+            .map_err(memory_err)
+    }
+
+    /// Copy this database into a new `:memory:` one and open the copy as
+    /// though it were stored in `data_dir`. The same directory stands in for
+    /// a restart, and another one for copying the data directory.
+    #[cfg(any(test, feature = "test-fakes"))]
+    pub async fn copy_in_memory_to(&self, data_dir: &Path) -> Result<Self, ExpectedError> {
+        let copy = || {
+            let mut conn = Connection::open_in_memory()?;
+            rusqlite::backup::Backup::new(&self.conn.lock(), &mut conn)?.run_to_completion(
+                i32::MAX,
+                std::time::Duration::ZERO,
+                None,
+            )?;
+            Self::from_memory(conn, Some(data_dir))
+        };
+        copy().map_err(memory_err)
+    }
+
+    fn from_memory(mut conn: Connection, data_dir: Option<&Path>) -> rusqlite::Result<Self> {
+        pragma::configure_connection(&conn)?;
+        migrations::apply_pending(&mut conn, ananke_time::now_unix_ms())?;
+        let relocation = match data_dir {
+            Some(dir) => container::settle_identity(&mut conn, dir)?,
+            None => None,
+        };
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             path: PathBuf::from(":memory:"),
+            data_dir: data_dir.map(Path::to_path_buf),
+            relocation: Arc::new(Mutex::new(relocation)),
             #[cfg(target_os = "linux")]
             _lock: None,
         })
@@ -129,4 +177,22 @@ impl Database {
     fn db_err(&self, e: rusqlite::Error) -> ExpectedError {
         ExpectedError::database_open_failed(self.path.clone(), e.to_string())
     }
+}
+
+/// The directory holding the database file, with every symlink resolved,
+/// including one at the file itself. The file must exist: resolving a link
+/// before its target is created would give a different answer than the next
+/// open does.
+fn canonical_dir(database: &Path) -> std::io::Result<PathBuf> {
+    let file = std::fs::canonicalize(database)?;
+    file.parent().map(Path::to_path_buf).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "database path has no parent directory",
+        )
+    })
+}
+
+fn memory_err(e: rusqlite::Error) -> ExpectedError {
+    ExpectedError::database_open_failed(PathBuf::from(":memory:"), e.to_string())
 }

@@ -135,6 +135,13 @@ pub const MIGRATIONS: &[Migration] = &[
         digest: "65e9350e9b6451a6df0933a21b46b377a919ca86046d9a90b2da833f2c2eaaf5",
         sql: include_str!("migrations/0015_manual_reservations.sql"),
     },
+    Migration {
+        version: 16,
+        name: "installation_data_dir",
+        source_path: "migrations/0016_installation_data_dir.sql",
+        digest: "af8da72f8773cc135e958b85da799f02d5da70786564aa779c0e150c68981474",
+        sql: include_str!("migrations/0016_installation_data_dir.sql"),
+    },
 ];
 
 fn validate_integrity(conn: &Connection) -> Result<(), rusqlite::Error> {
@@ -154,7 +161,7 @@ fn validate_integrity(conn: &Connection) -> Result<(), rusqlite::Error> {
 /// Migrations above the target are retained, never downgraded, and remain part
 /// of the validated history.
 pub fn apply_pending(conn: &mut Connection, now_ms: i64) -> Result<Vec<u32>, rusqlite::Error> {
-    apply_pending_to(conn, now_ms, 15)
+    apply_pending_to(conn, now_ms, 16)
 }
 
 pub fn apply_pending_to(
@@ -643,7 +650,7 @@ mod tests {
             let before = all_rows(&conn);
             assert!(before["services"].len() == 1 && before["service_logs"].len() == 1);
 
-            assert_eq!(apply_pending(&mut conn, 3_000).unwrap(), pending);
+            assert_eq!(apply_pending_to(&mut conn, 3_000, 15).unwrap(), pending);
             let mut after = all_rows(&conn);
             after.retain(|table, _| before.contains_key(table));
             assert_eq!(after, before, "from {at}");
@@ -655,10 +662,33 @@ mod tests {
                  INSERT INTO manual_reservation_devices VALUES (1, 'gpu:0', 1024);",
             )
             .unwrap();
-            assert!(apply_pending(&mut conn, 4_000).unwrap().is_empty());
+            assert!(apply_pending_to(&mut conn, 4_000, 15).unwrap().is_empty());
             conn.execute("DELETE FROM manual_reservations", []).unwrap();
             assert!(all_rows(&conn)["manual_reservation_devices"].is_empty());
         }
+    }
+
+    #[test]
+    fn installation_data_dir_migration_keeps_the_owner() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        apply_migrations_through(&mut conn, 11);
+        seed_v11_database(&conn);
+        apply_pending_to(&mut conn, 2_000, 15).unwrap();
+
+        let applied = apply_pending_to(&mut conn, 3_000, 16).unwrap();
+        assert_eq!(applied, vec![16]);
+
+        let row: (String, Option<Vec<u8>>) = conn
+            .query_row(
+                "SELECT owner_uuid, data_dir FROM installation_metadata",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            ("00000000-0000-0000-0000-000000000001".to_string(), None)
+        );
     }
 
     fn apply_migrations_through(conn: &mut Connection, version: u32) {
