@@ -197,6 +197,16 @@ fn device_summary_roundtrips() {
     assert_eq!(v.clone(), roundtrip(v));
 }
 
+fn failure() -> ananke_api::services::detail::FailureEvent {
+    ananke_api::services::detail::FailureEvent {
+        at_ms: 1_700_000_000_000,
+        kind: ananke_api::shared::FailureKind::HealthTimeout,
+        message: "the health check on /health did not pass within 180s".into(),
+        consequence: Some("disabled after 3 failed starts within 30m".into()),
+        run_id: Some(7),
+    }
+}
+
 #[test]
 fn reservations_roundtrip() {
     use std::collections::BTreeMap;
@@ -272,6 +282,8 @@ fn service_detail_roundtrips() {
         run_id: None,
         pid: None,
         recent_restarts: vec![],
+        last_error: Some(failure()),
+        recent_failures: vec![failure()],
         rolling_mean: None,
         rolling_mean_host: None,
         rolling_samples_host: 0,
@@ -361,6 +373,8 @@ fn service_detail_roundtrips_mainline() {
         run_id: None,
         pid: None,
         recent_restarts: vec![],
+        last_error: None,
+        recent_failures: vec![],
         rolling_mean: None,
         rolling_mean_host: None,
         rolling_samples_host: 0,
@@ -424,6 +438,8 @@ fn service_detail_roundtrips_no_runtime() {
         run_id: None,
         pid: None,
         recent_restarts: vec![],
+        last_error: None,
+        recent_failures: vec![],
         rolling_mean: None,
         rolling_mean_host: None,
         rolling_samples_host: 0,

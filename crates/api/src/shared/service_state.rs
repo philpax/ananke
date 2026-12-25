@@ -19,7 +19,7 @@ pub enum ServiceStateKind {
     Stopped,
     /// Stopped to free memory for a higher-priority service.
     Evicted,
-    /// Failed to launch; retrying with backoff.
+    /// Failed to launch, or crashed; may start again after a short wait.
     Failed,
     /// Will not start until enabled; `disabled_reason` says why.
     Disabled,
@@ -55,11 +55,14 @@ impl std::fmt::Display for ServiceStateKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DisableReason {
-    /// The process failed to launch three times.
+    /// Too many starts failed, the last because the service could not be
+    /// launched or exited before its health check passed.
     LaunchFailed,
-    /// The health check did not pass within its timeout.
+    /// Too many starts failed, the last because its health check did not pass
+    /// within its timeout.
     HealthTimeout,
-    /// The process was OOM-killed twice shortly after spawning.
+    /// Too many starts failed, the last because the process was OOM-killed
+    /// shortly after spawning.
     Oom,
     /// An operator disabled the service.
     UserDisabled,

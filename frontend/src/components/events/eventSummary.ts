@@ -63,6 +63,8 @@ export function summarizeEvent(event: DaemonEvent, t: TFunction): string {
             detail: event.detail,
           })
         : t("events.autoRestartedShort", { trigger: event.trigger });
+    case "start_failed":
+      return t("events.startFailed", { message: event.message });
     case "reservation_placed": {
       const held = Object.entries(event.devices)
         .sort(([a], [b]) => a.localeCompare(b))

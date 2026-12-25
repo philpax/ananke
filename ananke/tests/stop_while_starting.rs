@@ -14,8 +14,7 @@ use ananke::{
     api::management::router,
     config::DeviceSlot,
     supervise::{
-        EnsureResponse, EnsureSource, StartFailureKind, StartOutcome,
-        state::{DisableReason, ServiceState},
+        EnsureResponse, EnsureSource, StartFailureKind, StartOutcome, state::ServiceState,
     },
 };
 use ananke_api::services::StartResponse;
@@ -164,8 +163,9 @@ async fn a_timed_out_child_keeps_its_reservation_until_it_is_dead() {
     drop(handle.ensure(EnsureSource::UserRequest).await);
     wait_until("the child to spawn", || handle.peek().pid.is_some()).await;
 
-    // Past the 5 s health timeout and into the 5 s SIGTERM grace.
-    tokio::time::sleep(Duration::from_secs(7)).await;
+    // Past the 5 s health timeout and the 10 s in which the child may still
+    // exit on its own, and into the 5 s SIGTERM grace.
+    tokio::time::sleep(Duration::from_secs(17)).await;
     assert_eq!(
         h.process_spawner.children()[0].state,
         FakeProcessState::Running
@@ -175,11 +175,8 @@ async fn a_timed_out_child_keeps_its_reservation_until_it_is_dead() {
         "the reservation was released while the child was alive"
     );
 
-    wait_until("the service to be disabled", || {
-        handle.peek_state()
-            == ServiceState::Disabled {
-                reason: DisableReason::HealthTimeout,
-            }
+    wait_until("the start to fail", || {
+        handle.peek_state() == ServiceState::Idle
     })
     .await;
     assert_eq!(

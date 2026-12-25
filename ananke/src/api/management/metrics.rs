@@ -8,7 +8,7 @@ use ananke_api::{
     },
     shared::errors::ApiError,
 };
-use ananke_db::MetricBucket;
+use ananke_db::{MetricBucket, retention::METRICS_RETENTION};
 use axum::{
     Json, Router,
     extract::{Query, State},
@@ -18,7 +18,9 @@ use axum::{
 };
 use serde::Deserialize;
 
-use crate::{api::errors::ApiErrorCode, daemon::app_state::AppState};
+use crate::{
+    api::errors::ApiErrorCode, config::validate::parse_duration_ms, daemon::app_state::AppState,
+};
 
 #[derive(Debug, Deserialize)]
 pub struct MetricsQuery {
@@ -34,27 +36,26 @@ pub struct MetricsQuery {
     path = "/api/metrics",
     params(
         ("service" = Option<String>, Query, description = "Filter to one service name"),
-        ("since" = Option<i64>, Query, description = "Earliest timestamp_ms, inclusive (default: 1h ago)"),
+        ("since" = Option<i64>, Query, description = "Earliest timestamp_ms, inclusive (default: 1h ago). Metrics are kept for 7 days"),
         ("until" = Option<i64>, Query, description = "Latest timestamp_ms, inclusive (default: now)"),
-        ("bucket" = Option<String>, Query, description = "Bucket size: \"1m\", \"5m\", \"1h\" (default: \"5m\")"),
+        ("bucket" = Option<String>, Query, description = "Bucket size: \"1m\", \"5m\", \"1h\" (default: \"5m\"). At least 1s, and large enough for the range to fit into 11000 buckets"),
     ),
     responses((status = 200, body = MetricsResponse), (status = 400, body = ApiError, description = "invalid_request_error"), (status = 500, body = ApiError, description = "query_failed"))
 )]
 pub async fn get_metrics(State(state): State<AppState>, Query(q): Query<MetricsQuery>) -> Response {
     let now = ananke_time::now_unix_ms();
-    let until = q.until.unwrap_or(now);
-    let since = q.since.unwrap_or(now - 3_600_000); // default: last 1h
+    // Nothing is recorded outside these bounds, so a range that goes beyond
+    // them does not need the buckets for it.
+    let until = q.until.unwrap_or(now).min(now);
+    let since = q
+        .since
+        .unwrap_or(now - 3_600_000) // default: last 1h
+        .max(now - METRICS_RETENTION.as_millis() as i64);
 
-    // Parse bucket size. Default 5 minutes.
-    let bucket_str = q.bucket.as_deref().unwrap_or("5m");
-    let bucket_ms = match crate::config::validate::parse_duration_ms(bucket_str) {
-        Ok(ms) => ms.max(1000) as i64, // minimum 1s bucket
-        Err(_) => {
-            return ApiErrorCode::InvalidRequest {
-                reason: format!("invalid bucket: {bucket_str}"),
-            }
-            .into_response();
-        }
+    let bucket = q.bucket.as_deref().unwrap_or("5m");
+    let bucket_ms = match bucket_width_ms(bucket, since, until) {
+        Ok(ms) => ms,
+        Err(reason) => return ApiErrorCode::InvalidRequest { reason }.into_response(),
     };
 
     let service_id = if let Some(name) = &q.service {
@@ -80,6 +81,7 @@ pub async fn get_metrics(State(state): State<AppState>, Query(q): Query<MetricsQ
                         completion_tokens: b.completion_tokens,
                         avg_duration_ms: b.avg_duration_ms,
                         error_count: b.error_count,
+                        rejected_count: b.rejected_count,
                         avg_ttft_ms: b.avg_ttft_ms,
                         output_tps: b.output_tps,
                         input_tps: b.input_tps,
@@ -94,6 +96,30 @@ pub async fn get_metrics(State(state): State<AppState>, Query(q): Query<MetricsQ
         }
         .into_response(),
     }
+}
+
+/// The narrowest bucket. A narrower one that is asked for becomes this.
+const MIN_BUCKET_MS: i64 = 1_000;
+
+/// How many buckets a range may take, for each service. All that is kept fits
+/// into buckets of one minute.
+const MAX_BUCKETS: i64 = 11_000;
+
+/// The width of a bucket for `[since, until]`, or what is wrong with it.
+fn bucket_width_ms(bucket: &str, since: i64, until: i64) -> Result<i64, String> {
+    let ms = parse_duration_ms(bucket)
+        .ok()
+        .and_then(|ms| i64::try_from(ms).ok())
+        .ok_or_else(|| format!("invalid bucket: {bucket}"))?
+        .max(MIN_BUCKET_MS);
+    let buckets = until.saturating_sub(since) / ms;
+    if buckets > MAX_BUCKETS {
+        return Err(format!(
+            "the bucket {bucket} is too small for the range: it takes {buckets} buckets, \
+             and the most is {MAX_BUCKETS}"
+        ));
+    }
+    Ok(ms)
 }
 
 #[derive(Debug, Deserialize)]

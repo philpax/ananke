@@ -99,6 +99,12 @@ impl RunLoop {
                         self.clear_running_ids();
                     }
                     self.record_drain_complete();
+                    if self.went_down_with_daemon(&exit).await {
+                        self.set_state(ServiceState::Stopped);
+                        return StartingOutcome::Exit;
+                    }
+                    let cause = self.describe_exit(run_id, &exit, "while it was running").await;
+                    self.record_lost_run(run_id, exit.is_ok(), cause).await;
                     self.set_state(ServiceState::Failed { retry_count: 0 });
                     return StartingOutcome::Break;
                 }

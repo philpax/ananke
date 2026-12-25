@@ -144,6 +144,7 @@ pub async fn run() -> Result<(), ExpectedError> {
         system: system.clone(),
         estimate_cache: crate::supervise::estimate_cache::EstimateCacheHandle::new(),
         mirror_changed: ananke_events::ChangeSignal::new(),
+        shutting_down: shutdown_rx.clone(),
         started_at: tokio::time::Instant::now(),
         reservations: crate::reservations::ReservationStore::default(),
     };

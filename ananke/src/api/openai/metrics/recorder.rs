@@ -162,6 +162,22 @@ impl MetricsRecorder {
         }
     }
 
+    /// Called instead of [`Self::finish`] for a request that the service never
+    /// answered. It counts as an error, and must not count towards anything
+    /// measured of the service: it has no duration or tokens, and no run, so
+    /// that a run is never restarted over requests that did not reach it.
+    pub fn reject(self, db: Database, status_code: u16) {
+        let at_ms = ananke_time::now_unix_ms() - self.start.elapsed().as_millis() as i64;
+        tokio::spawn(async move {
+            if let Err(e) = db
+                .count_rejected_request(self.service_id, self.endpoint, status_code, at_ms)
+                .await
+            {
+                warn!(error = %e, "failed to count a rejected request");
+            }
+        });
+    }
+
     /// Called when the response stream ends. Extracts any remaining
     /// data (e.g. usage from a non-streaming JSON body) and spawns a
     /// task to write the metric to the database.
@@ -226,6 +242,10 @@ impl ananke_proxy::ErasedRecorder for RequestMetricsRecorder {
 
     fn finish(self: Box<Self>, status_code: u16) {
         self.recorder.finish(self.db, status_code);
+    }
+
+    fn reject(self: Box<Self>, status_code: u16) {
+        self.recorder.reject(self.db, status_code);
     }
 }
 

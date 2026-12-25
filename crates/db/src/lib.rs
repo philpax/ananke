@@ -12,10 +12,12 @@
 mod container;
 mod devices;
 mod disabled;
+mod failures;
 #[cfg(target_os = "linux")]
 mod lock;
 mod metrics;
 mod metrics_query;
+mod rejections;
 mod reservations;
 mod restarts;
 mod running;

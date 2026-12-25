@@ -15,6 +15,7 @@ export const EVENT_TYPES = [
   "config_reloaded",
   "estimator_drift",
   "auto_restarted",
+  "start_failed",
   "reservation_placed",
   "reservation_removed",
 ] as const satisfies readonly EventType[];
@@ -87,6 +88,8 @@ export function eventTone(event: DaemonEvent): Tone {
     case "estimator_drift":
     case "auto_restarted":
       return "warn";
+    case "start_failed":
+      return "danger";
     case "allocation_changed":
     case "config_reloaded":
     case "reservation_placed":

@@ -23,18 +23,15 @@ async fn recorded_metrics(db: &Database, service_id: i64) -> i64 {
         .sum()
 }
 
-#[tokio::test]
-async fn per_service_proxy_records_token_endpoints_only() {
-    let (echo_listener, echo_port) = common::bind_ephemeral();
-    let (echo_shutdown_tx, echo_shutdown_rx) = watch::channel(false);
-    let echo_state = common::echo_server::EchoState::default();
-    tokio::spawn(common::echo_server::serve(
-        echo_listener,
-        echo_state,
-        echo_shutdown_rx,
-    ));
-    let _echo_shutdown = echo_shutdown_tx;
+/// A proxy in front of `upstream_port`, and what it records to.
+struct Proxy {
+    db: Database,
+    service_id: i64,
+    port: u16,
+    shutdown: watch::Sender<bool>,
+}
 
+async fn serve(upstream_port: Option<u16>) -> Proxy {
     let db = Database::open_in_memory().await.unwrap();
     let service_id = db
         .upsert_service("demo", ananke_time::now_unix_ms())
@@ -77,7 +74,7 @@ async fn per_service_proxy_records_token_endpoints_only() {
 
     tokio::spawn(proxy::serve_with_activity(
         proxy_addr,
-        Arc::new(move || Some(echo_port)),
+        Arc::new(move || upstream_port),
         shutdown_rx,
         before_request,
         inflight,
@@ -86,6 +83,33 @@ async fn per_service_proxy_records_token_endpoints_only() {
     ));
 
     tokio::time::sleep(Duration::from_millis(50)).await;
+
+    Proxy {
+        db,
+        service_id,
+        port: proxy_port,
+        shutdown: shutdown_tx,
+    }
+}
+
+#[tokio::test]
+async fn per_service_proxy_records_token_endpoints_only() {
+    let (echo_listener, echo_port) = common::bind_ephemeral();
+    let (echo_shutdown_tx, echo_shutdown_rx) = watch::channel(false);
+    let echo_state = common::echo_server::EchoState::default();
+    tokio::spawn(common::echo_server::serve(
+        echo_listener,
+        echo_state,
+        echo_shutdown_rx,
+    ));
+    let _echo_shutdown = echo_shutdown_tx;
+
+    let Proxy {
+        db,
+        service_id,
+        port: proxy_port,
+        shutdown: shutdown_tx,
+    } = serve(Some(echo_port)).await;
 
     let client = reqwest::Client::new();
 
@@ -126,4 +150,30 @@ async fn per_service_proxy_records_token_endpoints_only() {
     );
 
     let _ = shutdown_tx.send(true);
+}
+
+/// The service has stopped by the time that the request would be forwarded.
+#[tokio::test]
+async fn a_request_that_finds_no_child_counts_as_rejected() {
+    let proxy = serve(None).await;
+    let client = reqwest::Client::new();
+    for path in ["/health", "/v1/chat/completions"] {
+        let url = format!("http://127.0.0.1:{}{path}", proxy.port);
+        let response = client.post(url).body("{}").send().await.unwrap();
+        assert_eq!(response.status(), 502, "{path}");
+    }
+    let mut buckets = Vec::new();
+    for _ in 0..50 {
+        let query = proxy
+            .db
+            .query_request_metrics(Some(proxy.service_id), 0, i64::MAX, i64::MAX);
+        buckets = query.await.unwrap();
+        if !buckets.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(buckets[0].request_count, 1, "chat only, not health");
+    assert_eq!(buckets[0].rejected_count, 1);
+    let _ = proxy.shutdown.send(true);
 }

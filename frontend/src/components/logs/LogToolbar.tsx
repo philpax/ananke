@@ -87,4 +87,5 @@ const STREAMS: readonly StreamFilter[] = [
   "stdout",
   "stderr",
   "combined",
+  "daemon",
 ];

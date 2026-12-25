@@ -72,3 +72,18 @@ Emitted when a `Running` service is drained and respawned by its auto-restart po
   "at_ms": 1700000000000
 }
 ```
+
+#### `start_failed`
+
+Emitted when a service fails to start. `kind` is one of the [failure kinds](#failures) that are failed starts, and `message` is a human-readable reason. The run `run_id` has the same reason at the end of its log. The `state_changed` event that follows says whether the service may try again. A service that crashes once it is running emits only `state_changed`.
+
+```json
+{
+  "type": "start_failed",
+  "service": "demo",
+  "kind": "exited_early",
+  "message": "the process exited with code 1 before its health check passed; its last output was: error: failed to load model",
+  "run_id": 1700000000000,
+  "at_ms": 1700000004000
+}
+```

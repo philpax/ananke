@@ -11,7 +11,7 @@ use ananke_tracking::{
     rolling::RollingTable,
 };
 use parking_lot::Mutex;
-use tokio::time::Instant;
+use tokio::{sync::watch, time::Instant};
 
 use crate::{
     config::manager::ConfigManager,
@@ -43,6 +43,9 @@ pub struct AppState {
     /// Bumped whenever any supervisor's mirrored state, run id, or pid
     /// changes; shared with every supervisor through `SupervisorDeps`.
     pub mirror_changed: ChangeSignal,
+    /// Set once the daemon has been told to stop; shared with every supervisor
+    /// through `SupervisorDeps`.
+    pub shutting_down: watch::Receiver<bool>,
     /// When the daemon started, for the uptime `GET /api/info` reports. A
     /// `tokio` instant so tests on paused time see a deterministic uptime.
     pub started_at: Instant,
@@ -69,6 +72,7 @@ impl AppState {
             activity: self.activity.clone(),
             estimate_cache: self.estimate_cache.clone(),
             mirror_changed: self.mirror_changed.clone(),
+            shutting_down: self.shutting_down.clone(),
         }
     }
 
@@ -79,7 +83,7 @@ impl AppState {
     /// proxy-listener set, so build it once and clone it.
     pub fn provisioning_deps(
         &self,
-        shutdown_rx: tokio::sync::watch::Receiver<bool>,
+        shutdown_rx: watch::Receiver<bool>,
     ) -> crate::supervise::provision::ProvisioningDeps {
         let metrics_db = self.db.clone();
         crate::supervise::provision::ProvisioningDeps {

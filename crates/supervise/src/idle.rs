@@ -5,11 +5,12 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use ananke_allocator::AllocationTable;
+use ananke_api::shared::FailureKind;
 use ananke_config::DeviceSlot;
 use ananke_devices::DeviceSnapshot;
 use smol_str::SmolStr;
 use tokio::time::Instant;
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::{
     RunLoop, Step,
@@ -187,15 +188,37 @@ impl RunLoop {
         }
     }
 
-    /// Body of an `Ensure` received while Idle. Returns `true` if the
-    /// reservation succeeded and the state has transitioned to Starting (so
-    /// the Idle loop should break); `false` if the ensure was rejected and
+    /// Record a start that could not be planned, for a reason that has nothing
+    /// to do with free memory, and leave Idle. Returns why.
+    ///
+    /// Leaving is what makes requests that arrive together count as one
+    /// failure: the rest of them find the service backing off instead of each
+    /// planning a start that fails in the same way.
+    async fn fail_plan(&mut self, failure: ReservationFailure) -> String {
+        let (failure, next) = self
+            .conclude_failed_start(None, FailureKind::PlanFailed, failure.message().into())
+            .await;
+        self.set_state(next);
+        failure.message
+    }
+
+    /// Body of an `Ensure` received while Idle. Returns `true` if the state
+    /// has moved on (so the Idle loop should break), which it does to Starting
+    /// when the reservation succeeded and to Failed or Disabled when the start
+    /// could not be planned; `false` if the ensure was rejected and
     /// the loop should keep waiting for the next command.
     pub(crate) async fn handle_idle_ensure(
         &mut self,
         ack: tokio::sync::oneshot::Sender<EnsureResponse>,
         source: EnsureSource,
     ) -> bool {
+        if let Some(wait) = self.background_retry_wait(source) {
+            let _ = ack.send(EnsureResponse::Unavailable(EnsureFailure::StartFailed(
+                format!("the last start failed; trying again in {}s", wait.as_secs()),
+            )));
+            return false;
+        }
+
         let mut snap = self.deps.snapshot.read().clone();
         let table = self.deps.allocations.lock().clone();
 
@@ -256,16 +279,11 @@ impl RunLoop {
                 }
             }
             Err(other) => {
-                let msg = other.message();
-                warn!(
-                    service = %self.init.identity.name,
-                    reason = %msg,
-                    "ensure failed: reservation computation error"
-                );
-                let _ = ack.send(EnsureResponse::Unavailable(EnsureFailure::ServiceDisabled(
-                    msg,
+                let message = self.fail_plan(other).await;
+                let _ = ack.send(EnsureResponse::Unavailable(EnsureFailure::StartFailed(
+                    message,
                 )));
-                return false;
+                return true;
             }
         };
 
@@ -298,7 +316,7 @@ impl RunLoop {
             }
         }
 
-        if let Some(in_use) = self.port_conflict(&victims) {
+        if let Some(in_use) = self.port_conflict(&victims).await {
             let reason = in_use.to_string();
             let _ = ack.send(EnsureResponse::Unavailable(EnsureFailure::StartFailed(
                 reason,
@@ -482,8 +500,9 @@ impl RunLoop {
                 }
             }
             Err(other) => {
-                self.fail_queue(StartFailureKind::Disabled, other.message());
-                return false;
+                let message = self.fail_plan(other).await;
+                self.fail_queue(StartFailureKind::LaunchFailed, message);
+                return true;
             }
         };
 
@@ -514,7 +533,7 @@ impl RunLoop {
 
         // Waiting for memory does not free the port, so the queue is no place
         // to wait for it.
-        if let Some(in_use) = self.port_conflict(&victims) {
+        if let Some(in_use) = self.port_conflict(&victims).await {
             self.fail_queue(StartFailureKind::LaunchFailed, in_use.to_string());
             return false;
         }

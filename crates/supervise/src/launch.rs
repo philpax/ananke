@@ -13,6 +13,7 @@ use ananke_allocator::placement::CommandArgs;
 use ananke_config::{manager::PortInUse, validate::ServiceConfig};
 use ananke_db::{Database, models::RunningService};
 use ananke_devices::Allocation;
+use ananke_errors::ExpectedError;
 use ananke_system::SystemDeps;
 use tracing::{info, warn};
 
@@ -85,11 +86,9 @@ pub async fn launch_workload(
     system: &SystemDeps,
     db: &Database,
 ) -> Result<LaunchedWorkload, LaunchError> {
-    let previous = db
-        .max_run_id(service_id)
+    let run_id = allocate_run_id(db, service_id)
         .await
         .map_err(|e| LaunchError::RunId(e.to_string()))?;
-    let run_id = next_run_id(ananke_tracking::now_unix_ms(), previous);
     let allocation_json = allocation_json(svc, alloc);
 
     if svc.container.is_some() {
@@ -117,6 +116,12 @@ pub async fn launch_workload(
         )
         .await
     }
+}
+
+/// A run id for the service's next run.
+pub(crate) async fn allocate_run_id(db: &Database, service_id: i64) -> Result<i64, ExpectedError> {
+    let previous = db.max_run_id(service_id).await?;
+    Ok(next_run_id(ananke_tracking::now_unix_ms(), previous))
 }
 
 /// Pick the next run id: the launch time in ms, clamped to exceed every id the

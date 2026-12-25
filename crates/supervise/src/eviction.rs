@@ -151,14 +151,14 @@ impl RunLoop {
     /// That goes for a service that is stopping, too: it can take minutes to
     /// leave the port, and a start that waited would keep the memory unused, and
     /// its own commands unread, for as long. The next try finds out.
-    pub(crate) fn port_conflict(&mut self, victims: &[SmolStr]) -> Option<PortInUse> {
+    pub(crate) async fn port_conflict(&mut self, victims: &[SmolStr]) -> Option<PortInUse> {
         let port = self.current_svc().private_port;
         let in_use = self.deps.config.port_in_use(port)?;
         if victims.contains(&in_use.service) {
             return None;
         }
-        warn!(service = %self.init.identity.name, reason = %in_use, "start refused");
         self.packed_for_spawn = None;
+        self.note_port_refusal(&in_use).await;
         Some(in_use)
     }
 

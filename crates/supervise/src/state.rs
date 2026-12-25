@@ -14,6 +14,8 @@ pub enum ServiceState {
     Idle,
     Stopped,
     Evicted,
+    /// Waiting out a backoff after a failure. `retry_count` is how many starts
+    /// had failed within the flap window before this one.
     Failed {
         retry_count: u8,
     },
@@ -75,7 +77,6 @@ pub enum Event {
     DrainComplete,
     Stopped,
     LaunchFailed,
-    HealthTimedOut,
     UserEnable,
     UserDisable,
     RetryAfterBackoff,
@@ -114,20 +115,7 @@ pub fn try_transition(from: &ServiceState, event: Event) -> Option<ServiceState>
         (Draining, Event::DrainComplete) => Some(Idle),
         (Draining, Event::Stopped) => Some(Stopped),
         (Stopped, Event::SpawnRequested) => Some(Starting),
-        (Failed { retry_count }, Event::RetryAfterBackoff) => {
-            if *retry_count >= 2 {
-                Some(Disabled {
-                    reason: DisableReason::LaunchFailed,
-                })
-            } else {
-                Some(Failed {
-                    retry_count: retry_count + 1,
-                })
-            }
-        }
-        (Starting, Event::HealthTimedOut) => Some(Disabled {
-            reason: DisableReason::HealthTimeout,
-        }),
+        (Failed { .. }, Event::RetryAfterBackoff) => Some(Idle),
         (Running, Event::AutoRestartLoop) => Some(Disabled {
             reason: DisableReason::AutoRestartLoop,
         }),
@@ -160,29 +148,14 @@ mod tests {
     }
 
     #[test]
-    fn starting_health_timeout_disables_with_reason() {
-        assert_eq!(
-            transition(&ServiceState::Starting, Event::HealthTimedOut),
-            ServiceState::Disabled {
-                reason: DisableReason::HealthTimeout,
-            },
-        );
-    }
-
-    #[test]
-    fn failed_retries_up_to_three_times_then_disables() {
-        let s0 = ServiceState::Failed { retry_count: 0 };
-        let s1 = transition(&s0, Event::RetryAfterBackoff);
-        assert_eq!(s1, ServiceState::Failed { retry_count: 1 });
-        let s2 = transition(&s1, Event::RetryAfterBackoff);
-        assert_eq!(s2, ServiceState::Failed { retry_count: 2 });
-        let s3 = transition(&s2, Event::RetryAfterBackoff);
-        assert_eq!(
-            s3,
-            ServiceState::Disabled {
-                reason: DisableReason::LaunchFailed,
-            },
-        );
+    fn failed_goes_idle_after_its_backoff_however_often_it_failed() {
+        for retry_count in [0, 1, 2, u8::MAX] {
+            let failed = ServiceState::Failed { retry_count };
+            assert_eq!(
+                transition(&failed, Event::RetryAfterBackoff),
+                ServiceState::Idle
+            );
+        }
     }
 
     #[test]

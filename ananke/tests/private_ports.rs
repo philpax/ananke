@@ -15,21 +15,22 @@ use std::{
     net::TcpListener,
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::Duration,
 };
 
 use ananke::{
     api::{management, openai},
-    supervise::{drain::DrainReason, state::ServiceState},
+    supervise::{EnsureSource, drain::DrainReason, state::ServiceState},
 };
-use ananke_api::events::Event;
+use ananke_api::{events::Event, shared::FailureKind};
+use ananke_db::models::ServiceFailure;
 use ananke_system::{FakeProcessState, FakeSpawner, InMemoryFs, container::FakeContainerEngine};
 use axum::{
     Router,
     body::{Body, to_bytes},
-    http::Request,
+    http::{Request, StatusCode},
     routing::any,
 };
 use common::{
@@ -48,12 +49,17 @@ use tower::util::ServiceExt;
 /// How many private ports each test has.
 const PORTS: u16 = 8;
 
+/// The health timeout of [`Kind::SlowToLoad`].
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// The daemon under test, with a server on every private port that answers for
 /// the child that was launched there.
 struct Fixture {
     h: TestHarness,
     daemon: Daemon,
     containers: Arc<FakeContainerEngine>,
+    /// Whether the health check of [`Kind::SlowToLoad`] passes.
+    loaded: Arc<AtomicBool>,
     /// Without a pool, as a kept connection would outlive a proxy that closes.
     client: reqwest::Client,
     first_port: u16,
@@ -70,6 +76,8 @@ enum Kind {
     Command,
     /// A command with a `private_port`, counted from the first of the range.
     Fixed(u16),
+    /// The same, with a health check that passes once [`Fixture::loaded`] is set.
+    SlowToLoad(u16),
     /// A command in a container that listens on port 9000 of its own network.
     Bridged,
     /// A command in a container on the host's network.
@@ -93,7 +101,8 @@ impl Fixture {
         let public = names.into_iter().zip(released.iter().map(port)).collect();
         // The proxies bind these themselves.
         drop(released);
-        serve_children(listeners, &h.process_spawner);
+        let loaded = Arc::default();
+        serve_children(listeners, &h.process_spawner, &loaded);
         let model = synth_gguf::Builder::new().arch("qwen3").build();
         let fs = InMemoryFs::new().with("/m.gguf", model);
         let config = toml(services, first_port, &public);
@@ -102,6 +111,7 @@ impl Fixture {
             h,
             daemon,
             containers,
+            loaded,
             client: reqwest::Client::builder()
                 .pool_max_idle_per_host(0)
                 .build()
@@ -144,6 +154,24 @@ impl Fixture {
         let port = self.first_port + port;
         let reason = format!("private port {port} is in use by service {holder}");
         assert!(answer.contains(&reason), "{answer}");
+    }
+
+    /// Check what `gamma`'s failures are, newest first: a crash, or a start that
+    /// the named service kept off its port.
+    async fn assert_history(&self, expected: &[&str]) {
+        let db = &self.daemon.state.db;
+        let id = db.resolve_service_id("gamma").await.unwrap().unwrap();
+        let failures = db.recent_service_failures(id, 50).await.unwrap();
+        let is = |failure: &ServiceFailure, expected: &str| match expected {
+            "crash" => failure.kind == FailureKind::Crashed,
+            holder => {
+                self.assert_in_use(&failure.message, 3, holder);
+                failure.kind == FailureKind::LaunchFailed && failure.consequence.is_none()
+            }
+        };
+        assert_eq!(failures.len(), expected.len(), "{failures:?}");
+        let mut pairs = failures.iter().zip(expected);
+        assert!(pairs.all(|(f, e)| is(f, e)), "{failures:?}");
     }
 
     /// The answer on the service's own port, or the error without one.
@@ -243,6 +271,12 @@ fn toml(services: &[Service], first_port: u16, public: &BTreeMap<&str, u16>) -> 
             Kind::LlamaCpp => llama_cpp,
             Kind::Command => command,
             Kind::Fixed(port) => format!("{command}\nprivate_port = {}", first_port + port),
+            Kind::SlowToLoad(port) => format!(
+                "{command}\nprivate_port = {}\n\
+                 health = {{ http = \"/loaded\", timeout = \"{}s\" }}",
+                first_port + port,
+                HEALTH_TIMEOUT.as_secs()
+            ),
             Kind::Bridged => container("network = \"bridge\", container_port = 9000"),
             Kind::HostNetwork => container("network = \"host\""),
             Kind::RenamedFrom(old) => format!("{llama_cpp}\nmigrate_from = \"{old}\""),
@@ -276,22 +310,33 @@ fn free_ports(more: u16) -> Vec<TcpListener> {
 
 /// Answer on every one of `listeners` for the child that was launched on its
 /// port.
-fn serve_children(listeners: Vec<TcpListener>, spawner: &Arc<FakeSpawner>) {
+fn serve_children(
+    listeners: Vec<TcpListener>,
+    spawner: &Arc<FakeSpawner>,
+    loaded: &Arc<AtomicBool>,
+) {
     for listener in listeners {
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
         let listener = tokio::net::TcpListener::from_std(listener).unwrap();
         let spawner = spawner.clone();
-        let app = Router::new().fallback(any(move || async move {
-            match children_on(&spawner, port).as_slice() {
-                [name] => (axum::http::StatusCode::OK, name.clone()),
-                [] => (
-                    axum::http::StatusCode::BAD_GATEWAY,
-                    format!("no child on port {port}"),
-                ),
-                many => panic!("port {port} is shared by {many:?}"),
+        let (loaded, children) = (loaded.clone(), spawner.clone());
+        let is_loaded = any(move || async move {
+            if loaded.load(Ordering::Relaxed) && !children_on(&children, port).is_empty() {
+                StatusCode::OK
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
             }
-        }));
+        });
+        let app = Router::new()
+            .route("/loaded", is_loaded)
+            .fallback(any(move || async move {
+                match children_on(&spawner, port).as_slice() {
+                    [name] => (StatusCode::OK, name.clone()),
+                    [] => (StatusCode::BAD_GATEWAY, format!("no child on port {port}")),
+                    many => panic!("port {port} is shared by {many:?}"),
+                }
+            }));
         tokio::spawn(async move { axum::serve(listener, app).await });
     }
 }
@@ -565,6 +610,68 @@ async fn services_with_the_same_fixed_port_run_in_turn() {
     settle().await;
     let beta = f.daemon.state.registry.get("beta").unwrap();
     beta.begin_drain(DrainReason::Eviction).await;
+    f.assert_reaches_its_child("gamma").await;
+    f.shut_down().await;
+}
+
+/// A start is probed where its child was launched for as long as it goes on,
+/// which includes the time that it still has after its deadline.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_past_its_deadline_is_still_probed_on_its_own_port() {
+    let f = Fixture::boot(&[("beta", Kind::SlowToLoad(3))]).await;
+    let beta = f.daemon.state.registry.get("beta").unwrap();
+    drop(beta.ensure(EnsureSource::UserRequest).await);
+    tokio::time::sleep(HEALTH_TIMEOUT + Duration::from_secs(1)).await;
+    f.apply(&[("beta", Kind::SlowToLoad(5))]).await;
+    assert_eq!(beta.peek_state(), ServiceState::Starting);
+
+    f.loaded.store(true, Ordering::Relaxed);
+    f.assert_reaches_its_child("beta").await;
+    assert_eq!(f.children(), [(3, "beta".into())]);
+    assert_eq!(f.reported_port("beta").await, 3);
+    f.shut_down().await;
+}
+
+/// `beta` has the port that `gamma` and `delta` want as well, and a client asks
+/// for `gamma` every second. None of the refusals counts, and they are reported
+/// once, so that they do not push `gamma`'s crash out of its history.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_that_is_refused_its_port_is_reported_once_and_never_counts() {
+    let on = |name| (name, Kind::Fixed(3));
+    let f = Fixture::boot(&[on("beta"), on("delta"), on("gamma")]).await;
+    let refuse_for_two_minutes = async |holder| {
+        f.assert_reaches_its_child(holder).await;
+        for _ in 0..120 {
+            f.assert_in_use(&f.direct("gamma").await, 3, holder);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    };
+    let gamma = f.daemon.state.registry.get("gamma").unwrap();
+    f.assert_reaches_its_child("gamma").await;
+    let mut events = f.daemon.state.events.subscribe();
+    let pid = gamma.peek().pid.unwrap() as u32;
+    assert!(f.h.process_spawner.exit(pid, 1));
+    settle().await;
+
+    refuse_for_two_minutes("beta").await;
+    f.assert_history(&["beta", "crash"]).await;
+    // Another service on the port is news.
+    f.stop("beta").await;
+    refuse_for_two_minutes("delta").await;
+    f.assert_history(&["delta", "beta", "crash"]).await;
+    // So is the same one, after `gamma` has run.
+    f.stop("delta").await;
+    f.assert_reaches_its_child("gamma").await;
+    f.stop("gamma").await;
+    refuse_for_two_minutes("delta").await;
+    f.assert_history(&["delta", "delta", "beta", "crash"]).await;
+
+    let mut told = 0;
+    while let Ok(event) = events.try_recv() {
+        told += usize::from(matches!(event, Event::StartFailed { .. }));
+    }
+    assert_eq!(told, 3, "one event for each on record");
+    f.stop("delta").await;
     f.assert_reaches_its_child("gamma").await;
     f.shut_down().await;
 }

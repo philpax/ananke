@@ -5,14 +5,17 @@
 
 mod common;
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, sync::atomic::Ordering, time::Duration};
 
 use ananke::{
     api::{management, openai},
     config::{AllocationMode, DeviceSlot, Lifecycle, PlacementPolicy},
-    supervise::{EnsureResponse, EnsureSource, StartOutcome, state::ServiceState},
+    supervise::{
+        EnsureResponse, EnsureSource, StartOutcome, drain::DrainReason, state::ServiceState,
+    },
 };
 use ananke_api::{
+    events::Event,
     reservations::{CreateReservationResponse, ReservationsResponse},
     shared::ServiceStateKind,
 };
@@ -795,6 +798,48 @@ async fn a_start_that_is_making_room_gives_it_up_to_a_reservation() {
     h.cleanup().await;
 }
 
+/// `gamma` cannot start while `beta` is on its port, and `beta` has a request to
+/// finish. That claims no memory and is no failure of `gamma`, and a reservation
+/// waits for neither of them.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_that_is_refused_its_port_does_not_hold_up_a_reservation() {
+    let beta = drains_only_when_quiet(service("beta", 2));
+    let (mut delta, mut gamma) = (service("delta", 10), service("gamma", 10));
+    (delta.priority, gamma.priority) = (10, 90);
+    gamma.auto_restart.max_restarts = 1;
+    let h = build_harness(vec![beta, delta, gamma]).await;
+    *h.state.snapshot.write() = cpu_snapshot(15);
+    for name in ["beta", "delta"] {
+        let (st, body) = chat(&h.state, name).await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+    }
+    let mut services = h.state.config.effective().services.clone();
+    services[2].private_port = services[0].private_port;
+    common::reload(&h, services, &[]);
+    let guard = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("beta")));
+    let beta = h.state.registry.get("beta").unwrap();
+    tokio::spawn(async move { beta.begin_drain(DrainReason::UserKilled).await });
+    until("beta is stopping", || {
+        state_of(&h.state, "beta") == ServiceState::Draining
+    })
+    .await;
+
+    let (st, body) = chat(&h.state, "gamma").await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.contains("in use by service beta"), "{body}");
+    assert_eq!(state_of(&h.state, "gamma"), ServiceState::Idle);
+    assert!(holds(&h.state, "delta") && !holds(&h.state, "gamma"));
+
+    let body = format!(r#"{{"devices":{{"cpu":{}}}}}"#, 12 * GIB);
+    let (st, body) = reserve(&h.state, &body).await;
+    assert_eq!(st, StatusCode::CREATED, "{body}");
+    let created: CreateReservationResponse = serde_json::from_str(&body).unwrap();
+    assert_eq!(created.evicted, ["delta"]);
+    assert_eq!(state_of(&h.state, "beta"), ServiceState::Draining);
+    drop(guard);
+    h.cleanup().await;
+}
+
 async fn get_json(state: &ananke::daemon::app_state::AppState, uri: &str) -> serde_json::Value {
     let (st, body) = send(management::router(state.clone()), "GET", uri, None).await;
     assert_eq!(st, StatusCode::OK, "{uri}: {body}");
@@ -862,5 +907,63 @@ async fn a_placement_preview_counts_reserved_memory_as_taken() {
     }
     assert_eq!(taken_by_others("alpha").await, 13);
 
+    h.cleanup().await;
+}
+
+/// Neither a start that a reservation stops nor one that it leaves no room for
+/// went wrong, so neither uses up the starts that a service may fail. The
+/// requests are turned away all the same, and count as such.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_reservation_in_the_way_of_a_start_is_not_a_failed_start() {
+    let mut demo = service("demo", 10);
+    demo.auto_restart.max_restarts = 1;
+    let h = build_harness(vec![demo]).await;
+    *h.state.snapshot.write() = cpu_snapshot(15);
+    let mut events = h.state.events.subscribe();
+    let id = h.state.db.resolve_service_id("demo").await.unwrap();
+
+    // The child is up but not healthy yet, so the start is under way.
+    h.echo_state.unhealthy.store(true, Ordering::Relaxed);
+    let start = ensure(&h, "demo").await;
+    until("the child is up", || {
+        h.state.registry.get("demo").unwrap().peek().pid.is_some()
+    })
+    .await;
+    assert_eq!(state_of(&h.state, "demo"), ServiceState::Starting);
+    assert_eq!(reserve_now(&h.state, 8).await, vec!["demo"]);
+    assert!(!started(start).await);
+    until("demo has stopped", || !holds(&h.state, "demo")).await;
+    assert_eq!(state_of(&h.state, "demo"), ServiceState::Idle);
+
+    h.echo_state.unhealthy.store(false, Ordering::Relaxed);
+    for _ in 0..3 {
+        let (st, body) = chat(&h.state, "demo").await;
+        assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body.contains("insufficient_capacity"), "{body}");
+        assert_eq!(state_of(&h.state, "demo"), ServiceState::Idle);
+    }
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let query = h.state.db.query_request_metrics(id, 0, i64::MAX, i64::MAX);
+            if query.await.unwrap().iter().any(|b| b.rejected_count == 3) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the rejected requests are counted");
+
+    let failures = h.state.db.recent_service_failures(id.unwrap(), 10);
+    assert!(failures.await.unwrap().is_empty());
+    while let Ok(event) = events.try_recv() {
+        assert!(!matches!(event, Event::StartFailed { .. }), "{event:?}");
+    }
+
+    let uri = "/api/reservations/1";
+    let (st, _) = send(management::router(h.state.clone()), "DELETE", uri, None).await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+    let (st, body) = chat(&h.state, "demo").await;
+    assert_eq!(st, StatusCode::OK, "nothing keeps it from starting: {body}");
     h.cleanup().await;
 }

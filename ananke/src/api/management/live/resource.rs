@@ -95,7 +95,8 @@ pub(crate) fn wants_event(resource: &LiveResource, event: &Event) -> bool {
             Event::StateChanged { service, .. }
             | Event::AllocationChanged { service, .. }
             | Event::EstimatorDrift { service, .. }
-            | Event::AutoRestarted { service, .. } => service.as_str() == name,
+            | Event::AutoRestarted { service, .. }
+            | Event::StartFailed { service, .. } => service.as_str() == name,
             // A placement preview reads every row of the allocation table.
             Event::ConfigReloaded { .. }
             | Event::ReservationPlaced { .. }

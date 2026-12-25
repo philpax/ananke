@@ -1,11 +1,13 @@
-//! Pre-bucketed time-series queries over `request_metrics` for the
-//! `/api/metrics` endpoint. The write and retention side lives in the
+//! Pre-bucketed time-series queries over `request_metrics` and
+//! `rejected_requests` for the `/api/metrics` endpoint. The write and retention side lives in the
 //! sibling `metrics` module.
+
+use std::collections::BTreeMap;
 
 use ananke_errors::ExpectedError;
 use rusqlite::params;
 
-use crate::Database;
+use crate::{Database, rejections::RejectedBucket};
 
 impl Database {
     /// Query aggregated request metrics for the JSON `/api/metrics` endpoint.
@@ -13,6 +15,20 @@ impl Database {
     /// Each bucket is scoped to a single service so the frontend can distinguish
     /// per-service contributions when no service filter is given.
     pub async fn query_request_metrics(
+        &self,
+        service_id: Option<i64>,
+        since_ms: i64,
+        until_ms: i64,
+        bucket_ms: i64,
+    ) -> Result<Vec<MetricBucket>, ExpectedError> {
+        let answered = self.answered_buckets(service_id, since_ms, until_ms, bucket_ms)?;
+        let rejected = self.rejected_buckets(service_id, since_ms, until_ms, bucket_ms)?;
+        Ok(with_rejections(answered, rejected))
+    }
+
+    /// The part of [`Self::query_request_metrics`] that is about requests the
+    /// service answered.
+    fn answered_buckets(
         &self,
         service_id: Option<i64>,
         since_ms: i64,
@@ -107,12 +123,47 @@ impl Database {
                     output_tps: tps(output_tokens, output_ms),
                     input_tps: tps(input_tokens, input_ms),
                     effective_tps: tps(effective_tokens, effective_ms),
+                    rejected_count: 0,
                 })
             })
             .map_err(|e| self.db_err(e))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| self.db_err(e))
     }
+}
+
+/// Add the requests that were never answered to the buckets of those that were,
+/// keeping the order by bucket and then by service.
+fn with_rejections(
+    answered: Vec<MetricBucket>,
+    rejected: Vec<RejectedBucket>,
+) -> Vec<MetricBucket> {
+    let mut buckets: BTreeMap<_, _> = answered
+        .into_iter()
+        .map(|b| ((b.bucket_start, b.service.clone()), b))
+        .collect();
+    for r in rejected {
+        let bucket = buckets
+            .entry((r.bucket_start, r.service.clone()))
+            .or_insert_with(|| MetricBucket {
+                service: r.service,
+                bucket_start: r.bucket_start,
+                request_count: 0,
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                avg_duration_ms: None,
+                error_count: 0,
+                rejected_count: 0,
+                avg_ttft_ms: None,
+                output_tps: None,
+                input_tps: None,
+                effective_tps: None,
+            });
+        bucket.request_count += r.count;
+        bucket.error_count += r.errors;
+        bucket.rejected_count += r.count;
+    }
+    buckets.into_values().collect()
 }
 
 /// One time bucket of aggregated request metrics, scoped to a single service.
@@ -125,6 +176,10 @@ pub struct MetricBucket {
     pub completion_tokens: i64,
     pub avg_duration_ms: Option<f64>,
     pub error_count: i64,
+    /// How many of the requests the service never answered. They are errors
+    /// without a duration or tokens, so weight an average by the others, with
+    /// [`Self::answered_count`].
+    pub rejected_count: i64,
     /// Average time-to-first-token in milliseconds (streaming requests only).
     pub avg_ttft_ms: Option<f64>,
     /// Output tokens per second during decode: completion tokens divided
@@ -142,6 +197,13 @@ pub struct MetricBucket {
     /// that generated no tokens (e.g. only embeddings or stalled requests) is
     /// `None`, not zero.
     pub effective_tps: Option<f64>,
+}
+
+impl MetricBucket {
+    /// The requests that the averages and rates of the bucket are about.
+    pub fn answered_count(&self) -> i64 {
+        self.request_count - self.rejected_count
+    }
 }
 
 #[cfg(test)]

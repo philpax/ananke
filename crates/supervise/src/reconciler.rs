@@ -288,6 +288,7 @@ mod tests {
             activity: activity.clone(),
             estimate_cache: crate::estimate_cache::EstimateCacheHandle::new(),
             mirror_changed: ananke_events::ChangeSignal::new(),
+            shutting_down: tokio::sync::watch::channel(false).1,
         };
 
         for svc in services {

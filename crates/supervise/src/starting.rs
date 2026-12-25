@@ -4,21 +4,29 @@
 
 use std::time::{Duration, Instant};
 
-use tracing::{error, info, warn};
+use ananke_api::shared::FailureKind;
+use tracing::{info, warn};
 
 use crate::{
     RunLoop, STARTING_SIGTERM_GRACE, StartingOutcome, Step, drain,
     handle::{StartFailure, StartFailureKind, StartOutcome},
     health::{HealthConfig, HealthOutcome, wait_healthy},
-    launch::launch_workload,
+    launch::{LaunchError, launch_workload},
     logs::{spawn_pump_combined, spawn_pump_stderr, spawn_pump_stdout},
-    state::{DisableReason, Event as StateEvent, ServiceState, transition},
-    workload::ManagedWorkload,
+    state::{Event as StateEvent, ServiceState, transition},
+    workload::{ManagedWorkload, WorkloadExit},
 };
 
 /// If a child dies with SIGKILL within this window from spawn, we treat it
 /// as an OOM kill and bump the rolling safety factor for the next attempt.
 const OOM_KILL_WINDOW: Duration = Duration::from_secs(30);
+
+/// How long after its health check timed out a child may still become healthy
+/// or exit on its own. One that is failing slowly, such as in a driver that
+/// takes long to give up on an allocation, then gets to say what went wrong
+/// instead of being stopped with nothing but "timed out" to show for it. One
+/// that is just about ready is kept, which beats loading it again.
+const HEALTH_GRACE: Duration = Duration::from_secs(10);
 
 impl RunLoop {
     /// The whole Starting → Running → (Draining|Idle|Failed|Disabled)
@@ -55,15 +63,21 @@ impl RunLoop {
         };
         let launched = match launch.await {
             Ok(l) => l,
+            // Another start took the port while this one made room.
+            Err(LaunchError::PortInUse(by)) => {
+                self.note_port_refusal(&by).await;
+                let failure = StartFailure {
+                    kind: StartFailureKind::LaunchFailed,
+                    message: by.to_string(),
+                };
+                self.fail_start(failure, ServiceState::Idle);
+                return Step::Continue;
+            }
             Err(e) => {
-                error!(error = %e, "launch failed; aborting spawn");
-                self.fail_start(
-                    StartFailure {
-                        kind: StartFailureKind::LaunchFailed,
-                        message: e.to_string(),
-                    },
-                    ServiceState::Failed { retry_count: 0 },
-                );
+                let (failure, next) = self
+                    .conclude_failed_start(None, FailureKind::LaunchFailed, e.to_string().into())
+                    .await;
+                self.fail_start(failure, next);
                 return Step::Continue;
             }
         };
@@ -118,30 +132,25 @@ impl RunLoop {
 
         self.set_running_ids(run_id, pid);
 
-        if let Some(stdout) = workload.take_stdout() {
-            spawn_pump_stdout(
-                stdout,
-                self.init.service_id,
-                run_id,
-                self.deps.batcher.clone(),
-            );
-        }
-        if let Some(stderr) = workload.take_stderr() {
-            spawn_pump_stderr(
-                stderr,
-                self.init.service_id,
-                run_id,
-                self.deps.batcher.clone(),
-            );
-        }
-        for combined in workload.take_combined() {
-            spawn_pump_combined(
-                combined,
-                self.init.service_id,
-                run_id,
-                self.deps.batcher.clone(),
-            );
-        }
+        let service_id = self.init.service_id;
+        let batcher = &self.deps.batcher;
+        self.log_pumps.clear();
+        self.log_pumps.extend(
+            workload
+                .take_stdout()
+                .map(|r| spawn_pump_stdout(r, service_id, run_id, batcher.clone())),
+        );
+        self.log_pumps.extend(
+            workload
+                .take_stderr()
+                .map(|r| spawn_pump_stderr(r, service_id, run_id, batcher.clone())),
+        );
+        self.log_pumps.extend(
+            workload
+                .take_combined()
+                .into_iter()
+                .map(|r| spawn_pump_combined(r, service_id, run_id, batcher.clone())),
+        );
 
         // When no health check path is configured, transition to Running
         // immediately after spawn.
@@ -149,9 +158,11 @@ impl RunLoop {
             let health_cfg = HealthConfig {
                 url: format!("http://127.0.0.1:{}{}", current.private_port, http_path),
                 probe_interval: Duration::from_millis(current.health.probe_interval_ms),
-                timeout: Duration::from_millis(current.health.timeout_ms),
+                timeout: Duration::from_millis(current.health.timeout_ms) + HEALTH_GRACE,
             };
 
+            let deadline =
+                tokio::time::Instant::now() + Duration::from_millis(current.health.timeout_ms);
             let mut health_task = tokio::spawn(wait_healthy(health_cfg));
 
             let step = loop {
@@ -172,7 +183,10 @@ impl RunLoop {
                         } else {
                             self.clear_running_ids();
                         }
-                        break self.on_child_exit_during_start(exit, spawn_time);
+                        let late = tokio::time::Instant::now() >= deadline;
+                        break self
+                            .on_child_exit_during_start(exit, spawn_time, run_id, late)
+                            .await;
                     }
                     outcome = &mut health_task => {
                         match self.on_health_outcome(outcome, &mut workload, run_id).await {
@@ -206,10 +220,9 @@ impl RunLoop {
         }
     }
 
-    /// Abandon a start whose child is alive: kill the child, end the run, and
-    /// fail the start. Every exit from Starting that finds the child alive
-    /// goes through here, so none can leave the run, its reservation, or a
-    /// waiter behind.
+    /// Abandon a start that someone asked to stop, while its child is alive:
+    /// kill the child, end the run, and fail the start. It did not go wrong, so
+    /// it does not count as a failure.
     pub(crate) async fn abort_start(
         &mut self,
         workload: &mut ManagedWorkload,
@@ -217,10 +230,33 @@ impl RunLoop {
         failure: StartFailure,
         next: ServiceState,
     ) {
+        self.stop_starting_child(workload, run_id).await;
+        self.fail_start(failure, next);
+    }
+
+    /// As [`Self::abort_start`], for a start that did go wrong.
+    async fn give_up_start(
+        &mut self,
+        workload: &mut ManagedWorkload,
+        run_id: i64,
+        kind: FailureKind,
+        cause: String,
+    ) {
+        self.stop_starting_child(workload, run_id).await;
+        self.settle_output(run_id).await;
+        let (failure, next) = self
+            .conclude_failed_start(Some(run_id), kind, cause.into())
+            .await;
+        self.fail_start(failure, next);
+    }
+
+    /// Kill the child of a start and end its run. Every exit from Starting that
+    /// finds the child alive goes through here and then [`Self::fail_start`],
+    /// so none can leave the run, its reservation, or a waiter behind.
+    async fn stop_starting_child(&mut self, workload: &mut ManagedWorkload, run_id: i64) {
         drain::sigterm_then_sigkill(workload, STARTING_SIGTERM_GRACE).await;
         self.run_shutdown_command().await;
         self.end_run(run_id).await;
-        self.fail_start(failure, next);
     }
 
     /// Fail a start with no child left to kill: release its memory accounting,
@@ -236,57 +272,50 @@ impl RunLoop {
 
     /// Workload exited while we were still in Starting (before the health
     /// probe passed). Detects OOM, updates state, and notifies waiters.
-    pub(crate) fn on_child_exit_during_start(
+    async fn on_child_exit_during_start(
         &mut self,
-        exit: std::io::Result<crate::workload::WorkloadExit>,
+        exit: std::io::Result<WorkloadExit>,
         spawn_time: Instant,
+        run_id: i64,
+        after_deadline: bool,
     ) -> Step {
-        warn!(?exit, "workload exited during starting");
-
+        if self.went_down_with_daemon(&exit).await {
+            let failure = StartFailure {
+                kind: StartFailureKind::Disabled,
+                message: "supervisor shutting down".into(),
+            };
+            self.fail_start(failure, ServiceState::Stopped);
+            return Step::Exit;
+        }
         // Detect OOM kill: workload died within 30 s from a SIGKILL (native
         // process only — containers report a numeric code, and runtime OOM is
         // surfaced via the exit code, not a signal).
-        let runtime = spawn_time.elapsed();
-        let was_sigkill =
-            matches!(exit, Ok(crate::workload::WorkloadExit::Signal(sig)) if sig == libc::SIGKILL);
-        if runtime < OOM_KILL_WINDOW && was_sigkill {
-            self.oom_attempts += 1;
-            if self.oom_attempts >= 2 {
-                warn!(service = %self.init.identity.name, attempts = self.oom_attempts, "OOM retry limit reached; disabling");
-                self.fail_start(
-                    StartFailure {
-                        kind: StartFailureKind::Oom,
-                        message: "disabled after repeated OOM kills".into(),
-                    },
-                    ServiceState::Disabled {
-                        reason: DisableReason::Oom,
-                    },
-                );
-            } else {
-                warn!(service = %self.init.identity.name, "OOM kill detected; bumping rolling factor for retry");
-                self.deps
-                    .rolling
-                    .bump_for_oom_retry(&self.init.identity.name);
-                // Return to Idle so the next Ensure triggers a re-estimated
-                // start with the bumped safety factor.
-                self.fail_start(
-                    StartFailure {
-                        kind: StartFailureKind::Oom,
-                        message: "OOM kill; retrying with larger reservation".into(),
-                    },
-                    ServiceState::Idle,
-                );
-            }
-            return Step::Continue;
+        let was_sigkill = matches!(exit, Ok(WorkloadExit::Signal(sig)) if sig == libc::SIGKILL);
+        let kind = if exit.is_err() {
+            FailureKind::ExitUnconfirmed
+        } else if spawn_time.elapsed() < OOM_KILL_WINDOW && was_sigkill {
+            FailureKind::Oom
+        } else {
+            FailureKind::ExitedEarly
+        };
+        let when = if after_deadline {
+            "just after its health check timed out"
+        } else {
+            "before its health check passed"
+        };
+        let mut cause = self.describe_exit(run_id, &exit, when).await;
+        if kind == FailureKind::Oom {
+            // The next start is re-estimated with the bumped safety factor.
+            self.deps
+                .rolling
+                .bump_for_oom_retry(&self.init.identity.name);
+            cause.summary = format!(
+                "OOM kill; the next start reserves more memory ({})",
+                cause.summary
+            );
         }
-
-        self.fail_start(
-            StartFailure {
-                kind: StartFailureKind::LaunchFailed,
-                message: "child exited during starting".into(),
-            },
-            ServiceState::Failed { retry_count: 0 },
-        );
+        let (failure, next) = self.conclude_failed_start(Some(run_id), kind, cause).await;
+        self.fail_start(failure, next);
         Step::Continue
     }
 
@@ -301,6 +330,13 @@ impl RunLoop {
     ) -> StartingOutcome {
         match outcome {
             Ok(HealthOutcome::Healthy) => {
+                // First, so that whoever sees it running sees no error.
+                self.record_recovery().await;
+                // The background need not keep its distance any longer. The
+                // count of failed starts stays: only an enable resets that.
+                self.last_failed_start = None;
+                self.last_port_refusal = None;
+                self.reported_port_holder = None;
                 let next = transition(&self.read_state(), StateEvent::HealthPassed);
                 self.set_state(next);
                 // The child answered, so its weights are resident and any
@@ -328,19 +364,14 @@ impl RunLoop {
                 self.run_running_loop(workload, run_id).await
             }
             Ok(HealthOutcome::TimedOut) => {
-                warn!(service = %self.init.identity.name, "health timed out; disabling");
-                self.abort_start(
-                    workload,
-                    run_id,
-                    StartFailure {
-                        kind: StartFailureKind::HealthTimeout,
-                        message: "health check timed out".into(),
-                    },
-                    ServiceState::Disabled {
-                        reason: DisableReason::HealthTimeout,
-                    },
-                )
-                .await;
+                let health = self.current_svc().health;
+                let cause = format!(
+                    "the health check on {} did not pass within {:?}",
+                    health.http_path.unwrap_or_default(),
+                    Duration::from_millis(health.timeout_ms),
+                );
+                self.give_up_start(workload, run_id, FailureKind::HealthTimeout, cause)
+                    .await;
                 StartingOutcome::Break
             }
             // The probe panicked: it is only aborted once this run has left
@@ -348,18 +379,9 @@ impl RunLoop {
             // the start and keep serving the handle. Exiting the task here
             // would strand every later command.
             Err(e) => {
-                let detail = format!("health probe failed: {e}");
-                warn!(service = %self.init.identity.name, %detail, "start ended without a health verdict");
-                self.abort_start(
-                    workload,
-                    run_id,
-                    StartFailure {
-                        kind: StartFailureKind::LaunchFailed,
-                        message: detail,
-                    },
-                    ServiceState::Failed { retry_count: 0 },
-                )
-                .await;
+                let cause = format!("the health probe ended without a verdict: {e}");
+                self.give_up_start(workload, run_id, FailureKind::LaunchFailed, cause)
+                    .await;
                 StartingOutcome::Break
             }
         }

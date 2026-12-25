@@ -22,6 +22,10 @@ pub trait ErasedRecorder: Send + Sync + 'static {
 
     /// Write the accumulated metric, consuming the recorder.
     fn finish(self: Box<Self>, status_code: u16);
+
+    /// Write a metric for a request that the service never answered, because
+    /// it was turned away first or could not be reached.
+    fn reject(self: Box<Self>, status_code: u16);
 }
 
 /// Mints a fresh recorder for each token-generating request.
@@ -42,6 +46,7 @@ pub struct NoRecorder;
 impl ErasedRecorder for NoRecorder {
     fn ingest(&mut self, _data: &Bytes) {}
     fn finish(self: Box<Self>, _status_code: u16) {}
+    fn reject(self: Box<Self>, _status_code: u16) {}
 }
 
 /// Wraps a body with an [`ErasedRecorder`]. Passes all data through

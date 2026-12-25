@@ -18,32 +18,21 @@ pub fn fail(msg: String) -> ExpectedError {
 }
 
 /// Parse a duration string (`"10m"`, `"30s"`, `"500ms"`, `"2h"`) into
-/// milliseconds. Returns the parse error text on an unrecognized suffix.
+/// milliseconds. Returns the parse error text on an unrecognized suffix, or
+/// if the milliseconds do not fit.
 pub fn parse_duration_ms(s: &str) -> Result<u64, String> {
-    // Accepts "10m", "30s", "500ms", "2h". Returns milliseconds.
     let s = s.trim();
-    if let Some(rest) = s.strip_suffix("ms") {
-        return rest.parse::<u64>().map_err(|e| e.to_string());
-    }
-    if let Some(rest) = s.strip_suffix('s') {
-        return rest
-            .parse::<u64>()
-            .map(|n| n * 1000)
-            .map_err(|e| e.to_string());
-    }
-    if let Some(rest) = s.strip_suffix('m') {
-        return rest
-            .parse::<u64>()
-            .map(|n| n * 60_000)
-            .map_err(|e| e.to_string());
-    }
-    if let Some(rest) = s.strip_suffix('h') {
-        return rest
-            .parse::<u64>()
-            .map(|n| n * 3_600_000)
-            .map_err(|e| e.to_string());
-    }
-    Err(format!("unrecognised duration: {s}"))
+    // `ms` before `s`, which it ends with.
+    let units = [("ms", 1), ("s", 1_000), ("m", 60_000), ("h", 3_600_000)];
+    let (number, unit_ms) = units
+        .into_iter()
+        .find_map(|(suffix, ms)| Some((s.strip_suffix(suffix)?, ms)))
+        .ok_or_else(|| format!("unrecognised duration: {s}"))?;
+    number
+        .parse::<u64>()
+        .map_err(|e| e.to_string())?
+        .checked_mul(unit_ms)
+        .ok_or_else(|| format!("duration too long: {s}"))
 }
 
 #[cfg(test)]
@@ -57,5 +46,9 @@ mod tests {
         assert_eq!(parse_duration_ms("10m").unwrap(), 600_000);
         assert_eq!(parse_duration_ms("2h").unwrap(), 7_200_000);
         assert!(parse_duration_ms("bogus").is_err());
+        assert_eq!(parse_duration_ms("18446744073709551615ms"), Ok(u64::MAX));
+        for too_long in ["18446744073709551615s", "5124095576031h"] {
+            assert!(parse_duration_ms(too_long).is_err(), "{too_long}");
+        }
     }
 }

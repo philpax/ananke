@@ -10,6 +10,7 @@ function bucket(service: string, startMs: number, count: number) {
     prompt_tokens: 0,
     completion_tokens: 0,
     error_count: 0,
+    rejected_count: 0,
   };
 }
 

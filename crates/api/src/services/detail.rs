@@ -8,6 +8,7 @@ use utoipa::ToSchema;
 use crate::{
     internal::fit_verdict::FitVerdict,
     shared::{
+        failure_kind::FailureKind,
         lifecycle::Lifecycle,
         metadata::AnankeMetadata,
         modality::Modality,
@@ -127,6 +128,14 @@ pub struct ServiceDetail {
     /// visible after the fact — not only to a client that was connected when it happened.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_restarts: Vec<RestartEvent>,
+    /// Why the service last failed, until it next becomes healthy. Stored, so
+    /// it outlasts a daemon restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<FailureEvent>,
+    /// Recent failures, most recent first, including those the service has
+    /// recovered from. Stored, like `recent_restarts`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_failures: Vec<FailureEvent>,
     /// Serving-runtime details for a llama-cpp service. `None` for
     /// command-template services.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -277,6 +286,26 @@ pub struct RestartEvent {
     /// Human-readable reason (e.g. the observed error rate and window).
     pub detail: String,
     /// The run that was drained by the firing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<i64>,
+}
+
+/// One failure of a service: a start that failed, a crash, or auto-restart
+/// giving up.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct FailureEvent {
+    /// Wall-clock timestamp of the failure (ms since epoch).
+    pub at_ms: i64,
+    /// What went wrong.
+    pub kind: FailureKind,
+    /// Human-readable reason, with which the run's log ends.
+    pub message: String,
+    /// What the daemon did about it, such as disabling the service. Absent if
+    /// it did nothing, or once that no longer holds because an operator enabled
+    /// or disabled the service since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consequence: Option<String>,
+    /// The run whose log ends with the reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_id: Option<i64>,
 }

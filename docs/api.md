@@ -397,9 +397,9 @@ Get request metrics (time-bucketed)
 | Parameter | In | Required | Description |
 | --- | --- | --- | --- |
 | `service` | query | no | Filter to one service name |
-| `since` | query | no | Earliest timestamp_ms, inclusive (default: 1h ago) |
+| `since` | query | no | Earliest timestamp_ms, inclusive (default: 1h ago). Metrics are kept for 7 days |
 | `until` | query | no | Latest timestamp_ms, inclusive (default: now) |
-| `bucket` | query | no | Bucket size: "1m", "5m", "1h" (default: "5m") |
+| `bucket` | query | no | Bucket size: "1m", "5m", "1h" (default: "5m"). At least 1s, and large enough for the range to fit into 11000 buckets |
 
 | Status | Description | Body |
 | --- | --- | --- |
@@ -421,6 +421,7 @@ Get request metrics (time-bucketed)
     input_tps?: number | null
     output_tps?: number | null
     prompt_tokens: number
+    rejected_count?: number
     request_count: number
     service?: string | null
   }[]
@@ -479,6 +480,15 @@ List recent events
       service: string
       trigger: string
       type: "auto_restarted"
+    }
+    // start_failed
+    | {
+      at_ms: number
+      kind: "plan_failed" | "launch_failed" | "exited_early" | "health_timeout" | "oom" | "crashed" | "exit_unconfirmed" | "auto_restart_loop"
+      message: string
+      run_id?: number | null
+      service: string
+      type: "start_failed"
     }
     // reservation_placed
     | {
@@ -720,6 +730,13 @@ Get service detail
   } | null
   group?: string | null
   idle_timeout_ms: number
+  last_error?: {
+    at_ms: number
+    consequence?: string | null
+    kind: "plan_failed" | "launch_failed" | "exited_early" | "health_timeout" | "oom" | "crashed" | "exit_unconfirmed" | "auto_restart_loop"
+    message: string
+    run_id?: number | null
+  } | null
   last_used_ms?: number | null
   lifecycle: "persistent" | "on_demand"
   listed: boolean
@@ -806,6 +823,13 @@ Get service detail
   port: number
   priority: number
   private_port: number
+  recent_failures?: {
+    at_ms: number
+    consequence?: string | null
+    kind: "plan_failed" | "launch_failed" | "exited_early" | "health_timeout" | "oom" | "crashed" | "exit_unconfirmed" | "auto_restart_loop"
+    message: string
+    run_id?: number | null
+  }[]
   recent_restarts?: {
     at_ms: number
     detail: string
@@ -1002,7 +1026,7 @@ Get service logs (paginated)
 | `since` | query | no | Earliest timestamp_ms, inclusive |
 | `until` | query | no | Latest timestamp_ms, inclusive |
 | `run` | query | no | Restrict to one run_id |
-| `stream` | query | no | "stdout", "stderr", or "combined" |
+| `stream` | query | no | "stdout", "stderr", "combined", or "daemon" |
 | `limit` | query | no | Max rows to return (≤1000, default 200) |
 | `before` | query | no | Opaque cursor from a prior response |
 
@@ -1186,7 +1210,7 @@ Each service is in exactly one state at any time. The state machine drives lifec
 | `draining` | 3 | Graceful shutdown in progress; in-flight requests completing. |
 | `stopped` | 4 | Process exited cleanly (drain complete or stopped). |
 | `evicted` | 5 | Evicted to free VRAM for a higher-priority service. |
-| `failed` | 6 | Process crashed; retrying with exponential backoff. |
+| `failed` | 6 | A start could not be planned or launched, or the process exited on its own. Goes `idle` after 2 to 15 seconds. |
 | `disabled` | 7 | Administratively disabled; will not start until enabled. |
 | `unknown` | 8 | No supervisor handle exists (used in Prometheus only). |
 
@@ -1208,30 +1232,48 @@ A `disabled` service says why in `disabled_reason`, which the service list, the 
 
 | Reason | Description |
 | --- | --- |
-| `launch_failed` | The process failed to launch 3 times (retry cap exceeded). |
-| `health_timeout` | The health check didn't pass within the timeout. |
-| `oom` | The process was killed by the OOM killer. |
+| `launch_failed` | Too many [starts failed](configuration.md#failed-starts), the last because the service could not be planned or launched, or exited before its health check passed. |
+| `health_timeout` | Too many starts failed, the last because the health check didn't pass within the timeout. |
+| `oom` | Too many starts failed, the last because the process was OOM-killed shortly after spawning. |
 | `user_disabled` | An operator disabled the service via the management API. |
 | `auto_restart_loop` | Auto-restart fired more times than its flap cap allowed within the flap window; the service launched but kept degrading in service (as opposed to `launch_failed`, where it never launched), so it is disabled rather than restarted again. |
 
 `user_disabled` is stored in the database, so it outlasts a daemon restart and ends only when the service is enabled. The other reasons clear on a restart, unless an operator disables the service again on top of one, which changes the reason to `user_disabled`.
 
+### Failures
+
+The service detail explains what went wrong. `last_error` is why the service last failed, and is there until the service next becomes healthy. `recent_failures` lists the newest failures, including those it has recovered from. Both are stored, so they outlast a daemon restart. If the daemon disabled the service because of the last failure, that failure has a `consequence`, such as `disabled after 3 failed starts within 30m`, until an operator enables or disables the service or the daemon restarts. The event and the run's log have it at the end of the `message`. Each failure has a `kind`:
+
+| Kind | Failed start | Description |
+| --- | --- | --- |
+| `plan_failed` | yes | The start could not be planned, so nothing was launched. The model file could not be read or estimated, or the config does not suit the devices. |
+| `launch_failed` | yes | The process or container could not be launched, or another service is on its private port. |
+| `exited_early` | yes | The process exited before its health check passed, or within 10 seconds after it timed out. |
+| `health_timeout` | yes | The health check didn't pass within the timeout. |
+| `oom` | yes | The process was killed with SIGKILL within 30 seconds of spawning, which is taken for the OOM killer. |
+| `crashed` | no | The process exited after the service was running. |
+| `exit_unconfirmed` | no | The container runtime stopped answering, during a start or later, so it is not known whether the container has ended. The daemon looks for it when it next starts. |
+| `auto_restart_loop` | no | Auto-restart tripped its flap cap. |
+
+Failed starts count towards the cap that disables a service, except those that another service keeps off their private port. Each one in the history is also a [`start_failed`](#start_failed) event. A start that is refused its port again and again is there once; see [Failed starts](configuration.md#failed-starts).
+
 ### Transitions
 
 - `idle → starting`: spawn requested (first request or persistent watcher).
 - `starting → running`: health check passed.
-- `starting → failed`: launch failed (retry 0–2).
-- `starting → disabled`: health check timed out → `health_timeout`, or the process was OOM-killed twice → `oom`.
-- `starting → idle`: stopped or evicted before the health check passed, or OOM-killed once.
+- `starting → failed`: the service could not be launched, or exited before its health check passed.
+- `starting → disabled`: the start failed, and was one too many within the flap window.
+- `starting → idle`: the health check timed out, the process was OOM-killed, or the service was stopped or evicted before the health check passed.
 - `starting → stopped`: the daemon shut down, or a config reload removed the service, before the health check passed.
 - `running → draining`: drain requested (stop, evict, or shutdown).
-- `running → stopped`: process exited.
+- `running → failed`: the process exited on its own, or its container runtime stopped answering.
 - `running → disabled`: the auto-restart flap cap was tripped → `auto_restart_loop`.
 - `draining → idle`: drain complete.
 - `draining → stopped`: process exited during drain.
 - `stopped → starting`: re-spawn requested.
-- `failed → failed`: retry backoff elapsed (increments retry_count).
-- `failed → disabled`: retry cap (3) exceeded → `launch_failed`.
+- `failed → idle`: the wait is over.
+- `idle → failed`: the start could not be planned.
+- `idle → disabled`: the start could not be planned, and was one too many within the flap window.
 - `disabled → idle`: user enable.
 - `* → disabled`: user disable.
 
@@ -1312,6 +1354,21 @@ Emitted when a `Running` service is drained and respawned by its auto-restart po
 }
 ```
 
+#### `start_failed`
+
+Emitted when a service fails to start. `kind` is one of the [failure kinds](#failures) that are failed starts, and `message` is a human-readable reason. The run `run_id` has the same reason at the end of its log. The `state_changed` event that follows says whether the service may try again. A service that crashes once it is running emits only `state_changed`.
+
+```json
+{
+  "type": "start_failed",
+  "service": "demo",
+  "kind": "exited_early",
+  "message": "the process exited with code 1 before its health check passed; its last output was: error: failed to load model",
+  "run_id": 1700000000000,
+  "at_ms": 1700000004000
+}
+```
+
 ## WebSocket: /api/live
 
 The `/api/live` WebSocket carries read-only, multiplexed subscriptions to the management API's live state, and follows of append-only feeds such as a service's log. The embedded frontend reads all of its live state through it, logs included. Each subscription delivers a full snapshot of its resource straight away, then another whenever something the resource depends on changes and the new body differs from the last one sent. Snapshot bodies are the same DTOs the resource's HTTP `GET` returns, so a client can load over HTTP and switch to the socket, or fall back to HTTP while the socket is down.
@@ -1353,7 +1410,7 @@ A follow has no snapshot. The daemon sends what the feed holds after the client'
 | --- | --- |
 | `after` | a position `{"run_id", "seq"}`; only lines after it are sent. `null` or absent starts from the oldest retained line. |
 | `run` | only lines from this run |
-| `stream` | only lines from `stdout`, `stderr`, or `combined`; any other value is a 400 |
+| `stream` | only lines from `stdout`, `stderr`, `combined`, or `daemon`; any other value is a 400 |
 
 A position orders lines by run id, then by `seq` within the run, and a later run always has a larger run id. To continue a page of history without a gap, pass the page's `follow_after` as `after`: it is the newest position in the whole log when the page was read, ignoring the page's `run`, `stream`, and `since`, which the follow applies itself. `follow_after` is `null` for a request with `before` or `until`, since rows newer than that page exist, and for a service with no lines.
 

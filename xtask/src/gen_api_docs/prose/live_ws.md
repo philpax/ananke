@@ -37,7 +37,7 @@ A follow has no snapshot. The daemon sends what the feed holds after the client'
 | --- | --- |
 | `after` | a position `{"run_id", "seq"}`; only lines after it are sent. `null` or absent starts from the oldest retained line. |
 | `run` | only lines from this run |
-| `stream` | only lines from `stdout`, `stderr`, or `combined`; any other value is a 400 |
+| `stream` | only lines from `stdout`, `stderr`, `combined`, or `daemon`; any other value is a 400 |
 
 A position orders lines by run id, then by `seq` within the run, and a later run always has a larger run id. To continue a page of history without a gap, pass the page's `follow_after` as `after`: it is the newest position in the whole log when the page was read, ignoring the page's `run`, `stream`, and `since`, which the follow applies itself. `follow_after` is `null` for a request with `before` or `until`, since rows newer than that page exist, and for a service with no lines.
 

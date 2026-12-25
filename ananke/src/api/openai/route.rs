@@ -9,7 +9,7 @@ use tracing::warn;
 
 use crate::{
     api::errors::ApiErrorCode,
-    config::{EffectiveConfig, ModelTarget},
+    config::{EffectiveConfig, ModelTarget, ServiceConfig},
     daemon::app_state::AppState,
     supervise::SupervisorHandle,
 };
@@ -20,6 +20,19 @@ pub struct Route<'a> {
     pub target: ModelTarget<'a>,
     /// The service's supervisor.
     pub handle: Arc<SupervisorHandle>,
+}
+
+/// Why a request cannot be routed.
+pub struct Unroutable<'a> {
+    pub error: ApiErrorCode,
+    /// The service that the request names, unless it names none.
+    pub service: Option<&'a ServiceConfig>,
+}
+
+impl From<Unroutable<'_>> for ApiErrorCode {
+    fn from(unroutable: Unroutable<'_>) -> Self {
+        unroutable.error
+    }
 }
 
 /// Resolve `model`, a service's name or an alias, for a request to `endpoint`.
@@ -33,10 +46,13 @@ pub async fn resolve<'a>(
     state: &AppState,
     endpoint: &str,
     model: &str,
-) -> Result<Route<'a>, ApiErrorCode> {
+) -> Result<Route<'a>, Unroutable<'a>> {
     let Some(target) = config.resolve_model(model) else {
         warn!(model = %model, endpoint, "request rejected: model_not_found");
-        return Err(ApiErrorCode::ModelNotFound { name: model.into() });
+        return Err(Unroutable {
+            error: ApiErrorCode::ModelNotFound { name: model.into() },
+            service: None,
+        });
     };
     let service = &target.service.name;
     let Some(handle) = state.registry.get(service) else {
@@ -49,7 +65,10 @@ pub async fn resolve<'a>(
         } else {
             ApiErrorCode::ServiceNotReady { subject }
         };
-        return Err(rejected(endpoint, model, service, error));
+        return Err(Unroutable {
+            error: rejected(endpoint, model, service, error),
+            service: Some(target.service),
+        });
     };
     Ok(Route { target, handle })
 }

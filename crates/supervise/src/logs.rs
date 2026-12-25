@@ -2,55 +2,61 @@
 
 use ananke_db::logs::{BatcherHandle, LogLine, Stream};
 use ananke_system::DynAsyncRead;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    task::JoinHandle,
+};
 
 /// Spawn a task that reads lines from `stdout` and forwards them to the batcher.
+/// It ends with the stream.
 pub fn spawn_pump_stdout(
     stdout: DynAsyncRead,
     service_id: i64,
     run_id: i64,
     batcher: BatcherHandle,
-) {
+) -> JoinHandle<()> {
     tokio::spawn(pump(
         BufReader::new(stdout),
         service_id,
         run_id,
         Stream::Stdout,
         batcher,
-    ));
+    ))
 }
 
 /// Spawn a task that reads lines from `stderr` and forwards them to the batcher.
+/// It ends with the stream.
 pub fn spawn_pump_stderr(
     stderr: DynAsyncRead,
     service_id: i64,
     run_id: i64,
     batcher: BatcherHandle,
-) {
+) -> JoinHandle<()> {
     tokio::spawn(pump(
         BufReader::new(stderr),
         service_id,
         run_id,
         Stream::Stderr,
         batcher,
-    ));
+    ))
 }
 
 /// Spawn a task that reads merged container output (from a `docker/podman
-/// logs --follow` follower) and tags every line as [`Stream::Combined`].
+/// logs --follow` follower) and tags every line as [`Stream::Combined`]. It
+/// ends with the stream.
 pub fn spawn_pump_combined(
     reader: DynAsyncRead,
     service_id: i64,
     run_id: i64,
     batcher: BatcherHandle,
-) {
+) -> JoinHandle<()> {
     tokio::spawn(pump(
         BufReader::new(reader),
         service_id,
         run_id,
         Stream::Combined,
         batcher,
-    ));
+    ))
 }
 
 /// Read lines from `reader` until EOF, pushing each into the batcher.

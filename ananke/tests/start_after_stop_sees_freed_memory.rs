@@ -17,10 +17,7 @@ use std::sync::atomic::Ordering;
 
 use ananke::{
     api::management::router,
-    supervise::{
-        EnsureSource,
-        state::{DisableReason, ServiceState},
-    },
+    supervise::{EnsureSource, state::ServiceState},
 };
 use ananke_api::services::StartResponse;
 use axum::{body::to_bytes, http::StatusCode};
@@ -112,16 +109,11 @@ async fn start_after_a_health_timeout_fits_on_the_freed_gpu() {
     wait_until("the child to spawn", || handle.peek().pid.is_some()).await;
     sample_now(&h).await;
     wait_until("the health timeout", || {
-        handle.peek_state()
-            == ServiceState::Disabled {
-                reason: DisableReason::HealthTimeout,
-            }
+        handle.peek_state() == ServiceState::Idle
     })
     .await;
 
     h.echo_state.unhealthy.store(false, Ordering::Relaxed);
-    let (status, _) = post(&app, "/api/services/explorer/enable").await;
-    assert_eq!(status, StatusCode::OK);
     let (status, body) = post(&app, "/api/services/explorer/start").await;
     assert_started("start after a health timeout", status, &body);
 

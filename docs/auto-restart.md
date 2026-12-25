@@ -83,7 +83,7 @@ The boundaries in detail:
 - A `command` service wrapping a non-llama.cpp server (vLLM, TabbyAPI, anything OpenAI-compatible) gets `error_rate`, `ttft_stall`, and `periodic`. That covers failure classes 1 and 2-for-streaming; class 2 for non-streaming traffic and class 3 have no detector on such a service.
 - `generation_stall` on a `command` service is an explicit opt-in for wrapped servers that expose llama.cpp-compatible counters. If the endpoint is missing or unrecognisable, the trigger logs one warning and never fires.
 - `spec_collapse` cannot be enabled outside a `llama-cpp` service with `spec_type`; validation rejects the attempt, since no other configuration produces draft counts. This includes a `command` service wrapping llama-server with speculative decoding — the daemon doesn't manage that server's argv, so it can't establish the preconditions the trigger relies on.
-- The statistical triggers (`error_rate`, `spec_collapse`) are fed by per-request metrics, which the proxy records for `/v1/chat/completions` and `/v1/completions` only. Traffic on other endpoints (embeddings, for example) is forwarded without recording and never feeds them.
+- The statistical triggers (`error_rate`, `spec_collapse`) are fed by per-request metrics, which the proxy records for `/v1/chat/completions` and `/v1/completions` only. A request that was rejected because the service could not be started is recorded as an error, but belongs to no run, so it never feeds them. Traffic on other endpoints (embeddings, for example) is forwarded without recording and never feeds them.
 - `ttft_stall` is armed on the OpenAI multiplexer path. Requests sent directly to a service's own proxy port are metered for `error_rate` but not stall-watched.
 
 ## Guardrails
@@ -91,7 +91,7 @@ The boundaries in detail:
 Three limits apply to the watchdog triggers:
 
 - **min_uptime** (default 5 minutes). A fresh run must reach this age before the error-rate, generation-stall, or spec-collapse watchdogs may fire. In addition, every watchdog query is scoped to the current run's `run_id`, so a respawned process starts with empty metrics.
-- **max_restarts within flap_window** (default 3 within 30 minutes). Repeated watchdog restarts indicate a fault that restarting does not fix. At the cap, the service is disabled with reason `auto_restart_loop` instead of restarted, and stays disabled until an operator re-enables it. Re-enabling resets the restart budget.
+- **max_restarts within flap_window** (default 3 within 30 minutes). Repeated watchdog restarts indicate a fault that restarting does not fix. At the cap, the service is disabled with reason `auto_restart_loop` instead of restarted, and stays disabled until an operator re-enables it. Re-enabling resets the restart budget. Starts that fail have a budget of their own with the same limits; see [Failed starts](configuration.md#failed-starts).
 - **A volume floor on the statistical triggers.** Error-rate has `min_requests`; spec-collapse has `min_draft_tokens`, for the reason given above. Either way, a small amount of traffic is not read as a trend.
 
 The stall triggers use a shortened drain wait. Their premise is that in-flight requests will never complete, so waiting the full `max_request_duration` before SIGTERM would only delay the respawn.
@@ -106,7 +106,7 @@ Each firing is:
 
 Persistence exists because the daemon's event history is in memory, bounded, and lost on restart. The stored history is served in the service detail response (`GET /api/services/{name}`, field `recent_restarts`) and shown on the web UI's service page and in `anankectl show <service>`.
 
-The firing that trips the flap cap is recorded and logged like any other, but broadcasts a state change to `disabled` rather than an `auto_restarted` event, since nothing is restarted.
+The firing that trips the flap cap is recorded and logged like any other, but broadcasts a state change to `disabled` rather than an `auto_restarted` event, since nothing is restarted. It is also the service's `last_error` until the service is healthy again.
 
 The Prometheus counter `ananke_auto_restarts_total{service,trigger}` is kept in a separate monotonic tally rather than counted from the stored history, which is capped per service. Counting evictable rows would let a per-trigger count fall, and a falling counter reads to Prometheus as a process restart — turning an eviction into a phantom restart spike on the dashboard.
 

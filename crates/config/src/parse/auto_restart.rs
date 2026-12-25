@@ -50,10 +50,12 @@ pub struct RawAutoRestart {
     /// Watchdog restarts (error-rate, stall, generation-stall, and spec-collapse)
     /// tolerated within `flap_window` before the service is disabled with reason
     /// `auto_restart_loop` instead of restarted again. Periodic restarts are
-    /// intentional and do not count toward this cap.
+    /// intentional and do not count toward this cap. Also how many starts may fail
+    /// within `flap_window` before the service is disabled, counted separately (see
+    /// [Failed starts](#failed-starts)).
     #[config_schema(default = crate::docs::DEFAULT_AUTO_RESTART_MAX_RESTARTS)]
     pub max_restarts: Option<u32>,
-    /// Sliding window over which `max_restarts` is counted.
+    /// Sliding window over which restarts and failed starts are counted.
     #[config_schema(duration, default = crate::docs::DEFAULT_AUTO_RESTART_FLAP_WINDOW_MS)]
     pub flap_window: Option<String>,
 }

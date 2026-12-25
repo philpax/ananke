@@ -14,7 +14,7 @@ use std::{
 
 use ananke::{
     api::{management::router, openai},
-    config::Lifecycle,
+    config::{Lifecycle, ServiceConfig},
     supervise::{
         DisableResult, EnableResult, EnsureOutcome, EnsureSource, ServiceIdentity,
         SupervisorHandle, SupervisorInit, await_ensure, spawn_supervisor,
@@ -335,9 +335,16 @@ async fn disabling_a_starting_service_stores_the_mark_before_the_child_is_dead()
     h.cleanup().await;
 }
 
+/// A service that its first failed start disables.
+fn disabled_by_one_failure(name: &str) -> ServiceConfig {
+    let mut svc = minimal_llama_service(name, 0);
+    svc.auto_restart.max_restarts = 1;
+    svc
+}
+
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_health_timeout_is_not_stored() {
-    let h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
+    let h = build_harness(vec![disabled_by_one_failure("demo")]).await;
     let handle = h.supervisors[0].clone();
     h.echo_state.unhealthy.store(true, Ordering::Relaxed);
     drop(handle.ensure(EnsureSource::UserRequest).await);
@@ -359,7 +366,7 @@ async fn a_health_timeout_is_not_stored() {
 async fn a_disable_that_cannot_be_stored_changes_nothing() {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("refused_disable.sqlite");
     _ = std::fs::remove_file(&path);
-    let mut h = build_harness(vec![minimal_llama_service("demo", 0)]).await;
+    let mut h = build_harness(vec![disabled_by_one_failure("demo")]).await;
     h.state.db = Database::open(&path).await.unwrap();
     let sql = rusqlite::Connection::open(&path).unwrap();
     let break_writes = "ALTER TABLE disabled_services RENAME TO away";

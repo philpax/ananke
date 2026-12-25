@@ -36,6 +36,8 @@ pub enum Stream {
     /// framing, so container output is tagged `combined` rather than
     /// mislabeled as `stdout`.
     Combined,
+    /// Written by the daemon about the run, not by the service itself.
+    Daemon,
 }
 
 impl Stream {
@@ -44,6 +46,7 @@ impl Stream {
             Stream::Stdout => "stdout",
             Stream::Stderr => "stderr",
             Stream::Combined => "combined",
+            Stream::Daemon => "daemon",
         }
     }
 }

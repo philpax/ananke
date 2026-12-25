@@ -28,6 +28,12 @@ pub struct MetricBucketResponse {
     pub avg_duration_ms: Option<f64>,
     /// Number of requests with a 4xx/5xx status code.
     pub error_count: i64,
+    /// Number of requests that the service never answered: they were rejected
+    /// because it could not be started, or it could not be reached. They count
+    /// in `request_count` and `error_count`, but not in any average or rate of
+    /// the bucket, so weight those by `request_count - rejected_count`.
+    #[serde(default)]
+    pub rejected_count: i64,
     /// Average time-to-first-token in milliseconds (streaming requests only).
     pub avg_ttft_ms: Option<f64>,
     /// Output tokens per second during decode: completion tokens divided by

@@ -13,7 +13,10 @@ use ananke_proxy::InflightCounter;
 use ananke_tracking::rolling::RollingTable;
 use parking_lot::Mutex as SyncMutex;
 use smol_str::SmolStr;
-use tokio::{sync::mpsc, task::JoinHandle};
+use tokio::{
+    sync::{mpsc, watch},
+    task::JoinHandle,
+};
 
 use crate::{
     KillHandle, ensure::EnsureFailure, estimate_cache::EstimateCacheHandle,
@@ -513,6 +516,10 @@ pub struct SupervisorDeps {
     /// Bumped whenever any supervisor's mirrored state, run id, or pid
     /// changes. The run id and pid move without an event of their own.
     pub mirror_changed: ChangeSignal,
+    /// Set once the daemon has been told to stop, which is before it asks any
+    /// supervisor to. A child can be signalled along with the daemon and be
+    /// gone by then.
+    pub shutting_down: watch::Receiver<bool>,
 }
 
 /// Identity fields that don't change across a reload. Everything else a

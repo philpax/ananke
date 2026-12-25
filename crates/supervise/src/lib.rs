@@ -34,6 +34,8 @@ mod auto_restart;
 mod context;
 mod dispatch;
 mod eviction;
+mod failures;
+mod flap;
 mod idle;
 pub mod launch;
 mod reservation;
@@ -165,8 +167,20 @@ struct RunLoop {
     packed_for_spawn: Option<Packed>,
     /// The private port of the current run, held until its child is gone.
     port: Option<PortHold>,
-    /// Counts consecutive OOM kills for the current service.
-    oom_attempts: u32,
+    /// Recent starts that failed. Lives on the supervisor for the same reason
+    /// as [`Self::auto_restart_history`], and has the same limits.
+    start_failures: flap::FlapHistory,
+    /// When a start last failed, counted or not, which the background watcher
+    /// keeps its distance from. `None` once a start has worked.
+    last_failed_start: Option<tokio::time::Instant>,
+    /// When another service last kept this one off its private port, which the
+    /// watcher keeps its distance from as well. `None` once a start has worked.
+    last_port_refusal: Option<tokio::time::Instant>,
+    /// The service on the port, if that is what the last failure on record says.
+    reported_port_holder: Option<smol_str::SmolStr>,
+    /// The tasks reading the current run's output, awaited when it ends so
+    /// that the reason is logged after the last of it.
+    log_pumps: Vec<tokio::task::JoinHandle<()>>,
     /// The placement inputs the rolling correction needs, captured when this
     /// run's reservation was committed and consumed when the service drains
     /// back to Idle. See [`rolling::RollingBase`].
@@ -176,12 +190,10 @@ struct RunLoop {
     /// dropped the service (mid-reload). Never mutated — the live
     /// [`ConfigManager`] is always preferred.
     boot_svc: ServiceConfig,
-    /// Monotonic timestamps of recent error-rate auto-restarts, pruned to the
-    /// flap window. Lives on the supervisor (not the run) so it survives the
-    /// drain → respawn cycle and can trip the flap cap. Only the error-rate
-    /// trigger touches this — periodic restarts are intentional maintenance
-    /// and must not count toward the cap.
-    auto_restart_history: Vec<tokio::time::Instant>,
+    /// Recent watchdog restarts. Lives on the supervisor (not the run) so it
+    /// survives the drain → respawn cycle and can trip the flap cap. Periodic
+    /// restarts are intentional maintenance and must not count toward it.
+    auto_restart_history: flap::FlapHistory,
     /// Set by the periodic `on-request` trigger when the interval elapses: the
     /// current run is stale and the next incoming request drives a drain →
     /// respawn (carried through [`Self::deferred_ensure`]) instead of hitting

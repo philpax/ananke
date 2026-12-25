@@ -63,7 +63,7 @@ pub fn print_reservations(resp: &ReservationsResponse) {
             Cell::new(r.id),
             Cell::new(r.label.as_deref().unwrap_or("—")),
             Cell::new(devices(&r.devices)),
-            Cell::new(format_restart_time(r.created_at_ms)),
+            Cell::new(format_past_time(r.created_at_ms)),
         ]);
     }
     println!("MANUAL");
@@ -145,6 +145,18 @@ pub fn print_service_detail(detail: &ServiceDetail, recent_logs: &[LogLine]) {
         Some(reason) => println!("  state:     {} ({reason})", detail.state),
         None => println!("  state:     {}", detail.state),
     }
+    if let Some(e) = &detail.last_error {
+        let consequence = match &e.consequence {
+            Some(consequence) => format!("; {consequence}"),
+            None => String::new(),
+        };
+        println!(
+            "  error:     {} [{}] {}{consequence}",
+            format_past_time(e.at_ms),
+            e.kind,
+            e.message
+        );
+    }
     println!("  lifecycle: {}", detail.lifecycle);
     println!("  priority:  {}", detail.priority);
     println!("  template:  {}", detail.template);
@@ -183,9 +195,20 @@ pub fn print_service_detail(detail: &ServiceDetail, recent_logs: &[LogLine]) {
         for r in &detail.recent_restarts {
             println!(
                 "    {} [{}] {}",
-                format_restart_time(r.at_ms),
+                format_past_time(r.at_ms),
                 r.trigger,
                 r.detail
+            );
+        }
+    }
+    if !detail.recent_failures.is_empty() {
+        println!("  failures (most recent first):");
+        for f in &detail.recent_failures {
+            println!(
+                "    {} [{}] {}",
+                format_past_time(f.at_ms),
+                f.kind,
+                f.message
             );
         }
     }
@@ -201,7 +224,7 @@ pub fn print_service_detail(detail: &ServiceDetail, recent_logs: &[LogLine]) {
 /// a coarse relative age: `2026-07-24 15:41 (3h ago)`. The absolute time is
 /// what an operator correlates against other logs; the age is what they scan
 /// for at a glance.
-pub fn format_restart_time(at_ms: i64) -> String {
+pub fn format_past_time(at_ms: i64) -> String {
     let age = {
         let now_ms = jiff::Timestamp::now().as_millisecond();
         let delta_s = (now_ms - at_ms).max(0) / 1000;

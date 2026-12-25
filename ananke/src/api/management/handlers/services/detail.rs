@@ -3,9 +3,10 @@
 use std::{collections::BTreeMap, num::NonZeroU32};
 
 use ananke_api::{
-    services::detail::{ContainerDetail, RestartEvent, ServiceAlias, ServiceDetail},
-    shared::errors::ApiError,
+    services::detail::{ContainerDetail, FailureEvent, RestartEvent, ServiceAlias, ServiceDetail},
+    shared::{DisableReason, errors::ApiError},
 };
+use ananke_db::models::ServiceFailure;
 use axum::{
     Json,
     extract::{Path, State},
@@ -67,26 +68,6 @@ pub(crate) async fn service_detail_snapshot(
         })
         .collect();
 
-    let recent_restarts: Vec<RestartEvent> = {
-        let svc_id_opt = state.db.resolve_service_id(name).await.ok().flatten();
-        match svc_id_opt {
-            Some(svc_id) => state
-                .db
-                .recent_service_restarts(svc_id, 10)
-                .await
-                .unwrap_or_default()
-                .into_iter()
-                .map(|r| RestartEvent {
-                    at_ms: r.at_ms,
-                    trigger: r.trigger,
-                    detail: r.detail,
-                    run_id: r.run_id,
-                })
-                .collect(),
-            None => Vec::new(),
-        }
-    };
-
     let rc = state.rolling.get(&svc_cfg.name);
     let observed_peak_bytes = state.observation.read_peak(&svc_cfg.name);
 
@@ -107,6 +88,7 @@ pub(crate) async fn service_detail_snapshot(
         .child_port(&svc_cfg.name)
         .unwrap_or(svc_cfg.private_port);
     let (state_kind, disabled_reason) = wire_state(snap.as_ref().map(|s| &s.state));
+    let history = service_history(state, name, disabled_reason).await;
     let context_limits = svc_cfg.context_limits();
     let detail = ServiceDetail {
         name: svc_cfg.name.to_string(),
@@ -161,12 +143,73 @@ pub(crate) async fn service_detail_snapshot(
         max_tokens: context_limits.max_tokens.map(NonZeroU32::get),
         ananke_metadata: svc_cfg.metadata.clone(),
         last_used_ms: state.activity.last_ms(&svc_cfg.name),
-        recent_restarts,
+        recent_restarts: history.restarts,
+        last_error: history.last_error,
+        recent_failures: history.failures,
         runtime: runtime_info(svc_cfg),
         serving: serving_config(svc_cfg),
         container: container_detail(state, svc_cfg, name).await,
     };
     Ok(detail)
+}
+
+/// How many past restarts and failures the detail lists.
+const RECENT_HISTORY: u32 = 10;
+
+/// What the database remembers of a service's restarts and failures.
+#[derive(Default)]
+struct ServiceHistory {
+    restarts: Vec<RestartEvent>,
+    last_error: Option<FailureEvent>,
+    failures: Vec<FailureEvent>,
+}
+
+/// Read a service's history. A query that fails leaves its part empty, since
+/// the rest of the detail is still worth having.
+///
+/// What the daemon did about the last failure is left out unless that is why
+/// the service is `disabled` now.
+async fn service_history(
+    state: &AppState,
+    name: &str,
+    disabled: Option<DisableReason>,
+) -> ServiceHistory {
+    let Some(id) = state.db.resolve_service_id(name).await.ok().flatten() else {
+        return ServiceHistory::default();
+    };
+    let restarts = state.db.recent_service_restarts(id, RECENT_HISTORY).await;
+    let last_error = state.db.unresolved_service_failure(id).await;
+    let last_error = last_error.ok().flatten();
+    let failures = state.db.recent_service_failures(id, RECENT_HISTORY).await;
+    let by_daemon = disabled.is_some_and(|reason| reason != DisableReason::UserDisabled);
+    let failure_event = |f: ServiceFailure| {
+        let holds = by_daemon && last_error.as_ref() == Some(&f);
+        FailureEvent {
+            at_ms: f.at_ms,
+            kind: f.kind,
+            message: f.message,
+            consequence: f.consequence.filter(|_| holds),
+            run_id: f.run_id,
+        }
+    };
+    ServiceHistory {
+        restarts: restarts
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| RestartEvent {
+                at_ms: r.at_ms,
+                trigger: r.trigger,
+                detail: r.detail,
+                run_id: r.run_id,
+            })
+            .collect(),
+        last_error: last_error.clone().map(failure_event),
+        failures: failures
+            .unwrap_or_default()
+            .into_iter()
+            .map(failure_event)
+            .collect(),
+    }
 }
 
 /// Container identity for the detail view: runtime, image, network mode,

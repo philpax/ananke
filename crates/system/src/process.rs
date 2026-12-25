@@ -201,7 +201,7 @@ mod fake {
     use std::sync::Arc;
 
     use parking_lot::{Mutex, RwLock};
-    use tokio::sync::watch;
+    use tokio::{io::AsyncWriteExt, sync::watch};
 
     use super::*;
 
@@ -217,6 +217,8 @@ mod fake {
         SigKill,
         /// A test helper forced this child to self-exit.
         SelfExited { code: i32 },
+        /// A test helper killed this child from outside the supervisor.
+        KilledOutside { signal: i32 },
     }
 
     #[derive(Debug, Clone)]
@@ -245,6 +247,7 @@ mod fake {
         next_pid: u32,
         slots: Vec<Arc<Mutex<ChildSlot>>>,
         ignore_sigterm: bool,
+        last_words: String,
     }
 
     /// In-memory spawner. Every call to [`spawn`](ProcessSpawner::spawn)
@@ -269,6 +272,7 @@ mod fake {
                     next_pid: 1000,
                     slots: Vec::new(),
                     ignore_sigterm: false,
+                    last_words: String::new(),
                 })),
                 inherited: Arc::new(RwLock::new(BTreeMap::new())),
             }
@@ -303,6 +307,13 @@ mod fake {
             self.inner.lock().ignore_sigterm = ignore;
         }
 
+        /// What each child spawned from now on writes to stderr once it has
+        /// exited, as the last of a real one's output can arrive after its exit
+        /// status does.
+        pub fn set_last_words(&self, output: &str) {
+            self.inner.lock().last_words = output.to_string();
+        }
+
         /// Snapshot every child this spawner has ever produced, in order.
         pub fn children(&self) -> Vec<FakeChildSnapshot> {
             self.inner
@@ -332,6 +343,15 @@ mod fake {
         /// exercise the supervisor's "child exited unexpectedly" branches
         /// without any real process behaviour.
         pub fn exit(&self, pid: u32, code: i32) -> bool {
+            self.end(pid, FakeProcessState::SelfExited { code })
+        }
+
+        /// Kill the child with `pid` the way the kernel's OOM killer would.
+        pub fn kill_from_outside(&self, pid: u32, signal: i32) -> bool {
+            self.end(pid, FakeProcessState::KilledOutside { signal })
+        }
+
+        fn end(&self, pid: u32, state: FakeProcessState) -> bool {
             let inner = self.inner.lock();
             let Some(slot) = inner.slots.iter().find(|s| s.lock().pid == pid) else {
                 return false;
@@ -340,7 +360,7 @@ mod fake {
             if !matches!(s.state, FakeProcessState::Running) {
                 return false;
             }
-            s.state = FakeProcessState::SelfExited { code };
+            s.state = state;
             let _ = s.exit_tx.send(true);
             true
         }
@@ -357,7 +377,7 @@ mod fake {
         async fn spawn(&self, cfg: &SpawnConfig) -> Result<Box<dyn ManagedChild>, ExpectedError> {
             let resolved = cfg.resolve_env(&self.inherited.read());
             let (tx, rx) = watch::channel(false);
-            let (slot, ignore_sigterm) = {
+            let (slot, ignore_sigterm, last_words) = {
                 let mut inner = self.inner.lock();
                 let pid = inner.next_pid;
                 inner.next_pid += 1;
@@ -370,13 +390,25 @@ mod fake {
                     exit_tx: tx,
                 }));
                 inner.slots.push(slot.clone());
-                (slot, inner.ignore_sigterm)
+                (slot, inner.ignore_sigterm, inner.last_words.clone())
+            };
+            let stderr: DynAsyncRead = if last_words.is_empty() {
+                Box::pin(tokio::io::empty())
+            } else {
+                let (mut writer, reader) = tokio::io::duplex(1024);
+                let mut exited = rx.clone();
+                tokio::spawn(async move {
+                    let _ = exited.wait_for(|v| *v).await;
+                    tokio::time::sleep(LAST_WORDS_DELAY).await;
+                    let _ = writer.write_all(last_words.as_bytes()).await;
+                });
+                Box::pin(reader)
             };
             Ok(Box::new(FakeChild {
                 slot,
                 exit_rx: rx,
                 stdout: Some(Box::pin(tokio::io::empty()) as DynAsyncRead),
-                stderr: Some(Box::pin(tokio::io::empty()) as DynAsyncRead),
+                stderr: Some(stderr),
                 ignore_sigterm,
             }))
         }
@@ -409,11 +441,8 @@ mod fake {
             // across `tokio::select!` cancellations: the watch receiver
             // is not consumed, so a second call blocks if the first was
             // dropped before the child actually exited.
-            if *self.exit_rx.borrow() {
-                return Ok(exit_status(0));
-            }
             let _ = self.exit_rx.wait_for(|v| *v).await;
-            Ok(exit_status(0))
+            Ok(exit_status(&self.slot.lock().state))
         }
 
         async fn sigterm(&mut self) -> io::Result<()> {
@@ -453,12 +482,18 @@ mod fake {
         }
     }
 
-    fn exit_status(_code: i32) -> ExitStatus {
-        // ExitStatus has no stable public constructor; round-trip through
-        // ExitStatusExt (Unix) to synthesise one. Tests never read the
-        // numeric code because the state enum carries the authoritative
-        // outcome, so a zeroed success status is fine.
+    /// The status a child reports. `ExitStatus` has no stable public
+    /// constructor; `ExitStatusExt` (Unix) takes the raw wait status. One the
+    /// supervisor stopped counts as having exited cleanly.
+    fn exit_status(state: &FakeProcessState) -> ExitStatus {
         use std::os::unix::process::ExitStatusExt;
-        ExitStatus::from_raw(0)
+        ExitStatus::from_raw(match state {
+            FakeProcessState::SelfExited { code } => (code & 0xff) << 8,
+            FakeProcessState::KilledOutside { signal } => *signal,
+            FakeProcessState::Running | FakeProcessState::SigTerm | FakeProcessState::SigKill => 0,
+        })
     }
+
+    /// How long after a child's exit its last words arrive.
+    const LAST_WORDS_DELAY: std::time::Duration = std::time::Duration::from_millis(50);
 }
