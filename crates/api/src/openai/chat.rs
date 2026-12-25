@@ -12,8 +12,9 @@ use crate::openai::passthrough_schema;
 
 /// `POST /v1/chat/completions` request envelope.
 ///
-/// The daemon only interprets the `model` field; all other keys are
-/// forwarded verbatim to the upstream service.
+/// The daemon routes on `model` and forwards the other keys to the upstream
+/// service. "Proxy behaviour" in `docs/api.md` lists the keys it can change on
+/// the way.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ChatCompletionEnvelope {
     /// Model name (maps to an ananke service name).

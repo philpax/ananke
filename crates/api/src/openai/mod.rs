@@ -18,8 +18,8 @@ pub use models::{ModelListing, ModelsResponse};
 use utoipa::openapi::schema::{AdditionalProperties, ObjectBuilder};
 
 /// Schema for the `extra` passthrough field on OpenAI request envelopes:
-/// marks the object as accepting any additional properties, reflecting
-/// that all non-`model` keys are forwarded verbatim to the upstream service.
+/// marks the object as accepting any additional properties, because the
+/// daemon forwards keys that it does not know.
 pub fn passthrough_schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
     ObjectBuilder::new()
         .additional_properties(Some(AdditionalProperties::FreeForm(true)))

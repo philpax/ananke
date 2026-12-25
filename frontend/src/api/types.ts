@@ -512,8 +512,9 @@ export interface components {
     /**
      * @description `POST /v1/chat/completions` request envelope.
      *
-     *     The daemon only interprets the `model` field; all other keys are
-     *     forwarded verbatim to the upstream service.
+     *     The daemon routes on `model` and forwards the other keys to the upstream
+     *     service. "Proxy behaviour" in `docs/api.md` lists the keys it can change on
+     *     the way.
      */
     ChatCompletionEnvelope: {
       [key: string]: unknown;
@@ -544,8 +545,9 @@ export interface components {
     /**
      * @description `POST /v1/completions` request envelope.
      *
-     *     The daemon only interprets the `model` field; all other keys are
-     *     forwarded verbatim to the upstream service.
+     *     The daemon routes on `model` and forwards the other keys to the upstream
+     *     service. "Proxy behaviour" in `docs/api.md` lists the keys it can change on
+     *     the way.
      */
     CompletionEnvelope: {
       [key: string]: unknown;
@@ -814,8 +816,9 @@ export interface components {
     /**
      * @description `POST /v1/embeddings` request envelope.
      *
-     *     The daemon only interprets the `model` field; all other keys are
-     *     forwarded verbatim to the upstream service.
+     *     The daemon routes on `model` and forwards the other keys to the upstream
+     *     service. "Proxy behaviour" in `docs/api.md` lists the keys it can change on
+     *     the way.
      */
     EmbeddingEnvelope: {
       [key: string]: unknown;

@@ -3,7 +3,9 @@ Each service exposes a per-service reverse proxy on its configured `port`. This 
 ### Reverse proxy behaviour
 
 - **Transparent forwarding**: the full request path, query string, and
-  headers (except `Host`) are forwarded to the upstream.
+  headers (except `Host`) are forwarded to the upstream. The request body is
+  never changed. ananke does not set `stream_options.include_usage` here, so
+  the token counts of a stream can go unrecorded unless the client sets it.
 - **WebSocket upgrade**: upgrade requests are handled with a raw byte
   splice after the 101 Switching Protocols response. The upstream's
   `Connection` and `Upgrade` headers are forwarded verbatim — aiohttp's

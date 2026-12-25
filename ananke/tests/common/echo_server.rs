@@ -39,6 +39,10 @@ pub struct EchoState {
     /// emits no token. Used to exercise the time-to-first-token stall
     /// watchdog.
     pub hang: Arc<AtomicBool>,
+    /// When set, `/v1/*` answers with [`USAGE_STREAM_TEXT`], followed by
+    /// [`USAGE_STREAM_USAGE`] only if the request set
+    /// `stream_options.include_usage`, as an OpenAI-compatible server does.
+    pub usage_stream: Arc<AtomicBool>,
     /// When set, `/metrics` serves a llama.cpp-style Prometheus body whose
     /// progress counters read `metrics_counter`. Tests drive the counter to
     /// simulate an advancing (healthy) or flat (wedged) child for the
@@ -69,6 +73,15 @@ impl EchoState {
             .count()
     }
 }
+
+/// The text frame of a `usage_stream` response.
+pub const USAGE_STREAM_TEXT: &str =
+    "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"}}]}\n\n";
+/// The usage frame of a `usage_stream` response.
+pub const USAGE_STREAM_USAGE: &str =
+    "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7}}\n\n";
+/// The terminator of a `usage_stream` response.
+pub const USAGE_STREAM_DONE: &str = "data: [DONE]\n\n";
 
 /// One request the echo server received, recorded for proxy assertions.
 #[derive(Debug, Clone)]
@@ -200,7 +213,11 @@ async fn handle(
         }
 
         "/v1/chat/completions" | "/v1/completions" | "/v1/embeddings" => {
-            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body_bytes) {
+            let request = serde_json::from_slice::<serde_json::Value>(&body_bytes).ok();
+            let wants_usage = request
+                .as_ref()
+                .is_some_and(|v| v["stream_options"]["include_usage"] == true);
+            if let Some(v) = request {
                 state.sink.lock().push(v);
             }
             // Wedge simulation: 200 headers, then a body that never produces a
@@ -210,6 +227,19 @@ async fn handle(
                 let body = StreamBody::new(futures::stream::pending::<
                     Result<Frame<Bytes>, Box<dyn std::error::Error + Send + Sync>>,
                 >())
+                .boxed();
+                return Ok(Response::builder()
+                    .status(StatusCode::OK)
+                    .header("content-type", "text/event-stream")
+                    .body(body)
+                    .unwrap());
+            }
+            if state.usage_stream.load(Ordering::Relaxed) {
+                let usage = if wants_usage { USAGE_STREAM_USAGE } else { "" };
+                let body = Full::new(Bytes::from(format!(
+                    "{USAGE_STREAM_TEXT}{usage}{USAGE_STREAM_DONE}"
+                )))
+                .map_err(|n| match n {})
                 .boxed();
                 return Ok(Response::builder()
                     .status(StatusCode::OK)
