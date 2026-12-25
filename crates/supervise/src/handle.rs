@@ -240,6 +240,22 @@ impl SupervisorHandle {
         }
     }
 
+    /// Like [`Self::stub_for_test`], but reporting `snapshot`, for a test that
+    /// needs a combination no real supervisor should produce.
+    #[cfg(any(test, feature = "test-fakes"))]
+    pub fn stub_reporting(snapshot: SupervisorSnapshot) -> Self {
+        let stub = Self::stub_for_test();
+        *stub.mirror.lock() = MirroredState {
+            state: snapshot.state,
+            run_id: snapshot.run_id,
+            pid: snapshot.pid,
+        };
+        Self {
+            name: snapshot.name,
+            ..stub
+        }
+    }
+
     /// Like [`Self::stub_for_test`], but hands back the mailbox receiver so a
     /// test can assert on the commands the handle was sent. Use this when the
     /// behaviour under test *is* the command dispatch (e.g. "does the balloon

@@ -118,6 +118,7 @@ The audience is an operator deciding whether to upgrade and what they will have 
 - A service cannot start on a private port that another service is still using, such as when both set the same `private_port`. The start fails with an error that names the other service, stops no service to make room, and is retried like any failed start. Before, the health check of the second could be answered by the first, which then received its requests too.
 - A request on a service's own port no longer reaches another service if the first stops while the request body is still arriving, and the other one takes its private port. The client gets a 502 instead.
 - `PUT /api/config` no longer reports success for a config that did not come into force. It checked the new config, wrote the file, and then loaded it a second time, which could fail.
+- A service whose process has exited no longer reports that it fits because of a leftover pid. The fit verdict and the memory bars follow the service's state, so they describe a service that is not loaded, on the memory that is free.
 
 ### Notes
 

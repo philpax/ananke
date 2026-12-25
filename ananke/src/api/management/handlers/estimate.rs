@@ -44,8 +44,8 @@ pub(crate) fn model_estimate_entry(
     Some(entry)
 }
 
-/// Project a service's placement to the wire `PlacementPreview`. A manual
-/// An active service shows the allocation it actually holds (its live pledge);
+/// Project a service's placement to the wire `PlacementPreview`. An `active`
+/// service (`ServiceState::is_active`) shows the allocation it actually holds (its live pledge);
 /// otherwise this is a what-if: a `placement_override` is honoured verbatim, a
 /// command-template service picks a GPU dynamically, and the rest run the
 /// estimator-path packer against the live snapshot and pledge book. Returns
@@ -55,7 +55,7 @@ pub(crate) fn placement_preview(
     state: &AppState,
     svc_cfg: &ServiceConfig,
     estimate: Option<&ananke_estimate::Estimate>,
-    running: bool,
+    active: bool,
 ) -> Option<PlacementPreview> {
     let snapshot = state.snapshot.read().clone();
     let table = state.allocations.lock().clone();
@@ -66,13 +66,13 @@ pub(crate) fn placement_preview(
         crate::supervise::preview::PEER_QUIET_PERIOD,
     );
     let context = crate::supervise::preview::PreviewContext {
-        running,
+        running: active,
         candidates: &candidates,
     };
 
     // An active service holds a real pledge — show that, not a re-computed
     // what-if (which could even differ from where it actually landed).
-    let live_pledge = running
+    let live_pledge = active
         .then(|| table.get(&svc_cfg.name).cloned())
         .flatten()
         .filter(|row| !row.is_empty());
@@ -131,9 +131,9 @@ pub(crate) fn placement_preview(
             };
             let total_bytes = snapshot.total_bytes(&slot).unwrap_or(0);
             let used = total_bytes.saturating_sub(snapshot.free_bytes(&slot).unwrap_or(0));
-            // For a running service its own resident VRAM is already counted in
+            // For an active service its own resident VRAM is already counted in
             // `used`; subtract this service's share so the bar doesn't double it.
-            let used_by_others = if running {
+            let used_by_others = if active {
                 used.saturating_sub(bytes)
             } else {
                 used

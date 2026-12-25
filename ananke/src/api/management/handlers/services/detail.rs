@@ -93,12 +93,12 @@ pub(crate) async fn service_detail_snapshot(
     let entry = model_estimate_entry(state, svc_cfg);
     let model_info = entry.as_ref().map(|e| e.model_info.clone());
     let estimate = entry.as_ref().map(|e| e.estimate.clone());
-    let running = snap.as_ref().and_then(|s| s.pid).is_some();
+    let active = snap.as_ref().is_some_and(|s| s.state.is_active());
     let placement_preview = placement_preview(
         state,
         svc_cfg,
         entry.as_ref().map(|e| &e.estimate_full),
-        running,
+        active,
     );
     let current_allocation = read_current_allocation(state, &svc_cfg.name);
 
