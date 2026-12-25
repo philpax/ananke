@@ -173,6 +173,11 @@ struct RunLoop {
     /// When a start last failed, counted or not, which the background watcher
     /// keeps its distance from. `None` once a start has worked.
     last_failed_start: Option<tokio::time::Instant>,
+    /// When another service last kept this one off its private port, which the
+    /// watcher keeps its distance from as well. `None` once a start has worked.
+    last_port_refusal: Option<tokio::time::Instant>,
+    /// The service on the port, if that is what the last failure on record says.
+    reported_port_holder: Option<smol_str::SmolStr>,
     /// The tasks reading the current run's output, awaited when it ends so
     /// that the reason is logged after the last of it.
     log_pumps: Vec<tokio::task::JoinHandle<()>>,

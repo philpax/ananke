@@ -24,7 +24,8 @@ use ananke::{
     api::{management, openai},
     supervise::{EnsureSource, drain::DrainReason, state::ServiceState},
 };
-use ananke_api::events::Event;
+use ananke_api::{events::Event, shared::FailureKind};
+use ananke_db::models::ServiceFailure;
 use ananke_system::{FakeProcessState, FakeSpawner, InMemoryFs, container::FakeContainerEngine};
 use axum::{
     Router,
@@ -153,6 +154,24 @@ impl Fixture {
         let port = self.first_port + port;
         let reason = format!("private port {port} is in use by service {holder}");
         assert!(answer.contains(&reason), "{answer}");
+    }
+
+    /// Check what `gamma`'s failures are, newest first: a crash, or a start that
+    /// the named service kept off its port.
+    async fn assert_history(&self, expected: &[&str]) {
+        let db = &self.daemon.state.db;
+        let id = db.resolve_service_id("gamma").await.unwrap().unwrap();
+        let failures = db.recent_service_failures(id, 50).await.unwrap();
+        let is = |failure: &ServiceFailure, expected: &str| match expected {
+            "crash" => failure.kind == FailureKind::Crashed,
+            holder => {
+                self.assert_in_use(&failure.message, 3, holder);
+                failure.kind == FailureKind::LaunchFailed && failure.consequence.is_none()
+            }
+        };
+        assert_eq!(failures.len(), expected.len(), "{failures:?}");
+        let mut pairs = failures.iter().zip(expected);
+        assert!(pairs.all(|(f, e)| is(f, e)), "{failures:?}");
     }
 
     /// The answer on the service's own port, or the error without one.
@@ -610,6 +629,50 @@ async fn a_start_past_its_deadline_is_still_probed_on_its_own_port() {
     f.assert_reaches_its_child("beta").await;
     assert_eq!(f.children(), [(3, "beta".into())]);
     assert_eq!(f.reported_port("beta").await, 3);
+    f.shut_down().await;
+}
+
+/// `beta` has the port that `gamma` and `delta` want as well, and a client asks
+/// for `gamma` every second. None of the refusals counts, and they are reported
+/// once, so that they do not push `gamma`'s crash out of its history.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_that_is_refused_its_port_is_reported_once_and_never_counts() {
+    let on = |name| (name, Kind::Fixed(3));
+    let f = Fixture::boot(&[on("beta"), on("delta"), on("gamma")]).await;
+    let refuse_for_two_minutes = async |holder| {
+        f.assert_reaches_its_child(holder).await;
+        for _ in 0..120 {
+            f.assert_in_use(&f.direct("gamma").await, 3, holder);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    };
+    let gamma = f.daemon.state.registry.get("gamma").unwrap();
+    f.assert_reaches_its_child("gamma").await;
+    let mut events = f.daemon.state.events.subscribe();
+    let pid = gamma.peek().pid.unwrap() as u32;
+    assert!(f.h.process_spawner.exit(pid, 1));
+    settle().await;
+
+    refuse_for_two_minutes("beta").await;
+    f.assert_history(&["beta", "crash"]).await;
+    // Another service on the port is news.
+    f.stop("beta").await;
+    refuse_for_two_minutes("delta").await;
+    f.assert_history(&["delta", "beta", "crash"]).await;
+    // So is the same one, after `gamma` has run.
+    f.stop("delta").await;
+    f.assert_reaches_its_child("gamma").await;
+    f.stop("gamma").await;
+    refuse_for_two_minutes("delta").await;
+    f.assert_history(&["delta", "delta", "beta", "crash"]).await;
+
+    let mut told = 0;
+    while let Ok(event) = events.try_recv() {
+        told += usize::from(matches!(event, Event::StartFailed { .. }));
+    }
+    assert_eq!(told, 3, "one event for each on record");
+    f.stop("delta").await;
+    f.assert_reaches_its_child("gamma").await;
     f.shut_down().await;
 }
 

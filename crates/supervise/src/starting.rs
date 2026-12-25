@@ -11,7 +11,7 @@ use crate::{
     RunLoop, STARTING_SIGTERM_GRACE, StartingOutcome, Step, drain,
     handle::{StartFailure, StartFailureKind, StartOutcome},
     health::{HealthConfig, HealthOutcome, wait_healthy},
-    launch::launch_workload,
+    launch::{LaunchError, launch_workload},
     logs::{spawn_pump_combined, spawn_pump_stderr, spawn_pump_stdout},
     state::{Event as StateEvent, ServiceState, transition},
     workload::{ManagedWorkload, WorkloadExit},
@@ -63,6 +63,16 @@ impl RunLoop {
         };
         let launched = match launch.await {
             Ok(l) => l,
+            // Another start took the port while this one made room.
+            Err(LaunchError::PortInUse(by)) => {
+                self.note_port_refusal(&by).await;
+                let failure = StartFailure {
+                    kind: StartFailureKind::LaunchFailed,
+                    message: by.to_string(),
+                };
+                self.fail_start(failure, ServiceState::Idle);
+                return Step::Continue;
+            }
             Err(e) => {
                 let (failure, next) = self
                     .conclude_failed_start(None, FailureKind::LaunchFailed, e.to_string().into())
@@ -325,6 +335,8 @@ impl RunLoop {
                 // The background need not keep its distance any longer. The
                 // count of failed starts stays: only an enable resets that.
                 self.last_failed_start = None;
+                self.last_port_refusal = None;
+                self.reported_port_holder = None;
                 let next = transition(&self.read_state(), StateEvent::HealthPassed);
                 self.set_state(next);
                 // The child answered, so its weights are resident and any

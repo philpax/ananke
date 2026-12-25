@@ -316,7 +316,7 @@ impl RunLoop {
             }
         }
 
-        if let Some(in_use) = self.port_conflict(&victims) {
+        if let Some(in_use) = self.port_conflict(&victims).await {
             let reason = in_use.to_string();
             let _ = ack.send(EnsureResponse::Unavailable(EnsureFailure::StartFailed(
                 reason,
@@ -533,7 +533,7 @@ impl RunLoop {
 
         // Waiting for memory does not free the port, so the queue is no place
         // to wait for it.
-        if let Some(in_use) = self.port_conflict(&victims) {
+        if let Some(in_use) = self.port_conflict(&victims).await {
             self.fail_queue(StartFailureKind::LaunchFailed, in_use.to_string());
             return false;
         }

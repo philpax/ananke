@@ -59,6 +59,8 @@ impl RunLoop {
             port: None,
             start_failures: FlapHistory::default(),
             last_failed_start: None,
+            last_port_refusal: None,
+            reported_port_holder: None,
             log_pumps: Vec::new(),
             rolling_base: RollingBase::default(),
             boot_svc,

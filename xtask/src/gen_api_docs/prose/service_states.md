@@ -47,7 +47,7 @@ The service detail explains what went wrong. `last_error` is why the service las
 | Kind | Failed start | Description |
 | --- | --- | --- |
 | `plan_failed` | yes | The start could not be planned, so nothing was launched. The model file could not be read or estimated, or the config does not suit the devices. |
-| `launch_failed` | yes | The process or container could not be launched. |
+| `launch_failed` | yes | The process or container could not be launched, or another service is on its private port. |
 | `exited_early` | yes | The process exited before its health check passed, or within 10 seconds after it timed out. |
 | `health_timeout` | yes | The health check didn't pass within the timeout. |
 | `oom` | yes | The process was killed with SIGKILL within 30 seconds of spawning, which is taken for the OOM killer. |
@@ -55,7 +55,7 @@ The service detail explains what went wrong. `last_error` is why the service las
 | `exit_unconfirmed` | no | The container runtime stopped answering, during a start or later, so it is not known whether the container has ended. The daemon looks for it when it next starts. |
 | `auto_restart_loop` | no | Auto-restart tripped its flap cap. |
 
-Failed starts count towards the cap that disables a service. Each one is also a [`start_failed`](#start_failed) event.
+Failed starts count towards the cap that disables a service, except those that another service keeps off their private port. Each one in the history is also a [`start_failed`](#start_failed) event. A start that is refused its port again and again is there once; see [Failed starts](configuration.md#failed-starts).
 
 ### Transitions
 

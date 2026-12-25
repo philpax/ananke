@@ -10,7 +10,8 @@ pub enum FailureKind {
     /// The start could not be planned, so nothing was launched: the model file
     /// could not be read or estimated, or the config does not suit the devices.
     PlanFailed,
-    /// The process or container could not be launched.
+    /// The process or container could not be launched, or another service is on
+    /// its private port.
     LaunchFailed,
     /// The process exited before its health check passed.
     ExitedEarly,
@@ -61,7 +62,8 @@ impl FailureKind {
 
     /// Whether a start is known to have failed, which counts towards the cap
     /// that disables a service. An exit that nobody confirmed does not, even
-    /// during a start: the runtime failed, not the service.
+    /// during a start: the runtime failed, not the service. The supervisor also
+    /// leaves out a start that another service kept off its port.
     pub fn is_start_failure(self) -> bool {
         match self {
             Self::PlanFailed

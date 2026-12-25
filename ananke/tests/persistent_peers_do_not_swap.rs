@@ -8,7 +8,10 @@
 
 mod common;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 use ananke::{
     config::{DeviceSlot, EffectiveConfig, Lifecycle, ServiceConfig},
@@ -348,6 +351,156 @@ async fn a_start_whose_port_is_yet_to_be_left_evicts_nobody() {
 
     assert!(start(&h, "gamma", EnsureSource::UserRequest).await);
     assert_eq!(h.process_spawner.children().len(), 3);
+    h.cleanup().await;
+}
+
+/// What the history of `name` says, newest first.
+async fn history(h: &TestHarness, name: &str) -> Vec<String> {
+    let id = h.state.db.resolve_service_id(name).await.unwrap().unwrap();
+    let failures = h.state.db.recent_service_failures(id, 50).await.unwrap();
+    failures.into_iter().map(|f| f.message).collect()
+}
+
+/// Run the background watcher until the test ends.
+fn watch(h: &TestHarness) -> tokio::sync::watch::Sender<bool> {
+    let deps = PersistentWatchDeps {
+        config: h.state.config.clone(),
+        registry: h.state.registry.clone(),
+    };
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    tokio::spawn(persistent_watcher::run_loop(deps, stopped));
+    stop
+}
+
+/// `beta` and `gamma`, which are persistent and set to the same port, with room
+/// for both. `beta` runs, and may take an hour to finish a request.
+async fn harness_with_one_port_for_two() -> TestHarness {
+    let mut beta = service("beta", Lifecycle::Persistent, 50);
+    beta.max_request_duration_ms = 3_600_000;
+    let gamma = service("gamma", Lifecycle::Persistent, 50);
+    let h = harness(vec![beta, gamma], 25).await;
+    let mut services = h.state.config.effective().services.clone();
+    services[1].private_port = services[0].private_port;
+    common::reload(&h, services, &[]);
+    h
+}
+
+/// The watcher tries `gamma` for an hour, and for ten more minutes in which
+/// `beta` finishes a request before it stops. It never gives up on `gamma`.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_persistent_service_is_tried_until_its_port_is_free() {
+    let h = harness_with_one_port_for_two().await;
+    assert!(start(&h, "beta", EnsureSource::UserRequest).await);
+    let _watcher = watch(&h);
+    let gamma = handle(&h, "gamma");
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+
+    refusal(&h).await;
+    let early = gamma.ensure(EnsureSource::BackgroundWatcher).await.unwrap();
+    let EnsureResponse::Unavailable(EnsureFailure::StartFailed(reason)) = early else {
+        panic!("the watcher does not wait");
+    };
+    assert!(reason.contains("trying again in"), "{reason}");
+
+    let answering = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("beta")));
+    let beta = handle(&h, "beta");
+    let stop = tokio::spawn(async move { beta.disable().await });
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(gamma.peek_state(), ServiceState::Idle);
+    let history = history(&h, "gamma").await;
+    assert_eq!(history.len(), 1, "{history:?}");
+    assert!(history[0].ends_with("is in use by service beta"));
+
+    drop(answering);
+    stop.await.unwrap();
+    // The short wait and the watcher's tick.
+    tokio::time::sleep(Duration::from_secs(36)).await;
+    assert!(running(&h, "gamma"));
+    h.cleanup().await;
+}
+
+/// After two failed starts, the watcher waits for five minutes. A refusal in that
+/// time neither starts the wait over nor cuts it short. It is reported although
+/// `beta` was in the way before, because the last error is another by now.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_refusal_leaves_the_wait_after_failed_starts_alone() {
+    let h = harness_with_one_port_for_two().await;
+    let gamma = handle(&h, "gamma");
+    let beta = handle(&h, "beta");
+    assert!(start(&h, "beta", EnsureSource::UserRequest).await);
+    refusal(&h).await;
+    beta.begin_drain(DrainReason::UserKilled).await;
+    h.echo_state.unhealthy.store(true, Ordering::Relaxed);
+    for _ in 0..2 {
+        drop(gamma.ensure(EnsureSource::UserRequest).await);
+        until("the child", || gamma.peek().pid.is_some()).await;
+        h.process_spawner.exit(gamma.peek().pid.unwrap() as u32, 1);
+        until("the backoff to begin", || gamma.peek().pid.is_none()).await;
+        tokio::time::sleep(Duration::from_secs(6)).await;
+    }
+    let since = tokio::time::Instant::now() - Duration::from_secs(6);
+    h.echo_state.unhealthy.store(false, Ordering::Relaxed);
+    assert!(start(&h, "beta", EnsureSource::UserRequest).await);
+    let _watcher = watch(&h);
+
+    tokio::time::sleep(Duration::from_secs(200)).await;
+    refusal(&h).await;
+    let history = history(&h, "gamma").await;
+    let is_refusal = history
+        .iter()
+        .map(|m| m.ends_with("is in use by service beta"));
+    assert!(is_refusal.eq([true, false, false, true]), "{history:?}");
+    beta.disable().await;
+    while !running(&h, "gamma") {
+        assert!(since.elapsed() < Duration::from_secs(310), "too late");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let waited = since.elapsed();
+    assert!(waited >= Duration::from_secs(299), "{waited:?}");
+    h.cleanup().await;
+}
+
+/// Both starts find the port free and evict someone, and only then does one of
+/// them take it. The other is refused at launch, which is no more its failure
+/// than a refusal before that.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_that_loses_its_port_while_it_makes_room_did_not_fail() {
+    let mut services = vec![
+        service("one", Lifecycle::OnDemand, 40),
+        service("two", Lifecycle::OnDemand, 40),
+        service("beta", Lifecycle::OnDemand, 50),
+        service("gamma", Lifecycle::OnDemand, 50),
+    ];
+    for svc in &mut services {
+        svc.auto_restart.max_restarts = 1;
+    }
+    let h = harness(services, 25).await;
+    let mut services = h.state.config.effective().services.clone();
+    services[3].private_port = services[2].private_port;
+    common::reload(&h, services, &[]);
+    for name in ["one", "two"] {
+        assert!(start(&h, name, EnsureSource::UserRequest).await, "{name}");
+    }
+    h.process_spawner.set_ignore_sigterm(true);
+    let (beta, gamma) = tokio::join!(
+        start(&h, "beta", EnsureSource::UserRequest),
+        start(&h, "gamma", EnsureSource::UserRequest)
+    );
+    assert!(!running(&h, "one") && !running(&h, "two"), "both evicted");
+    assert_ne!(beta, gamma);
+    let (winner, loser) = if beta {
+        ("beta", "gamma")
+    } else {
+        ("gamma", "beta")
+    };
+
+    assert_eq!(handle(&h, loser).peek_state(), ServiceState::Idle);
+    assert!(!h.state.allocations.lock().contains_key(loser));
+    // It is told the same at the next try, and the history says it once.
+    assert!(!start(&h, loser, EnsureSource::UserRequest).await);
+    let history = history(&h, loser).await;
+    assert_eq!(history.len(), 1, "{history:?}");
+    assert!(history[0].ends_with(&format!("is in use by service {winner}")));
     h.cleanup().await;
 }
 

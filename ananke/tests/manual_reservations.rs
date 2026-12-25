@@ -10,7 +10,9 @@ use std::{collections::BTreeMap, sync::atomic::Ordering, time::Duration};
 use ananke::{
     api::{management, openai},
     config::{AllocationMode, DeviceSlot, Lifecycle, PlacementPolicy},
-    supervise::{EnsureResponse, EnsureSource, StartOutcome, state::ServiceState},
+    supervise::{
+        EnsureResponse, EnsureSource, StartOutcome, drain::DrainReason, state::ServiceState,
+    },
 };
 use ananke_api::{
     events::Event,
@@ -793,6 +795,48 @@ async fn a_start_that_is_making_room_gives_it_up_to_a_reservation() {
     let table = h.state.allocations.lock().clone();
     assert_eq!(table.len(), 1, "only the reservation is pledged: {table:?}");
 
+    h.cleanup().await;
+}
+
+/// `gamma` cannot start while `beta` is on its port, and `beta` has a request to
+/// finish. That claims no memory and is no failure of `gamma`, and a reservation
+/// waits for neither of them.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_start_that_is_refused_its_port_does_not_hold_up_a_reservation() {
+    let beta = drains_only_when_quiet(service("beta", 2));
+    let (mut delta, mut gamma) = (service("delta", 10), service("gamma", 10));
+    (delta.priority, gamma.priority) = (10, 90);
+    gamma.auto_restart.max_restarts = 1;
+    let h = build_harness(vec![beta, delta, gamma]).await;
+    *h.state.snapshot.write() = cpu_snapshot(15);
+    for name in ["beta", "delta"] {
+        let (st, body) = chat(&h.state, name).await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+    }
+    let mut services = h.state.config.effective().services.clone();
+    services[2].private_port = services[0].private_port;
+    common::reload(&h, services, &[]);
+    let guard = InflightGuard::new(h.state.inflight.counter(&SmolStr::new("beta")));
+    let beta = h.state.registry.get("beta").unwrap();
+    tokio::spawn(async move { beta.begin_drain(DrainReason::UserKilled).await });
+    until("beta is stopping", || {
+        state_of(&h.state, "beta") == ServiceState::Draining
+    })
+    .await;
+
+    let (st, body) = chat(&h.state, "gamma").await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.contains("in use by service beta"), "{body}");
+    assert_eq!(state_of(&h.state, "gamma"), ServiceState::Idle);
+    assert!(holds(&h.state, "delta") && !holds(&h.state, "gamma"));
+
+    let body = format!(r#"{{"devices":{{"cpu":{}}}}}"#, 12 * GIB);
+    let (st, body) = reserve(&h.state, &body).await;
+    assert_eq!(st, StatusCode::CREATED, "{body}");
+    let created: CreateReservationResponse = serde_json::from_str(&body).unwrap();
+    assert_eq!(created.evicted, ["delta"]);
+    assert_eq!(state_of(&h.state, "beta"), ServiceState::Draining);
+    drop(guard);
     h.cleanup().await;
 }
 

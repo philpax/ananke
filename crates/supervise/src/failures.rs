@@ -8,12 +8,13 @@
 use std::time::Duration;
 
 use ananke_api::{events::Event, shared::FailureKind};
+use ananke_config::manager::PortInUse;
 use ananke_db::{
     logs::{LogLine, Stream},
     models::ServiceFailure,
 };
 use tokio::time::Instant;
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::{
     RunLoop,
@@ -31,6 +32,9 @@ use crate::{
 /// that cannot start would use up its attempts within the first minute of a
 /// problem that would have passed, such as a disk that is not mounted yet.
 const BACKGROUND_RETRY_WAITS: [Duration; 2] = [Duration::from_secs(30), Duration::from_secs(300)];
+
+/// The same after a start that was refused its private port, however often.
+const PORT_RETRY_WAIT: Duration = Duration::from_secs(30);
 
 /// How long to wait for the output of a run that has ended. Its pipes close
 /// with it, unless a process it left behind still holds them.
@@ -129,7 +133,26 @@ impl RunLoop {
         (failure, next)
     }
 
-    /// How much longer a background start has to wait after a failed one.
+    /// Note that another service keeps this one off its private port. Like a lack
+    /// of memory, that is no failure of this service, so it never counts towards
+    /// the limit.
+    ///
+    /// It can go on for as long as the other service runs, and every request
+    /// finds out again. It is recorded only if the last failure on record does
+    /// not say it already, or it would push the others out of the history.
+    pub(crate) async fn note_port_refusal(&mut self, by: &PortInUse) {
+        self.last_port_refusal = Some(Instant::now());
+        if self.reported_port_holder.as_ref() == Some(&by.service) {
+            debug!(service = %self.init.identity.name, reason = %by, "start refused again");
+            return;
+        }
+        self.record_failure(None, FailureKind::LaunchFailed, by.to_string(), None)
+            .await;
+        self.reported_port_holder = Some(by.service.clone());
+    }
+
+    /// How much longer a background start has to wait after a failed or a refused
+    /// one. Neither changes how long the other makes it wait.
     pub(crate) fn background_retry_wait(&mut self, source: EnsureSource) -> Option<Duration> {
         if source != EnsureSource::BackgroundWatcher {
             return None;
@@ -138,7 +161,10 @@ impl RunLoop {
         let now = Instant::now();
         let failures = self.start_failures.count(now, window) as usize;
         let wait = BACKGROUND_RETRY_WAITS[failures.clamp(1, BACKGROUND_RETRY_WAITS.len()) - 1];
-        (self.last_failed_start? + wait)
+        let after_failure = self.last_failed_start.map(|at| at + wait);
+        let after_refusal = self.last_port_refusal.map(|at| at + PORT_RETRY_WAIT);
+        after_failure
+            .max(after_refusal)?
             .checked_duration_since(now)
             .filter(|left| !left.is_zero())
     }
@@ -187,6 +213,7 @@ impl RunLoop {
         message: String,
         consequence: Option<String>,
     ) {
+        self.reported_port_holder = None;
         let service = self.init.identity.name.clone();
         let service_id = self.init.service_id;
 
