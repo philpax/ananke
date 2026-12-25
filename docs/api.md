@@ -61,7 +61,7 @@ The daemon binds to loopback by default. Do **not** expose the management API or
 
 ## OpenAI-compatible API
 
-The OpenAI-compatible API (`/v1/*`) is the primary inference surface. Ananke acts as a smart proxy: it resolves the `model` field in each request to a configured service, ensures the service is running (starting it on-demand if needed), then forwards the request body to the upstream service's private port.
+The OpenAI-compatible API (`/v1/*`) is the primary inference surface. Ananke acts as a smart proxy: it resolves the `model` field in each request to a configured service, by the service's name or by one of its [aliases](configuration.md#aliases), ensures the service is running (starting it on-demand if needed), then forwards the request body to the upstream service's private port.
 
 ### Proxy behaviour
 
@@ -69,6 +69,9 @@ The OpenAI-compatible API (`/v1/*`) is the primary inference surface. Ananke act
   verbatim to the upstream, apart from the changes listed here.
 - Filters may rewrite JSON fields before forwarding (configured per-service
   via `[service.filters]`).
+- For a request that names an alias, `model` is rewritten to the service's
+  name before the filters, and the alias's `set_params` are written to the
+  body after them.
 - For `openai_proxy` command services, the `model` field is rewritten to
   the upstream's expected name (`openai_proxy.upstream_model`).
 - A streaming chat or text completion that leaves
@@ -83,7 +86,7 @@ The OpenAI-compatible API (`/v1/*`) is the primary inference surface. Ananke act
 
 ### Model listing
 
-`GET /v1/models` lists each service on this API under its name while the service is idle, starting, or running. A service whose config sets `listed = false` is left out. Requests that name it are still routed to it, with the same errors as for a listed service.
+`GET /v1/models` lists each service on this API under its name, and under each of its aliases, while the service is idle, starting, or running. A service or an alias whose config sets `listed = false` is left out, and neither setting affects the other. Requests that use an unlisted name are still routed, with the same errors as for a listed one. A service that a config reload has just added is listed before it is set up, unless the operator has disabled it, and a request for it can be answered with `service_not_ready` until then.
 
 An entry has some fields that the OpenAI API does not define, and each is left out when it has nothing to say: `modality` for a chat model, `max_input_tokens` and `max_tokens` for a service that does not declare them, and `ananke_metadata` for a service without metadata.
 
@@ -105,7 +108,7 @@ ananke's token metrics come from the `usage` object in the upstream's response, 
 
 A request that sets `include_usage` itself is forwarded as it is. With `false`, an upstream that follows the OpenAI API reports no counts, so none are recorded.
 
-To opt a service out, list `stream_options` in `strip_params` in its `[service.filters]`. ananke then removes the field from every request and does not add it back, which also suits an upstream that rejects it. A client of that service cannot ask for usage either.
+To opt a service out, list `stream_options` in `strip_params` in its `[service.filters]`. ananke then removes the field from every request and does not add it back, which also suits an upstream that rejects it. A client of that service cannot ask for usage either. The service's aliases are opted out with it, unless an alias writes `stream_options` in its own `set_params`.
 
 ### Llama.cpp-native endpoints
 
@@ -113,14 +116,15 @@ llama-server exposes its own native surface alongside the OpenAI ones, and those
 
 These routes exist only for `llama-cpp` template services; a request that names a `command`-template service is rejected. Service selection mirrors the rest of the surface:
 
-- A `model` field in the JSON body selects the service, if present.
+- A `model` field in the JSON body selects the service, if present, by its
+  name or by an alias.
 - Without one, a single configured llama-cpp service is the target — the
   reference single-model setup needs no extra configuration.
 - Multiple llama-cpp services without a `model` field is an error naming
   the candidates and the fix.
 - With no llama-cpp service at all, the request gets a structured error.
 
-Filters do not apply to these requests (they expect OpenAI-shaped bodies), and they are not recorded for request metrics, matching the per-service proxy. In a multi-llama-cpp daemon, hit the native endpoints that take no model (the GETs, `/slots/{id}`, and model-less POSTs) on the service's own port instead — the per-service proxy forwards everything on `port` directly to that service's upstream.
+Filters and an alias's `set_params` do not apply to these requests (they expect OpenAI-shaped bodies), and they are not recorded for request metrics, matching the per-service proxy. In a multi-llama-cpp daemon, hit the native endpoints that take no model (the GETs, `/slots/{id}`, and model-less POSTs) on the service's own port instead — the per-service proxy forwards everything on `port` directly to that service's upstream.
 
 ### 501 stubs
 
@@ -151,7 +155,7 @@ Chat completion (OpenAI-compatible proxy)
 | 400 | invalid_request_error | `ApiError` |
 | 404 | model_not_found | `ApiError` |
 | 502 | upstream_unavailable | `ApiError` |
-| 503 | service_disabled, start_queue_full, start_failed, insufficient_capacity, service_blocked | `ApiError` |
+| 503 | service_disabled, service_not_ready, start_queue_full, start_failed, insufficient_capacity, service_blocked | `ApiError` |
 
 ### POST /v1/completions
 
@@ -172,7 +176,7 @@ Text completion (OpenAI-compatible proxy)
 | 400 | invalid_request_error | `ApiError` |
 | 404 | model_not_found | `ApiError` |
 | 502 | upstream_unavailable | `ApiError` |
-| 503 | service_disabled, start_queue_full, start_failed, insufficient_capacity, service_blocked | `ApiError` |
+| 503 | service_disabled, service_not_ready, start_queue_full, start_failed, insufficient_capacity, service_blocked | `ApiError` |
 
 ### POST /v1/embeddings
 
@@ -193,7 +197,7 @@ Embeddings (OpenAI-compatible proxy)
 | 400 | invalid_request_error | `ApiError` |
 | 404 | model_not_found | `ApiError` |
 | 502 | upstream_unavailable | `ApiError` |
-| 503 | service_disabled, start_queue_full, start_failed, insufficient_capacity, service_blocked | `ApiError` |
+| 503 | service_disabled, service_not_ready, start_queue_full, start_failed, insufficient_capacity, service_blocked | `ApiError` |
 
 ### GET /v1/models
 
@@ -683,6 +687,11 @@ Get service detail
 
 ```typescript
 {
+  aliases?: {
+    listed: boolean
+    name: string
+    set_params?: Record<string, any>
+  }[]
   ananke_metadata?: Record<string, any>
   command?: {
     private_port_fixed: boolean
@@ -1053,7 +1062,7 @@ Restart a service
   // unavailable
   | {
     error: {
-      code: "model_not_found" | "service_not_found" | "service_disabled" | "start_queue_full" | "start_failed" | "insufficient_capacity" | "service_blocked" | "upstream_unavailable" | "proxy_internal" | "not_implemented" | "invalid_request_error" | "invalid_cursor" | "if_match_required" | "hash_mismatch" | "persist_failed" | "query_failed" | "preview_failed" | "invalid_live_request" | "duplicate_subscription_id" | "subscription_limit" | "reservation_not_found" | "reservation_no_fit" | "other"
+      code: "model_not_found" | "service_not_found" | "service_disabled" | "service_not_ready" | "start_queue_full" | "start_failed" | "insufficient_capacity" | "service_blocked" | "upstream_unavailable" | "proxy_internal" | "not_implemented" | "invalid_request_error" | "invalid_cursor" | "if_match_required" | "hash_mismatch" | "persist_failed" | "query_failed" | "preview_failed" | "invalid_live_request" | "duplicate_subscription_id" | "subscription_limit" | "reservation_not_found" | "reservation_no_fit" | "other"
       message: string
       type: "invalid_request_error" | "server_error" | "other"
     }
@@ -1094,7 +1103,7 @@ Start a service
   // unavailable
   | {
     error: {
-      code: "model_not_found" | "service_not_found" | "service_disabled" | "start_queue_full" | "start_failed" | "insufficient_capacity" | "service_blocked" | "upstream_unavailable" | "proxy_internal" | "not_implemented" | "invalid_request_error" | "invalid_cursor" | "if_match_required" | "hash_mismatch" | "persist_failed" | "query_failed" | "preview_failed" | "invalid_live_request" | "duplicate_subscription_id" | "subscription_limit" | "reservation_not_found" | "reservation_no_fit" | "other"
+      code: "model_not_found" | "service_not_found" | "service_disabled" | "service_not_ready" | "start_queue_full" | "start_failed" | "insufficient_capacity" | "service_blocked" | "upstream_unavailable" | "proxy_internal" | "not_implemented" | "invalid_request_error" | "invalid_cursor" | "if_match_required" | "hash_mismatch" | "persist_failed" | "query_failed" | "preview_failed" | "invalid_live_request" | "duplicate_subscription_id" | "subscription_limit" | "reservation_not_found" | "reservation_no_fit" | "other"
       message: string
       type: "invalid_request_error" | "server_error" | "other"
     }
@@ -1404,7 +1413,7 @@ All error responses — across both the OpenAI-compatible API and the management
 {
   "error": {
     "code": "insufficient_capacity",
-    "message": "service `demo` cannot fit: ...",
+    "message": "model `demo` cannot fit: ...",
     "type": "server_error"
   }
 }
@@ -1417,6 +1426,10 @@ All error responses — across both the OpenAI-compatible API and the management
 | `code` | `ApiErrorCodeSlug` | Stable wire slug identifying the error class. |
 | `message` | `string` | Human-readable error message. |
 | `type` | `ApiErrorKind` | `invalid_request_error` or `server_error`. |
+
+### Names in messages
+
+The OpenAI-compatible API names the model as the request did, for example "model `demo` is disabled". The name can be an [alias](configuration.md#aliases), which the management API does not know. The management API and a service's own port name the service.
 
 ### Forward compatibility
 
@@ -1431,6 +1444,7 @@ The `POST /api/services/{name}/start` endpoint returns `202 Accepted` even when 
 | `model_not_found` | Client referenced a model name that isn't configured. |
 | `service_not_found` | Management caller referenced a service that isn't in the config. |
 | `service_disabled` | Service is administratively disabled. |
+| `service_not_ready` | A config reload is still setting the service up. Retry the request shortly. |
 | `start_queue_full` | Supervisor's start queue saturated. |
 | `start_failed` | Spawn or health-probe failure during ensure. |
 | `insufficient_capacity` | Packer couldn't lay out the model on available devices. |

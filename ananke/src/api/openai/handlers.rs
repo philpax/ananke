@@ -13,7 +13,7 @@ use ananke_api::{
     },
     shared::errors::ApiError,
 };
-use ananke_proxy::InflightGuard;
+use ananke_proxy::{InflightGuard, errors::Subject};
 use ananke_tracking::progress::ProgressCell;
 use axum::{
     Json,
@@ -34,12 +34,15 @@ use crate::{
     api::openai::{
         errors, filters,
         metrics::{MetricsBody, MetricsRecorder, RequestMetricsRecorder},
+        route::{self, Route},
         stall::{self, StallDisarm},
         stream_options,
     },
-    config::ServiceConfig,
+    config::{ModelTarget, ServiceConfig},
     daemon::app_state::AppState,
-    supervise::{EnsureFailure, EnsureOutcome, await_ensure, state::ServiceState},
+    supervise::{
+        EnsureOutcome, await_ensure, provision::ensure_failure_to_api_code, state::ServiceState,
+    },
 };
 
 pin_project_lite::pin_project! {
@@ -110,32 +113,41 @@ pub fn register(router: Router, state: AppState) -> Router {
 pub async fn list_models(State(state): State<AppState>) -> Response {
     let mut data = Vec::new();
     let effective = state.config.effective();
-    for (name, handle) in state.registry.all() {
+    for svc in &effective.services {
         // Hide services whose template doesn't speak OpenAI. llama-cpp
         // does; `command` services don't (wrap them in a llama-cpp-
         // compatible proxy if you need to list one here).
-        let Some(svc) = effective.services.iter().find(|s| s.name == name) else {
-            continue;
-        };
         if !svc.openai_compat {
             continue;
         }
-        match handle.peek_state() {
-            ServiceState::Idle | ServiceState::Starting | ServiceState::Running => {
-                // Routing does not read `listed`: a request that names an
-                // unlisted service is handled like any other.
-                if svc.listed {
-                    data.push(model_listing(&name, svc));
-                }
-            }
-            _ => {}
+        let available = match state.registry.get(&svc.name) {
+            Some(handle) => matches!(
+                handle.peek_state(),
+                ServiceState::Idle | ServiceState::Starting | ServiceState::Running
+            ),
+            // A reload has just added the service. Once it has a supervisor it
+            // will be idle, or disabled if the operator disabled it before. An
+            // idle one is listed already, so that an alias that moves to it
+            // does not disappear for the time in between.
+            None => !route::starts_disabled(&state.db, &svc.name).await,
+        };
+        if !available {
+            continue;
+        }
+        // Routing does not read `listed`: a request that names an unlisted
+        // service or alias is handled like any other.
+        if svc.listed {
+            data.push(model_listing(&svc.name, svc));
+        }
+        for alias in svc.aliases.iter().filter(|a| a.listed) {
+            data.push(model_listing(&alias.name, svc));
         }
     }
     let body = ModelsResponse::new(data);
     (StatusCode::OK, Json(body)).into_response()
 }
 
-/// The listing entry that offers `svc` as `id`.
+/// The listing entry that offers `svc` as `id`, its own name or an alias.
 fn model_listing(id: &str, svc: &ServiceConfig) -> ModelListing {
     let limits = svc.context_limits();
     ModelListing {
@@ -154,7 +166,7 @@ fn model_listing(id: &str, svc: &ServiceConfig) -> ModelListing {
         (status = 200, description = "Proxied from upstream"),
         (status = 400, body = ApiError, description = "invalid_request_error"),
         (status = 404, body = ApiError, description = "model_not_found"),
-        (status = 503, body = ApiError, description = "service_disabled, start_queue_full, start_failed, insufficient_capacity, service_blocked"),
+        (status = 503, body = ApiError, description = "service_disabled, service_not_ready, start_queue_full, start_failed, insufficient_capacity, service_blocked"),
         (status = 502, body = ApiError, description = "upstream_unavailable")
     )
 )]
@@ -175,7 +187,7 @@ pub async fn chat_completions(
         (status = 200, description = "Proxied from upstream"),
         (status = 400, body = ApiError, description = "invalid_request_error"),
         (status = 404, body = ApiError, description = "model_not_found"),
-        (status = 503, body = ApiError, description = "service_disabled, start_queue_full, start_failed, insufficient_capacity, service_blocked"),
+        (status = 503, body = ApiError, description = "service_disabled, service_not_ready, start_queue_full, start_failed, insufficient_capacity, service_blocked"),
         (status = 502, body = ApiError, description = "upstream_unavailable")
     )
 )]
@@ -196,7 +208,7 @@ pub async fn completions(
         (status = 200, description = "Proxied from upstream"),
         (status = 400, body = ApiError, description = "invalid_request_error"),
         (status = 404, body = ApiError, description = "model_not_found"),
-        (status = 503, body = ApiError, description = "service_disabled, start_queue_full, start_failed, insufficient_capacity, service_blocked"),
+        (status = 503, body = ApiError, description = "service_disabled, service_not_ready, start_queue_full, start_failed, insufficient_capacity, service_blocked"),
         (status = 502, body = ApiError, description = "upstream_unavailable")
     )
 )]
@@ -216,7 +228,7 @@ async fn forward_json_post(
 ) -> Response {
     let request_start = Instant::now();
     // Untyped on purpose: the body belongs to the client and is forwarded
-    // verbatim. Besides the operator's filters, the daemon reads `model`,
+    // verbatim. Besides the operator's `set_params`, the daemon reads `model`,
     // `stream`, and `stream_options`, and writes back at most `model`,
     // `timings_per_token`, and `stream_options.include_usage`; every other
     // key has to survive the round trip unexamined, which a struct would not
@@ -238,51 +250,37 @@ async fn forward_json_post(
 
     info!(model = %model, endpoint = path, "openai request received");
 
-    let handle = match state.registry.get(&model) {
-        Some(h) => h,
-        None => {
-            warn!(model = %model, endpoint = path, "request rejected: model not found in registry");
-            return errors::not_found_model(&model);
-        }
-    };
-
+    // From here on, `model` is the name the client used, which errors and
+    // metrics report, and `svc.name` is the service behind it.
     let eff = state.config.effective();
-    let svc = eff.services.iter().find(|s| s.name == model);
-    let Some(svc) = svc else {
-        warn!(model = %model, endpoint = path, "request rejected: model not found in effective config");
-        return errors::not_found_model(&model);
+    let Route { target, handle } = match route::resolve(&eff, &state, path, &model).await {
+        Ok(route) => route,
+        Err(error) => return error.into_response(),
     };
+    let ModelTarget {
+        service: svc,
+        alias,
+    } = target;
+    if alias.is_some() {
+        info!(model = %model, service = %svc.name, endpoint = path, "request names an alias");
+        // The filters and the upstream see the name they would see if the
+        // client had named the service.
+        parsed["model"] = Value::String(svc.name.to_string());
+    }
 
     // Ensure the service is running (coalescing concurrent first-requests).
     let max_request_duration = Duration::from_millis(svc.max_request_duration_ms);
-    match await_ensure(&handle, max_request_duration).await {
-        EnsureOutcome::Ready { .. } => {}
-        EnsureOutcome::Failed(EnsureFailure::InsufficientCapacity(msg)) => {
-            warn!(model = %model, endpoint = path, reason = %msg, "request rejected: insufficient_capacity");
-            return errors::insufficient_capacity(&model, &msg);
-        }
-        EnsureOutcome::Failed(EnsureFailure::ServiceDisabled(msg)) => {
-            warn!(model = %model, endpoint = path, reason = %msg, "request rejected: service_disabled");
-            return errors::service_disabled(&model, &msg);
-        }
-        EnsureOutcome::Failed(EnsureFailure::StartQueueFull) => {
-            warn!(model = %model, endpoint = path, "request rejected: start_queue_full");
-            return errors::start_queue_full(&model);
-        }
-        EnsureOutcome::Failed(EnsureFailure::StartFailed(msg)) => {
-            warn!(model = %model, endpoint = path, reason = %msg, "request rejected: start_failed");
-            return errors::start_failed(&model, &msg);
-        }
-        EnsureOutcome::Failed(EnsureFailure::Blocked { busy_peers }) => {
-            warn!(model = %model, endpoint = path, ?busy_peers, "request rejected: service_blocked");
-            return errors::service_blocked(&model, &busy_peers);
-        } // Every `EnsureFailure` is exhausted above; `errors::*` helpers
-          // each project to the same `ApiErrorCode` so the wire body is
-          // consistent with the per-service proxy's hyper data plane.
+    if let EnsureOutcome::Failed(failure) = await_ensure(&handle, max_request_duration).await {
+        let error = ensure_failure_to_api_code(Subject::Model(model.as_str().into()), failure);
+        return route::rejected(path, &model, &svc.name, error).into_response();
     }
 
-    // Apply filters.
+    // Apply filters, then the alias's fields, so that an alias can override a
+    // filter that applies to the whole service.
     filters::apply(&mut parsed, &svc.filters);
+    if let Some(alias) = alias {
+        filters::set_params(&mut parsed, &alias.set_params);
+    }
     // For openai-proxy command services, rewrite the JSON `model` field
     // to the upstream's expected name. Runs after filters so the proxy
     // rewrite is the last word — operators can use filters to mangle
@@ -293,13 +291,13 @@ async fn forward_json_post(
     {
         parsed["model"] = Value::String(proxy.upstream_model.to_string());
     }
-    // Read after the filters, which can set or strip `stream`.
+    // Read after the filters and the alias, which can set or strip `stream`.
     let is_streaming = parsed
         .get("stream")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    // Also after the filters, so that a value the operator sets there counts
-    // as a choice.
+    // Also after both, so that a value the operator sets there counts as a
+    // choice.
     if is_streaming && stream_options::wanted(path, &svc.filters) {
         stream_options::request_usage(&mut parsed);
     }
@@ -326,7 +324,7 @@ async fn forward_json_post(
     let counter = state.inflight.counter(&svc.name);
     let guard = InflightGuard::new(counter);
     let Some(port) = state.config.child_port(&svc.name) else {
-        warn!(model = %model, "the service stopped before the request reached it");
+        warn!(model = %model, service = %svc.name, "the service stopped before the request reached it");
         return errors::start_failed(&model, "upstream unavailable");
     };
 
@@ -405,7 +403,7 @@ async fn forward_json_post(
             if let Some(s) = stall.as_mut() {
                 s.disarm();
             }
-            warn!(error = %e, model = %model, "upstream request failed");
+            warn!(error = %e, model = %model, service = %svc.name, "upstream request failed");
             return errors::start_failed(&model, "upstream unavailable");
         }
     };
@@ -435,7 +433,7 @@ async fn forward_json_post(
     // Resolve the service_id and run_id for metric recording. If the
     // service can't be resolved (not yet in the DB), skip metrics —
     // the proxy still works, we just don't record this request.
-    let service_id = state.db.resolve_service_id(&model).await.ok().flatten();
+    let service_id = state.db.resolve_service_id(&svc.name).await.ok().flatten();
     let run_id = handle.peek().run_id;
 
     let axum_body = if let Some(service_id) = service_id {

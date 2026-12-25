@@ -56,6 +56,8 @@ pub struct RawServiceCommon {
     /// Largest completion the service generates, in tokens. `command` services only
     /// (see [Context limits](#context-limits)).
     pub max_tokens: Option<u32>,
+    /// Further model names that the service answers to (see [Aliases](#aliases)).
+    pub alias: Option<Vec<RawAlias>>,
     /// Changes made to each request before forwarding (see [Request
     /// Filters](#request-filters)).
     pub filters: Option<RawFilters>,
@@ -106,6 +108,21 @@ pub struct RawServiceCommon {
     /// that sets any `auto_restart` field replaces `[defaults.auto_restart]`
     /// entirely.
     pub auto_restart: Option<RawAutoRestart>,
+}
+
+/// A `[[service.alias]]` block: one more model name for the service.
+#[derive(Debug, Deserialize, Clone, ConfigSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RawAlias {
+    /// Model name that clients send. Unique among every service name and alias.
+    pub name: SmolStr,
+    /// JSON key/value pairs to set on the body of a request that uses this name,
+    /// after the service's `filters`. Setting `model` is an error.
+    pub set_params: Option<BTreeMap<String, toml::Value>>,
+    /// Whether `GET /v1/models` lists the alias. Independent of the service's own
+    /// `listed`.
+    #[config_schema(default = true)]
+    pub listed: Option<bool>,
 }
 
 /// `[service.tracking]` block. Optional per-service hints that adjust how

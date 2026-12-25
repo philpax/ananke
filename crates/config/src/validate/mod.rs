@@ -4,6 +4,7 @@
 use ananke_errors::ExpectedError;
 use smol_str::SmolStr;
 
+mod aliases;
 mod auto_restart_types;
 mod auto_restart_validation;
 mod command_validation;
@@ -28,6 +29,7 @@ pub mod test_fixtures;
 // xtask and CLI can reference them without pulling in the daemon's heavy
 // deps. Re-exported here so they are reachable as
 // `crate::validate::DEFAULT_*`.
+pub(crate) use aliases::{validate_alias_namespace, validate_aliases};
 pub use auto_restart_types::{
     AutoRestartSettings, DEFAULT_AUTO_RESTART_PERIODIC_MODE, ErrorRateTrigger, ErrorStatusClass,
     GenerationStallTrigger, PeriodicMode, PeriodicTrigger, SpecCollapseTrigger, TtftStallTrigger,
@@ -37,7 +39,7 @@ pub(crate) use command_validation::{command_uses_port_placeholder, validate_comm
 pub use common::{fail, flag_variant, gib_to_mib, parse_duration_ms, variant_flag};
 pub(crate) use container_validation::{validate_bridge_command_endpoint, validate_container};
 pub(crate) use llama_cpp_validation::validate_llama_cpp;
-pub(crate) use metadata::{build_ananke_metadata, toml_value_to_json};
+pub(crate) use metadata::{build_ananke_metadata, params_to_json};
 pub(crate) use orchestrate::{DaemonValidationCtx, ServiceValidationState, validate_around};
 pub use orchestrate::{validate, validate_with_checks};
 
@@ -110,7 +112,7 @@ pub use split_mode::SplitMode;
 pub use tracking::TrackingSettings;
 pub(crate) use tracking::validate_tracking;
 pub use types::{
-    CommandConfig, ContainerConfig, ContainerIpc, ContainerMount, ContainerNetwork,
+    AliasConfig, CommandConfig, ContainerConfig, ContainerIpc, ContainerMount, ContainerNetwork,
     ContainerPortPublication, ContainerRuntime, ContextLimits, DaemonSettings, EffectiveConfig,
-    LlamaCppConfig, OpenAiProxyConfig, ServiceConfig, TemplateConfig,
+    LlamaCppConfig, ModelTarget, OpenAiProxyConfig, ServiceConfig, TemplateConfig,
 };

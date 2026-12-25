@@ -77,6 +77,24 @@ impl Database {
             .map_err(|e| self.db_err(e))?;
         Ok(n as u64)
     }
+
+    /// The model name recorded on each of a service's requests, oldest first.
+    /// The API aggregates requests by service, so only tests read the name.
+    #[cfg(any(test, feature = "test-fakes"))]
+    pub async fn recorded_request_models(
+        &self,
+        service_id: i64,
+    ) -> Result<Vec<String>, ExpectedError> {
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare("SELECT model FROM request_metrics WHERE service_id = ?1 ORDER BY metric_id")
+            .map_err(|e| self.db_err(e))?;
+        let rows = stmt
+            .query_map(params![service_id], |row| row.get(0))
+            .map_err(|e| self.db_err(e))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| self.db_err(e))
+    }
 }
 
 #[cfg(test)]

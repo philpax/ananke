@@ -152,6 +152,16 @@ pub fn print_service_detail(detail: &ServiceDetail, recent_logs: &[LogLine]) {
         "  openai:    {}",
         openai_listing(detail.openai_compat, detail.listed)
     );
+    if !detail.aliases.is_empty() {
+        println!("  aliases:");
+        for alias in &detail.aliases {
+            let unlisted = if alias.listed { "" } else { " (unlisted)" };
+            println!("    {}{unlisted}", alias.name);
+            for (key, value) in &alias.set_params {
+                println!("      {key} = {value}");
+            }
+        }
+    }
     println!(
         "  port:      {} (private {})",
         detail.port, detail.private_port

@@ -93,6 +93,7 @@ default = []
 # tests need their fakes (a dependency's cfg(test) does not propagate).
 test-fakes = [
     "ananke-config/test-fakes",
+    "ananke-db/test-fakes",
     "ananke-system/test-fakes",
     "ananke-supervise/test-fakes",
 ]

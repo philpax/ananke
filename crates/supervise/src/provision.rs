@@ -11,7 +11,7 @@ use ananke_db::Database;
 use ananke_devices::Allocation;
 use ananke_errors::ExpectedError;
 use ananke_observation::ObservationTable;
-use ananke_proxy::{self as proxy, ApiErrorCode};
+use ananke_proxy::{self as proxy, ApiErrorCode, errors::Subject};
 use ananke_tracking::{activity::ActivityTable, inflight::InflightTable};
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
@@ -273,47 +273,29 @@ fn make_proxy_before_request(
                 crate::EnsureOutcome::Ready { .. } => None,
                 crate::EnsureOutcome::Failed(f) => {
                     warn!(service = %name, failure = ?f, "per-service proxy rejected request");
-                    Some(ensure_failure_to_proxy_error(&name, f))
+                    let error = ensure_failure_to_api_code(Subject::Service(name), f);
+                    Some(proxy::error_response(error))
                 }
             }
         }) as BoxFuture<'static, _>
     })
 }
 
-fn ensure_failure_to_proxy_error(
-    service_name: &smol_str::SmolStr,
-    f: crate::EnsureFailure,
-) -> proxy::ProxyError {
-    proxy::error_response(ensure_failure_to_api_code(service_name, f))
-}
-
-/// Lift an [`EnsureFailure`] into the unified [`ApiErrorCode`] enum.
-/// Shared between the proxy data plane's `error_response`, the OpenAI
-/// surface's handler match arms, and the management API's lifecycle
-/// endpoints so the mapping is single-source.
-pub fn ensure_failure_to_api_code(
-    service_name: &smol_str::SmolStr,
-    f: crate::EnsureFailure,
-) -> ApiErrorCode {
+/// Lift an [`EnsureFailure`] into the unified [`ApiErrorCode`] enum, as an error
+/// about `subject`. Shared between the proxy data plane, the OpenAI listener,
+/// and the management API's lifecycle endpoints so the mapping is
+/// single-source.
+pub fn ensure_failure_to_api_code(subject: Subject, f: crate::EnsureFailure) -> ApiErrorCode {
     use crate::EnsureFailure;
     match f {
-        EnsureFailure::InsufficientCapacity(reason) => ApiErrorCode::InsufficientCapacity {
-            name: service_name.clone(),
-            reason,
-        },
-        EnsureFailure::ServiceDisabled(reason) => ApiErrorCode::ServiceDisabled {
-            name: service_name.clone(),
-            reason,
-        },
-        EnsureFailure::StartQueueFull => ApiErrorCode::StartQueueFull {
-            name: service_name.clone(),
-        },
-        EnsureFailure::StartFailed(reason) => ApiErrorCode::StartFailed {
-            name: service_name.clone(),
-            reason,
-        },
+        EnsureFailure::InsufficientCapacity(reason) => {
+            ApiErrorCode::InsufficientCapacity { subject, reason }
+        }
+        EnsureFailure::ServiceDisabled(reason) => ApiErrorCode::ServiceDisabled { subject, reason },
+        EnsureFailure::StartQueueFull => ApiErrorCode::StartQueueFull { subject },
+        EnsureFailure::StartFailed(reason) => ApiErrorCode::StartFailed { subject, reason },
         EnsureFailure::Blocked { busy_peers } => ApiErrorCode::ServiceBlocked {
-            name: service_name.clone(),
+            subject,
             busy_peers,
         },
     }

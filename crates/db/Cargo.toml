@@ -8,6 +8,9 @@ publish = false
 name = "ananke_db"
 path = "src/lib.rs"
 
+[features]
+test-fakes = []
+
 [dependencies]
 ananke-api.workspace = true
 ananke-errors.workspace = true

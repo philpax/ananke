@@ -64,6 +64,7 @@ fn env_test_service(name: &str, port: u16, env_inherit: bool) -> ServiceConfig {
         description: None,
         modality: ananke_api::shared::Modality::Chat,
         listed: true,
+        aliases: Vec::new(),
         start_queue_depth: DEFAULT_START_QUEUE_DEPTH,
         extra_args: Vec::new(),
         env,

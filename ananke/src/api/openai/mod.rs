@@ -5,6 +5,7 @@ pub mod filters;
 pub mod handlers;
 pub mod llamacpp;
 pub mod metrics;
+pub mod route;
 pub mod stall;
 pub mod stream_options;
 pub mod unimplemented;

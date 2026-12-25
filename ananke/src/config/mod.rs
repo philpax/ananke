@@ -25,9 +25,9 @@ pub use ananke_config::{
     parse::parse_toml,
     resolve_config_path, resolve_from_env,
     validate::{
-        AllocationMode, AutoRestartSettings, CommandConfig, DaemonSettings, DeviceReserves,
-        DeviceSlot, EffectiveConfig, ErrorRateTrigger, ErrorStatusClass, Filters,
-        GenerationStallTrigger, HealthSettings, IkSettings, Lifecycle, LlamaCppConfig,
+        AliasConfig, AllocationMode, AutoRestartSettings, CommandConfig, DaemonSettings,
+        DeviceReserves, DeviceSlot, EffectiveConfig, ErrorRateTrigger, ErrorStatusClass, Filters,
+        GenerationStallTrigger, HealthSettings, IkSettings, Lifecycle, LlamaCppConfig, ModelTarget,
         NumaStrategy, OffloadMode, PeriodicMode, PeriodicTrigger, PlacementPolicy, Runtime,
         RuntimeConfig, ServiceConfig, SpecCollapseTrigger, SplitMode, Template, TemplateConfig,
         TrackingSettings, TtftStallTrigger, validate, validate_with_checks,

@@ -12,7 +12,7 @@ use crate::openai::passthrough_schema;
 /// the way.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct EmbeddingEnvelope {
-    /// Model name (maps to an ananke service name).
+    /// Model name: an ananke service's name, or one of its aliases.
     pub model: String,
     /// Arbitrary other keys passed through to the upstream.
     #[serde(flatten)]

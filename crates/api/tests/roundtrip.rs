@@ -281,6 +281,7 @@ fn service_detail_roundtrips() {
         placement_preview: None,
         current_allocation: Default::default(),
         modality: ananke_api::shared::modality::Modality::Chat,
+        aliases: vec![],
         max_input_tokens: None,
         max_tokens: None,
         ananke_metadata: ananke_api::shared::metadata::AnankeMetadata::new(),
@@ -368,6 +369,7 @@ fn service_detail_roundtrips_mainline() {
         placement_preview: None,
         current_allocation: Default::default(),
         modality: ananke_api::shared::modality::Modality::Chat,
+        aliases: vec![],
         max_input_tokens: None,
         max_tokens: None,
         ananke_metadata: ananke_api::shared::metadata::AnankeMetadata::new(),
@@ -429,6 +431,11 @@ fn service_detail_roundtrips_no_runtime() {
         placement_preview: None,
         current_allocation: Default::default(),
         modality: ananke_api::shared::modality::Modality::Chat,
+        aliases: vec![ananke_api::services::detail::ServiceAlias {
+            name: "fast".into(),
+            listed: false,
+            set_params: [("reasoning_effort".to_string(), serde_json::json!("low"))].into(),
+        }],
         max_input_tokens: Some(114_688),
         max_tokens: Some(16_384),
         ananke_metadata: ananke_api::shared::metadata::AnankeMetadata::new(),
@@ -469,11 +476,12 @@ fn disable_response_tagged_union() {
 
 #[test]
 fn error_slug_serde_roundtrips() {
-    // The 15 named variants serialise to their snake_case slugs.
+    // The named variants serialise to their snake_case slugs.
     let cases = [
         (ApiErrorCodeSlug::ModelNotFound, "model_not_found"),
         (ApiErrorCodeSlug::ServiceNotFound, "service_not_found"),
         (ApiErrorCodeSlug::ServiceDisabled, "service_disabled"),
+        (ApiErrorCodeSlug::ServiceNotReady, "service_not_ready"),
         (ApiErrorCodeSlug::StartQueueFull, "start_queue_full"),
         (ApiErrorCodeSlug::StartFailed, "start_failed"),
         (

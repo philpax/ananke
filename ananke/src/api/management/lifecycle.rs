@@ -8,6 +8,7 @@ use ananke_api::{
     },
     shared::errors::ApiError,
 };
+use ananke_proxy::errors::Subject;
 use axum::{
     Json,
     extract::{Path, State},
@@ -227,7 +228,7 @@ fn management_failure_response(
             (StatusCode::ACCEPTED, Json(StartResponse::QueueFull)).into_response()
         }
         EnsureFailure::InsufficientCapacity(_) | EnsureFailure::ServiceDisabled(_) => {
-            let code = ensure_failure_to_api_code(&SmolStr::new(name), failure);
+            let code = ensure_failure_to_api_code(Subject::Service(name.into()), failure);
             warn!(service = name, operation = op, slug = %code.slug(), message = %code.message(), "rejected (controlled)");
             let body: ApiError = code.into();
             (
@@ -237,7 +238,7 @@ fn management_failure_response(
                 .into_response()
         }
         other => {
-            let code = ensure_failure_to_api_code(&SmolStr::new(name), other);
+            let code = ensure_failure_to_api_code(Subject::Service(name.into()), other);
             warn!(service = name, operation = op, slug = %code.slug(), message = %code.message(), "rejected");
             code.into_response()
         }

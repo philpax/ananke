@@ -34,6 +34,14 @@ describe("ServiceDetail", () => {
     expect(screen.getByText("16,384 tokens")).toBeInTheDocument();
   });
 
+  it("shows a service's aliases", () => {
+    renderDetail(serviceDetail({ aliases: [{ name: "agent", listed: true }] }));
+    expect(
+      screen.getByRole("heading", { name: "Aliases" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("agent")).toBeInTheDocument();
+  });
+
   it("has no Model panel for a service without limits or a GGUF", () => {
     renderDetail(serviceDetail({ template: "command" }));
     expect(

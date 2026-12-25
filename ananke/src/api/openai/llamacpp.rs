@@ -16,17 +16,17 @@
 //! or 501), and the non-`/v1` aliases would create unmonitored parallel
 //! copies of it.
 //!
-//! Routing is by model name, the same selector the OpenAI surface uses:
-//! a `model` field in the request body chooses the service, and a
-//! request without one falls back to the sole llama-cpp service when
-//! exactly one is configured (the reference single-model setup). A body
+//! Routing is by model name, the same selector the OpenAI surface uses: a
+//! `model` field in the request body chooses the service by its name or by an
+//! alias, and a request without one falls back to the sole llama-cpp service
+//! when exactly one is configured (the reference single-model setup). A body
 //! that names a non-llama-cpp service, or a multi-llama-cpp daemon
 //! without a `model` field, gets a structured error naming the fix.
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 use std::{error::Error, sync::Arc, task::Poll, time::Duration};
 
-use ananke_proxy::{InflightGuard, ProxyBody};
+use ananke_proxy::{InflightGuard, ProxyBody, errors::Subject};
 use axum::{
     RequestExt, Router,
     body::Body,
@@ -45,10 +45,18 @@ use smol_str::SmolStr;
 use tracing::{info, warn};
 
 use crate::{
-    api::{errors::ApiErrorCode, openai::errors},
-    config::Template,
+    api::{
+        errors::ApiErrorCode,
+        openai::{
+            errors,
+            route::{self, Route},
+        },
+    },
+    config::{EffectiveConfig, Template},
     daemon::app_state::AppState,
-    supervise::{EnsureFailure, EnsureOutcome, SupervisorHandle, await_ensure},
+    supervise::{
+        EnsureOutcome, SupervisorHandle, await_ensure, provision::ensure_failure_to_api_code,
+    },
 };
 
 /// llama-server's native (non-OpenAI) surface, kept in sync with the
@@ -75,9 +83,10 @@ const NATIVE_PATHS: &[&str] = &[
 
 /// Everything the forwarder needs from the resolved service, copied out
 /// of the config so no guard or borrow survives an `.await`.
-#[derive(Clone)]
 struct Target {
     name: SmolStr,
+    /// The name the client used, which may be an alias. Errors report it.
+    requested: SmolStr,
     handle: Arc<SupervisorHandle>,
     max_request_duration_ms: u64,
 }
@@ -121,10 +130,10 @@ pub fn register(router: Router, state: AppState) -> Router {
 
 /// Forward one llama.cpp-native request to the resolved service's
 /// upstream, verbatim: the original method, path, query, headers (minus
-/// hop-by-hop), and body bytes are passed through untouched. Filters do
-/// not apply (they expect OpenAI-shaped bodies), and no request is
-/// recorded for metrics — matching the per-service proxy, which only
-/// records the token-generating `/v1/*` endpoints.
+/// hop-by-hop), and body bytes are passed through untouched. Filters and an
+/// alias's `set_params` do not apply (they expect OpenAI-shaped bodies), and
+/// no request is recorded for metrics — matching the per-service proxy, which
+/// only records the token-generating `/v1/*` endpoints.
 async fn passthrough(State(state): State<AppState>, req: Request<Body>) -> Response {
     let (parts, body) = req.with_limited_body().into_parts();
     let method = parts.method;
@@ -143,18 +152,20 @@ async fn passthrough(State(state): State<AppState>, req: Request<Body>) -> Respo
         Err(e) => return errors::bad_request(format!("read request body: {e}")),
     };
 
-    let target = match select_target(&state, &body_bytes) {
+    let target = match select_target(&state, &path_and_query, &body_bytes).await {
         Ok(t) => t,
         Err(code) => return code.into_response(),
     };
-    info!(path = %path_and_query, service = %target.name, "llama.cpp-native request received");
+    info!(path = %path_and_query, model = %target.requested, service = %target.name, "llama.cpp-native request received");
 
     // Ensure the service is running (coalescing concurrent first-requests),
     // exactly like the OpenAI surface and the per-service proxy.
     let max_request_duration = Duration::from_millis(target.max_request_duration_ms);
-    match await_ensure(&target.handle, max_request_duration).await {
-        EnsureOutcome::Ready { .. } => {}
-        EnsureOutcome::Failed(f) => return ensure_failure_response(&target.name, f),
+    if let EnsureOutcome::Failed(failure) = await_ensure(&target.handle, max_request_duration).await
+    {
+        let error = ensure_failure_to_api_code(Subject::Model(target.requested.clone()), failure);
+        return route::rejected(&path_and_query, &target.requested, &target.name, error)
+            .into_response();
     }
 
     // Bump activity and acquire an in-flight guard so the service stays
@@ -162,7 +173,7 @@ async fn passthrough(State(state): State<AppState>, req: Request<Body>) -> Respo
     state.activity.ping(&target.name);
     let guard = InflightGuard::new(state.inflight.counter(&target.name));
     let Some(port) = state.config.child_port(&target.name) else {
-        warn!(service = %target.name, "the service stopped before the request reached it");
+        warn!(model = %target.requested, service = %target.name, "the service stopped before the request reached it");
         return errors::upstream_unavailable("upstream unavailable: the service has stopped");
     };
 
@@ -197,7 +208,7 @@ async fn passthrough(State(state): State<AppState>, req: Request<Body>) -> Respo
     let resp = match client.request(upstream_req).await {
         Ok(r) => r,
         Err(e) => {
-            warn!(service = %target.name, error = %e, "llama.cpp-native passthrough: upstream request failed");
+            warn!(model = %target.requested, service = %target.name, error = %e, "llama.cpp-native passthrough: upstream request failed");
             return errors::upstream_unavailable(format!("upstream unavailable: {e}"));
         }
     };
@@ -258,23 +269,56 @@ fn remove_hop_by_hop_headers(headers: &mut HeaderMap) {
 }
 
 /// Resolve which llama-cpp service a native request reaches: a `model`
-/// field in the JSON body wins, then the sole llama-cpp service when
-/// exactly one is configured. Every other case is an error that names
-/// the fix. Carries [`ApiErrorCode`] rather than a rendered `Response`
-/// so the happy path stays cheap to return.
-fn select_target(state: &AppState, body_bytes: &[u8]) -> Result<Target, ApiErrorCode> {
-    if let Some(model) = model_from_body(body_bytes) {
-        return named_target(state, &model);
+/// field in the JSON body wins, by service name or alias, then the sole
+/// llama-cpp service when exactly one is configured. Every other case is an
+/// error that names the fix. Carries [`ApiErrorCode`] rather than a rendered
+/// `Response` so the happy path stays cheap to return.
+async fn select_target(
+    state: &AppState,
+    endpoint: &str,
+    body_bytes: &[u8],
+) -> Result<Target, ApiErrorCode> {
+    let eff = state.config.effective();
+    let model = match model_from_body(body_bytes) {
+        Some(model) => model,
+        None => sole_llama_cpp_service(&eff)?.to_string(),
+    };
+    let Route { target, handle } = route::resolve(&eff, state, endpoint, &model).await?;
+    let svc = target.service;
+    if svc.template() != Template::LlamaCpp {
+        let error = ApiErrorCode::InvalidRequest {
+            reason: format!(
+                "the service behind model `{model}` does not use the llama-cpp template; \
+                 llama.cpp-native endpoints only reach llama-cpp services"
+            ),
+        };
+        return Err(route::rejected(endpoint, &model, &svc.name, error));
     }
-    match llama_cpp_targets(state).as_slice() {
-        [only] => Ok(only.clone()),
+    Ok(Target {
+        name: svc.name.clone(),
+        requested: model.into(),
+        handle,
+        max_request_duration_ms: svc.max_request_duration_ms,
+    })
+}
+
+/// The name of the only llama-cpp service in the config.
+fn sole_llama_cpp_service(eff: &EffectiveConfig) -> Result<&SmolStr, ApiErrorCode> {
+    let names: Vec<_> = eff
+        .services
+        .iter()
+        .filter(|s| s.template() == Template::LlamaCpp)
+        .map(|s| &s.name)
+        .collect();
+    match names.as_slice() {
+        [only] => Ok(only),
         [] => Err(ApiErrorCode::InvalidRequest {
             reason: "no llama-cpp service is configured to serve this endpoint".into(),
         }),
         many => {
             let names = many
                 .iter()
-                .map(|t| format!("`{}`", t.name))
+                .map(|name| format!("`{name}`"))
                 .collect::<Vec<_>>()
                 .join(", ");
             Err(ApiErrorCode::InvalidRequest {
@@ -287,52 +331,6 @@ fn select_target(state: &AppState, body_bytes: &[u8]) -> Result<Target, ApiError
     }
 }
 
-/// The llama-cpp template services currently provisioned, in config order.
-fn llama_cpp_targets(state: &AppState) -> Vec<Target> {
-    let eff = state.config.effective();
-    eff.services
-        .iter()
-        .filter(|s| s.template() == Template::LlamaCpp)
-        .filter_map(|s| {
-            state.registry.get(&s.name).map(|handle| Target {
-                name: s.name.clone(),
-                handle,
-                max_request_duration_ms: s.max_request_duration_ms,
-            })
-        })
-        .collect()
-}
-
-/// Resolve a request-level `model` name, mirroring the OpenAI surface:
-/// registry lookup first, then the effective config, gated to the
-/// llama-cpp template.
-fn named_target(state: &AppState, model: &str) -> Result<Target, ApiErrorCode> {
-    let Some(handle) = state.registry.get(model) else {
-        return Err(ApiErrorCode::ModelNotFound {
-            name: SmolStr::new(model),
-        });
-    };
-    let eff = state.config.effective();
-    let Some(svc) = eff.services.iter().find(|s| s.name == model) else {
-        return Err(ApiErrorCode::ModelNotFound {
-            name: SmolStr::new(model),
-        });
-    };
-    if svc.template() != Template::LlamaCpp {
-        return Err(ApiErrorCode::InvalidRequest {
-            reason: format!(
-                "service `{model}` does not use the llama-cpp template; \
-                 llama.cpp-native endpoints only reach llama-cpp services"
-            ),
-        });
-    }
-    Ok(Target {
-        name: svc.name.clone(),
-        handle,
-        max_request_duration_ms: svc.max_request_duration_ms,
-    })
-}
-
 /// Extract a `model` from a JSON request body if one is present. Native
 /// llama.cpp endpoints take JSON bodies and ignore unknown fields, so a
 /// client pointed at a gateway can disambiguate between multiple
@@ -343,14 +341,4 @@ fn model_from_body(body_bytes: &[u8]) -> Option<String> {
         .get("model")
         .and_then(|v| v.as_str())
         .map(str::to_string)
-}
-
-fn ensure_failure_response(name: &SmolStr, f: EnsureFailure) -> Response {
-    match f {
-        EnsureFailure::InsufficientCapacity(msg) => errors::insufficient_capacity(name, &msg),
-        EnsureFailure::ServiceDisabled(msg) => errors::service_disabled(name, &msg),
-        EnsureFailure::StartQueueFull => errors::start_queue_full(name),
-        EnsureFailure::StartFailed(msg) => errors::start_failed(name, &msg),
-        EnsureFailure::Blocked { busy_peers } => errors::service_blocked(name, &busy_peers),
-    }
 }

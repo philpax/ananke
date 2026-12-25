@@ -7,9 +7,30 @@
 //! management/OpenAI axum surfaces both project it; the axum-side
 //! `IntoResponse` mapping stays in the daemon.
 
+use std::fmt;
+
 use ananke_api::shared::errors::{ApiError, ApiErrorCodeSlug, ApiErrorKind};
 use http::StatusCode;
 use smol_str::SmolStr;
+
+/// What an availability error is about, named the way the caller named it.
+#[derive(Debug, Clone)]
+pub enum Subject {
+    /// A service's own name.
+    Service(SmolStr),
+    /// The model name of a request. It can be an alias, which the endpoints
+    /// that take a service name do not know.
+    Model(SmolStr),
+}
+
+impl fmt::Display for Subject {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Service(name) => write!(f, "service `{name}`"),
+            Self::Model(name) => write!(f, "model `{name}`"),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum ApiErrorCode {
@@ -20,16 +41,19 @@ pub enum ApiErrorCode {
     ServiceNotFound { name: SmolStr },
     /// Service is administratively disabled (OOM auto-disable, hit max
     /// restarts, operator-disabled, …).
-    ServiceDisabled { name: SmolStr, reason: String },
+    ServiceDisabled { subject: Subject, reason: String },
+    /// The service is in the config, but a reload has not set up its supervisor
+    /// yet.
+    ServiceNotReady { subject: Subject },
     /// Supervisor's start queue saturated.
-    StartQueueFull { name: SmolStr },
+    StartQueueFull { subject: Subject },
     /// Spawn / health-probe / queue-bus failure during ensure.
-    StartFailed { name: SmolStr, reason: String },
+    StartFailed { subject: Subject, reason: String },
     /// Packer couldn't lay out the model.
-    InsufficientCapacity { name: SmolStr, reason: String },
+    InsufficientCapacity { subject: Subject, reason: String },
     /// Queued behind a busy non-elastic peer beyond `QUEUE_BLOCKED_GRACE`.
     ServiceBlocked {
-        name: SmolStr,
+        subject: Subject,
         busy_peers: Vec<SmolStr>,
     },
     /// Upstream child rejected the wire or never replied.
@@ -86,6 +110,7 @@ impl ApiErrorCode {
             Self::ModelNotFound { .. } => ApiErrorCodeSlug::ModelNotFound,
             Self::ServiceNotFound { .. } => ApiErrorCodeSlug::ServiceNotFound,
             Self::ServiceDisabled { .. } => ApiErrorCodeSlug::ServiceDisabled,
+            Self::ServiceNotReady { .. } => ApiErrorCodeSlug::ServiceNotReady,
             Self::StartQueueFull { .. } => ApiErrorCodeSlug::StartQueueFull,
             Self::StartFailed { .. } => ApiErrorCodeSlug::StartFailed,
             Self::InsufficientCapacity { .. } => ApiErrorCodeSlug::InsufficientCapacity,
@@ -115,6 +140,7 @@ impl ApiErrorCode {
             | Self::ServiceNotFound { .. }
             | Self::ReservationNotFound { .. } => StatusCode::NOT_FOUND,
             Self::ServiceDisabled { .. }
+            | Self::ServiceNotReady { .. }
             | Self::StartQueueFull { .. }
             | Self::StartFailed { .. }
             | Self::InsufficientCapacity { .. }
@@ -157,6 +183,7 @@ impl ApiErrorCode {
             | Self::SubscriptionLimit { .. }
             | Self::ReservationNotFound { .. } => ApiErrorKind::InvalidRequestError,
             Self::ServiceDisabled { .. }
+            | Self::ServiceNotReady { .. }
             | Self::StartQueueFull { .. }
             | Self::StartFailed { .. }
             | Self::InsufficientCapacity { .. }
@@ -176,26 +203,34 @@ impl ApiErrorCode {
         match self {
             Self::ModelNotFound { name } => format!("model `{name}` not found"),
             Self::ServiceNotFound { name } => format!("service `{name}` not found"),
-            Self::ServiceDisabled { name, reason } => {
-                format!("service `{name}` is disabled: {reason}")
+            Self::ServiceDisabled { subject, reason } => {
+                format!("{subject} is disabled: {reason}")
             }
-            Self::StartQueueFull { name } => format!("start queue full for service `{name}`"),
-            Self::StartFailed { name, reason } => {
-                format!("service `{name}` failed to start: {reason}")
+            Self::ServiceNotReady { subject } => {
+                format!(
+                    "{subject} is not ready: a config reload is still being applied, so try again shortly"
+                )
             }
-            Self::InsufficientCapacity { name, reason } => {
-                format!("service `{name}` cannot fit: {reason}")
+            Self::StartQueueFull { subject } => format!("start queue full for {subject}"),
+            Self::StartFailed { subject, reason } => {
+                format!("{subject} failed to start: {reason}")
             }
-            Self::ServiceBlocked { name, busy_peers } => {
+            Self::InsufficientCapacity { subject, reason } => {
+                format!("{subject} cannot fit: {reason}")
+            }
+            Self::ServiceBlocked {
+                subject,
+                busy_peers,
+            } => {
                 if busy_peers.is_empty() {
-                    format!("service `{name}` is blocked by an unidentified busy peer")
+                    format!("{subject} is blocked by an unidentified busy peer")
                 } else {
                     let list = busy_peers
                         .iter()
                         .map(|p| format!("`{p}`"))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    format!("service `{name}` is blocked by busy peer(s): {list}")
+                    format!("{subject} is blocked by busy peer(s): {list}")
                 }
             }
             Self::UpstreamUnavailable { reason } => reason.clone(),
@@ -246,5 +281,31 @@ impl axum::response::IntoResponse for ApiErrorCode {
         let status = self.status();
         let body: ApiError = self.into();
         (status, axum::Json(body)).into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A model name can be an alias, so an error about one must not call it a
+    /// service: the endpoints that take a service name would not find it.
+    #[test]
+    fn a_message_names_its_subject_the_way_the_caller_did() {
+        let message = |subject| {
+            ApiErrorCode::InsufficientCapacity {
+                subject,
+                reason: "no room".into(),
+            }
+            .message()
+        };
+        assert_eq!(
+            message(Subject::Model("fast".into())),
+            "model `fast` cannot fit: no room"
+        );
+        assert_eq!(
+            message(Subject::Service("big".into())),
+            "service `big` cannot fit: no room"
+        );
     }
 }

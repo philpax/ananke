@@ -482,6 +482,7 @@ export interface components {
       | "model_not_found"
       | "service_not_found"
       | "service_disabled"
+      | "service_not_ready"
       | "start_queue_full"
       | "start_failed"
       | "insufficient_capacity"
@@ -519,7 +520,7 @@ export interface components {
     ChatCompletionEnvelope: {
       [key: string]: unknown;
     } & {
-      /** @description Model name (maps to an ananke service name). */
+      /** @description Model name: an ananke service's name, or one of its aliases. */
       model: string;
     };
     /**
@@ -552,7 +553,7 @@ export interface components {
     CompletionEnvelope: {
       [key: string]: unknown;
     } & {
-      /** @description Model name (maps to an ananke service name). */
+      /** @description Model name: an ananke service's name, or one of its aliases. */
       model: string;
     };
     /** @description `GET /api/config` response body. */
@@ -823,7 +824,7 @@ export interface components {
     EmbeddingEnvelope: {
       [key: string]: unknown;
     } & {
-      /** @description Model name (maps to an ananke service name). */
+      /** @description Model name: an ananke service's name, or one of its aliases. */
       model: string;
     };
     /**
@@ -1581,7 +1582,7 @@ export interface components {
        * @description Creation timestamp (always 0 for ananke-managed models).
        */
       created: number;
-      /** @description Model id (the service name). */
+      /** @description Model id: the service's name, or one of its aliases. */
       id: string;
       /**
        * Format: int32
@@ -1609,7 +1610,10 @@ export interface components {
     };
     /** @description `GET /v1/models` response body. */
     ModelsResponse: {
-      /** @description Available models, without those whose service sets `listed = false`. */
+      /**
+       * @description Available models, without the services and aliases that set
+       *     `listed = false`.
+       */
       data: components["schemas"]["ModelListing"][];
       /** @description Always `"list"`. */
       object: string;
@@ -1702,8 +1706,24 @@ export interface components {
       /** @description `"llama-cpp"` (mainline) or `"ik-llama"` (ikawrakow fork). */
       kind: string;
     };
+    /** @description One more model name for a service, from its `[[service.alias]]` blocks. */
+    ServiceAlias: {
+      /**
+       * @description Whether `GET /v1/models` lists the alias, whatever the service's own
+       *     `listed` says.
+       */
+      listed: boolean;
+      /** @description The model name that clients send. */
+      name: string;
+      /** @description Fields set on the body of a request that uses this name. */
+      set_params?: {
+        [key: string]: unknown;
+      };
+    };
     /** @description `GET /api/services/{name}` response body. */
     ServiceDetail: {
+      /** @description Further model names that reach the service on the OpenAI-compatible API. */
+      aliases?: components["schemas"]["ServiceAlias"][];
       /**
        * @description Passthrough entries from `[[service]] metadata.*`. See
        *     [`crate::services::list::ServiceSummary::ananke_metadata`].
@@ -2954,7 +2974,7 @@ export interface operations {
           "application/json": components["schemas"]["ApiError"];
         };
       };
-      /** @description service_disabled, start_queue_full, start_failed, insufficient_capacity, service_blocked */
+      /** @description service_disabled, service_not_ready, start_queue_full, start_failed, insufficient_capacity, service_blocked */
       503: {
         headers: {
           [name: string]: unknown;
@@ -3012,7 +3032,7 @@ export interface operations {
           "application/json": components["schemas"]["ApiError"];
         };
       };
-      /** @description service_disabled, start_queue_full, start_failed, insufficient_capacity, service_blocked */
+      /** @description service_disabled, service_not_ready, start_queue_full, start_failed, insufficient_capacity, service_blocked */
       503: {
         headers: {
           [name: string]: unknown;
@@ -3070,7 +3090,7 @@ export interface operations {
           "application/json": components["schemas"]["ApiError"];
         };
       };
-      /** @description service_disabled, start_queue_full, start_failed, insufficient_capacity, service_blocked */
+      /** @description service_disabled, service_not_ready, start_queue_full, start_failed, insufficient_capacity, service_blocked */
       503: {
         headers: {
           [name: string]: unknown;

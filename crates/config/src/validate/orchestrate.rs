@@ -16,7 +16,7 @@ use crate::{
     validate::{
         DaemonSettings, DeviceReserves, EffectiveConfig, LivePorts, NoopPlaceholderChecker,
         PlaceholderChecker, PrivatePortAllocator, PrivatePortRange, fail, parse_duration_ms,
-        validate_service,
+        validate_alias_namespace, validate_service,
     },
 };
 
@@ -128,6 +128,7 @@ pub(crate) fn validate_around(
         let svc = validate_service(i, raw, &daemon_ctx, &mut svc_state)?;
         out.push(svc);
     }
+    validate_alias_namespace(&out)?;
 
     Ok(EffectiveConfig {
         daemon: DaemonSettings {

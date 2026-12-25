@@ -4,7 +4,7 @@ All error responses — across both the OpenAI-compatible API and the management
 {
   "error": {
     "code": "insufficient_capacity",
-    "message": "service `demo` cannot fit: ...",
+    "message": "model `demo` cannot fit: ...",
     "type": "server_error"
   }
 }
@@ -17,6 +17,10 @@ All error responses — across both the OpenAI-compatible API and the management
 | `code` | `ApiErrorCodeSlug` | Stable wire slug identifying the error class. |
 | `message` | `string` | Human-readable error message. |
 | `type` | `ApiErrorKind` | `invalid_request_error` or `server_error`. |
+
+### Names in messages
+
+The OpenAI-compatible API names the model as the request did, for example "model `demo` is disabled". The name can be an [alias](configuration.md#aliases), which the management API does not know. The management API and a service's own port name the service.
 
 ### Forward compatibility
 

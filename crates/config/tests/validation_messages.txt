@@ -35,3 +35,14 @@
 034|failed to parse config at <config>: service a: max_tokens is for command services; a llama-cpp service takes its limits from `context` and the model's GGUF
 035|failed to parse config at <config>: service a: max_input_tokens must be greater than zero; to leave the limit undeclared, remove the field from this service and from any service it extends
 036|failed to parse config at <config>: service a: max_tokens must be greater than zero; to leave the limit undeclared, remove the field from this service and from any service it extends
+037|failed to parse config at <config>: service a: alias `a` is already the name of a service
+038|failed to parse config at <config>: service a: alias `x` is already an alias of service a
+039|failed to parse config at <config>: service a: an alias has an empty name
+040|failed to parse config at <config>: service a: alias `x` set_params cannot set `model`, because the service decides the model name that its upstream receives
+041|failed to parse config at <config>: service a: alias `x` set_params[top_p]: non-finite float
+042|failed to parse config at <config>: service a filters.set_params[top_p]: non-finite float
+043|failed to parse config at /config.toml: service a: missing field `name`
+044|failed to parse config at <config>: service a: an alias has an empty name
+045|failed to parse config at <config>: service a: alias ` x` has whitespace around its name
+046|failed to parse config at <config>: service a: alias `x\n` has whitespace around its name
+047|failed to parse config at <config>: service a: an alias needs the service to be on the OpenAI-compatible API; add a [service.openai_proxy] block or remove the alias

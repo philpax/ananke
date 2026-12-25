@@ -96,6 +96,7 @@ pub fn minimal_llama_cpp_service(name: &str) -> ServiceConfig {
         description: None,
         modality: Modality::Chat,
         listed: true,
+        aliases: Vec::new(),
         start_queue_depth: 10,
         extra_args: Vec::new(),
         env: BTreeMap::new(),
